@@ -1,6 +1,6 @@
 #!/bin/bash
 # The short tour in the VM: each way a text comes in or goes out, tried once
-# for real in TextEdit, Preview, over a full-screen Safari and into Anki. One
+# for real in TextEdit, over a full-screen Safari and into Anki. One
 # line a try; what Triglosa took is read from its trace, what it wrote from the
 # program it wrote to. Starts Triglosa as install.sh does, with a stand-in for
 # the AI model (scripts/tour-model.mjs, through a tunnel) in its settings, and
@@ -51,6 +51,7 @@ node -e '
   s.languages = ["de", "en", "es"];
   s.hotkey = { accelerator: "Control+Alt+KeyT", label: "⌃⌥T" };
   s.cardHotkey = { accelerator: "Control+Alt+KeyK", label: "⌃⌥K" };
+  s.screenHotkey = { accelerator: "Control+Alt+KeyF", label: "⌃⌥F" };
   s.cards = { ...s.cards, improve: false, anki: { enabled: true, sync: false, decks: { en: { deck: "Default", noteType: "Basic", fields: { term: "Front", meaning: "Back", note: "" } } } } };
   fs.writeFileSync(file, JSON.stringify(s, null, 2));
 ' "$scratch/settings.json"
@@ -58,16 +59,12 @@ node -e '
 "$here/vm.sh" put "$scratch/settings.json" /tmp/tour-new.json
 "$here/vm.sh" "cp /tmp/tour-new.json \"\$HOME/${settings#\~/}\"; touch /tmp/triglosa.trace; open --env TRIGLOSA_TRACE=/tmp/triglosa.trace --stderr /tmp/triglosa.err /Applications/Triglosa.app"
 sleep 6
-"$here/vm.sh" put "$here/tour.pdf" /tmp/capture/tour.pdf
 "$here/vm.sh" put "$here/page.html" /tmp/capture/page.html
-"$here/vm.sh" "printf '%s\n' '$line' > /tmp/capture/tour.txt; pkill -x TextEdit; pkill -x Preview; pkill -x Safari; pkill -x Anki; sleep 1"
+"$here/vm.sh" "printf '%s\n' '$line' > /tmp/capture/tour.txt; pkill -x TextEdit; pkill -x Safari; pkill -x Anki; sleep 1"
 
-# A plain text editor: the word under the pointer, the selection, Insert.
+# A plain text editor: the selection, Insert.
 "$here/drive.sh" "open -a TextEdit /tmp/capture/tour.txt; sleep 3" >/dev/null
 read -r x y w h <<< "$("$here/drive.sh" "\$DRIVE bounds com.apple.TextEdit $word")"
-got=$(taken "\$DRIVE move $((x + w / 2)) $((y + h / 2)); sleep 0.4; \$DRIVE key ctrl+alt+w")
-report "editor word" "$([ "$(field text "$got")" = "$word" ] && echo 1)" "$(field by "$got") $(field text "$got")"
-"$here/drive.sh" 'open -a TextEdit; sleep 1' >/dev/null
 "$here/drive.sh" "\$DRIVE select com.apple.TextEdit $line" >/dev/null
 got=$(taken "\$DRIVE key ctrl+alt+t")
 report "selection" "$([ "$(field text "$got")" = "$line" ] && echo 1)" "$(field by "$got") $(field text "$got")"
@@ -85,20 +82,13 @@ report "insert" "$(contains "$written" "$answer")" "$pressed: $written"
 got=$(taken "\$DRIVE key ctrl+alt+f; sleep 1.5; \$DRIVE drag $((x - 120)) $((y - 8)) $((x + 330)) $((y + h + 8))" 120)
 report "screenshot" "$(contains "$(field text "$got")" "tour")" "$(field by "$got") $(field text "$got")"
 
-# A PDF in Preview: the sentence under the pointer.
-"$here/drive.sh" "open -a Preview /tmp/capture/tour.pdf; sleep 3" >/dev/null
-"$here/drive.sh" "osascript -e 'tell application \"System Events\" to tell process \"Preview\"' -e 'set frontmost to true' -e 'set position of window 1 to {100, 60}' -e 'set size of window 1 to {800, 760}' -e 'end tell'; sleep 1" >/dev/null
-got=$(taken "\$DRIVE move 450 206; sleep 0.5; \$DRIVE key ctrl+alt+s" 200)
-# Either line: where Preview puts the page moves with its window.
-report "pdf" "$(contains "$(field text "$got")" "stands below it.")$(contains "$(field text "$got")" "in a document.")" "$(field by "$got") $(field text "$got")"
-"$here/vm.sh" 'pkill -x Preview; pkill -x TextEdit'
+"$here/vm.sh" 'pkill -x TextEdit'
 
 
-# The reading window over a program's full screen.
+# The reading window over a program's full screen, from the page's text
+# selected whole.
 "$here/drive.sh" "open -a Safari /tmp/capture/page.html; sleep 4; open -a Safari; sleep 1; [ \"\$(osascript -e 'tell application \"System Events\" to tell process \"Safari\" to get value of attribute \"AXFullScreen\" of window 1')\" = true ] || \$DRIVE key ctrl+cmd+f; sleep 4" >/dev/null
-"$here/vm.sh" put "$here/words.js" /tmp/capture/words.js
-spot=$("$here/drive.sh" "osascript -e 'tell application \"Safari\" to do JavaScript (read POSIX file \"/tmp/capture/words.js\" as «class utf8») in front document'" | awk -F'\t' '$1 == "brown" { print $2, $3 }')
-got=$(taken "\$DRIVE move $spot; sleep 0.5; \$DRIVE key ctrl+alt+w")
+got=$(taken "\$DRIVE key cmd+a; sleep 0.5; \$DRIVE key ctrl+alt+t")
 sleep 1
 full=$("$here/drive.sh" "osascript -e 'tell application \"System Events\" to tell process \"Safari\" to get value of attribute \"AXFullScreen\" of window 1'")
 first=$("$here/drive.sh" '$DRIVE windows' | awk '$2 == 0 { print $1; exit }')

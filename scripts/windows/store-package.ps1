@@ -1,7 +1,9 @@
 # Packs a built release into the MSIX package the Microsoft Store takes. The
 # Store signs it. Same program as the installer's, which tells by its package
 # identity that its updates come from the Store. The identity below is the
-# one Partner Center gave the app, and must not change.
+# one Partner Center gave the app, and must not change. The startup task is
+# declared turned off and has the id login.rs asks for (`TASK`); the app's own
+# switch turns it on, and the system starts the app by it without arguments.
 param(
   [string]$Release = "src-tauri\target\release",
   [string]$Out = "$Release\bundle\store"
@@ -37,8 +39,9 @@ $icon.Dispose()
 <?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
          xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-         IgnorableNamespaces="uap rescap">
+         IgnorableNamespaces="uap uap5 rescap">
   <Identity Name="Triglosa.Triglosa"
             Publisher="CN=93292095-B9D2-42D0-8C18-82BA5BF8D343"
             Version="$version.0"
@@ -67,6 +70,11 @@ $icon.Dispose()
                           BackgroundColor="transparent"
                           Square150x150Logo="Assets\Square150x150Logo.png"
                           Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <uap5:Extension Category="windows.startupTask" Executable="Triglosa.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:StartupTask TaskId="TriglosaStartup" Enabled="false" DisplayName="Triglosa" />
+        </uap5:Extension>
+      </Extensions>
     </Application>
   </Applications>
   <Capabilities>

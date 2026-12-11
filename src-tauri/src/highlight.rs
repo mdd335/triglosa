@@ -1,6 +1,6 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
-/* What a force click or a pointer shortcut read, lit up where it stands
+/* The sentence stepped to in another program, lit up where it stands
 for a moment — the way Apple's Look Up marks its word — in the light blue
 of the app's icon.
 
@@ -9,8 +9,8 @@ passing through it to the program underneath, on every Space and over a
 full screen program. Each box is a rounded layer in it. The window fades
 in, stays a moment and fades out, then is closed; nothing in it can be
 focused, so the program the reader is in stays in front. It stays out of
-every photograph of the screen: a reader pointing at the next word within
-the moment it stands would have it read with the text under it.
+every photograph of the screen: a screenshot framed within the moment it
+stands would have it read with the text under it.
 
 On Windows the same window is a layered one the boxes are painted into
 (`paint`), in the screen's pixels, which is what UI Automation hands the
@@ -271,7 +271,8 @@ pub fn show(app: &tauri::AppHandle, marks: Vec<Mark>) {
 left in the screen's pixels: a frame around the boxes with their margins,
 and every pixel of it, blue in the boxes with their corners rounded and
 clear around them, premultiplied the way a layered window wants them
-(BGRA, one u32 each). */
+(BGRA, one u32 each). Windows draws it so; the Mac draws its own. */
+#[cfg(any(target_os = "windows", test))]
 pub fn paint(marks: &[Mark], scale: f64) -> Option<((i32, i32, i32, i32), Vec<u32>)> {
     let boxes: Vec<(f64, f64, f64, f64)> = marks
         .iter()

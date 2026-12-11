@@ -20,11 +20,6 @@ export async function accessibilityGranted() {
   return shell("accessibility_granted");
 }
 
-/* The system's own consent dialog. It is asked for on a button press, after
-   the window has said what it is for: an unexplained permission dialog costs
-   half the users. Answers whether the permission is there now, which is
-   normally false — macOS puts the app into the list and leaves the switch to
-   the reader. */
 /* Whether the permission is to be used at all — the settings' switch. The
    shell keeps it, because the shortcut reads before this page hears of it. */
 export async function useDirectSelection(on) {
@@ -32,6 +27,11 @@ export async function useDirectSelection(on) {
   await shell("set_direct_selection", { on: !!on });
 }
 
+/* The system's own consent dialog. It is asked for on a button press, after
+   the window has said what it is for: an unexplained permission dialog costs
+   half the users. Answers whether the permission is there now, which is
+   normally false — macOS puts the app into the list and leaves the switch to
+   the reader. */
 export async function requestAccessibility() {
   if (!onDesktop()) return false;
   return shell("request_accessibility");
@@ -41,14 +41,6 @@ export async function openAccessibilitySettings() {
   if (!onDesktop()) return false;
   await shell("open_accessibility_settings");
   return true;
-}
-
-/* What is selected in whatever program is in front. Comes back as
-   { text, source, route } — source is the program to write back into, and it
-   may be 0, which means the text is here but the way back is not. */
-export async function readSelection() {
-  if (!onDesktop()) throw new Error("accessibility");
-  return shell("read_selection");
 }
 
 /* Into the program in front once the window is gone, and where none comes

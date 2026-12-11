@@ -1,13 +1,6 @@
 import test from "node:test";
 import assert from "node:assert";
-import { coversRange, longestRunInText, rangeOf, spotsFor } from "../../src/match/positions.js";
-
-test("a range sits on word boundaries", () => {
-  const t = "Hicimos un ensayo clínico en el ensayo.";
-  assert.deepStrictEqual(rangeOf(t, "ensayo"), { start: 11, end: 17 });
-  assert.deepStrictEqual(rangeOf(t, "en"), { start: 26, end: 28 });
-  assert.strictEqual(rangeOf(t, "fármaco"), null);
-});
+import { coversRange, longestRunInText, spotsFor } from "../../src/match/positions.js";
 
 test("a German compound can be highlighted", () => {
   const t = "Gestern habe ich einen köstlichen Schokoladenkuchen gebacken.";
@@ -48,9 +41,8 @@ test("a term covers the looked-up word only through a word that carries meaning"
 
 test("a term in a script without spaces is found whole, even at two characters, and never inside a word", () => {
   const text = "一些企业主担心成本上升会迫使他们裁员。";
-  assert.deepStrictEqual(rangeOf(text, "裁员"), { start: text.indexOf("裁员"), end: text.indexOf("裁员") + 2 });
   assert.deepStrictEqual(spotsFor(text, "裁员")[0], { start: text.indexOf("裁员"), end: text.indexOf("裁员") + 2 });
-  assert.strictEqual(rangeOf(text, "业主"), null, "the end of 企业 and the start of 主");
+  assert.deepStrictEqual(spotsFor(text, "业主"), [], "the end of 企业 and the start of 主");
   assert.deepStrictEqual(spotsFor(text, "成本上升")[0], { start: text.indexOf("成本"), end: text.indexOf("成本") + 4 });
   assert.deepStrictEqual(spotsFor(text, "本上"), []);
 });

@@ -14,7 +14,7 @@ const dom = new JSDOM("<!doctype html><div id=\"app\"></div>", { pretendToBeVisu
 globalThis.window = dom.window;
 globalThis.document = dom.window.document;
 
-const { button, buttonRow, closeOnKeys, labelPlace, nameButton, quietContextMenu, relabel, replaceKeepingScroll, reportOn, rowButton } = await import("../../src/ui/elements.js");
+const { backButton, balancedLines, button, buttonRow, choiceLines, choiceRow, closeOnKeys, drawnWhenNotWriting, fitButtonRow, footNote, labelPlace, nameButton, joinedLines, numberInput, quietContextMenu, relabel, replaceKeepingScroll, reportOn, rowButton, sayAtFoot, voiceButton, watchBarEdges, watchButtonRows } = await import("../../src/ui/elements.js");
 
 const label = (node) => node.querySelector(".pill-label")?.textContent ?? node.textContent;
 const symbol = (node) => node.querySelector("svg")?.innerHTML || "";
@@ -187,4 +187,271 @@ test("a row of buttons is each a symbol and its word, and keeps the symbol when 
   await new Promise((done) => setTimeout(done, 1500));
   assert.strictEqual(copy.textContent, "Alle drei kopieren");
   assert.strictEqual(symbol(copy), before);
+});
+
+test("a drawing from outside waits while a field is written in, and comes once it is left", async () => {
+  const root = document.createElement("div");
+  const field = document.createElement("input");
+  field.type = "number";
+  root.append(field);
+  document.body.append(root);
+  let drawn = 0;
+  const later = drawnWhenNotWriting(root, () => drawn++);
+  later();
+  assert.strictEqual(drawn, 1, "nobody writing: at once");
+  field.focus();
+  later();
+  later();
+  assert.strictEqual(drawn, 1, "not under the reader's hands");
+  field.blur();
+  await new Promise((done) => setTimeout(done, 5));
+  assert.strictEqual(drawn, 2, "once, after the field is left");
+  root.remove();
+});
+
+test("a drawing from outside waits while a list is being chosen in", async () => {
+  const root = document.createElement("div");
+  const list = document.createElement("select");
+  list.append(new window.Option("a", "a"), new window.Option("b", "b"));
+  root.append(list);
+  document.body.append(root);
+  let drawn = 0;
+  const later = drawnWhenNotWriting(root, () => drawn++);
+  list.focus();
+  later();
+  assert.strictEqual(drawn, 0, "its menu is not shut by a sync");
+  list.blur();
+  await new Promise((done) => setTimeout(done, 5));
+  assert.strictEqual(drawn, 1, "drawn once it is left");
+  root.remove();
+});
+
+test("a joined row's choices go into as few lines as hold them, spread evenly", () => {
+  assert.deepStrictEqual(balancedLines(4, 4), [4], "all on one line where they fit");
+  assert.deepStrictEqual(balancedLines(1, 3), [1]);
+  assert.deepStrictEqual(balancedLines(4, 3), [2, 2], "not three and a lone one");
+  assert.deepStrictEqual(balancedLines(5, 3), [3, 2]);
+  assert.deepStrictEqual(balancedLines(7, 4), [4, 3]);
+  assert.deepStrictEqual(balancedLines(7, 3), [3, 2, 2]);
+  assert.deepStrictEqual(balancedLines(6, 4), [3, 3]);
+  assert.deepStrictEqual(balancedLines(3, 1), [1, 1, 1]);
+  assert.deepStrictEqual(balancedLines(3, 0), [1, 1, 1], "a choice wider than the row still gets a line");
+  assert.deepStrictEqual(balancedLines(0, 3), []);
+});
+
+test("a joined row's lines are worked out from its widest choice and its room", () => {
+  /* Shared equally, a line holds as many as its widest choice fits. */
+  assert.deepStrictEqual(choiceLines([100, 120, 110], 400), [3]);
+  assert.deepStrictEqual(choiceLines([100, 120, 110, 130], 400), [2, 2], "130 fits three times in 400, not four");
+  assert.deepStrictEqual(choiceLines([96, 96, 96, 96, 96, 96, 96], 400), [4, 3]);
+  /* The plus at the end of the last line needs its room too. */
+  assert.deepStrictEqual(choiceLines([100, 100, 100], 330), [3]);
+  assert.deepStrictEqual(choiceLines([100, 100, 100], 330, 40), [2, 1]);
+  assert.deepStrictEqual(choiceLines([100, 100, 100, 100], 420, 40), [2, 2], "two and two leave the plus its room");
+  /* Nothing measured yet, as when hidden: one line. */
+  assert.deepStrictEqual(choiceLines([0, 0], 400), [2]);
+  assert.deepStrictEqual(choiceLines([100, 100], 0), [2]);
+  assert.deepStrictEqual(choiceLines([], 400), []);
+});
+
+test("a joined row is laid in balanced lines by its width, its group and order kept", () => {
+  const watched = [];
+  const was = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    constructor(heard) { this.heard = heard; }
+    observe(target) { watched.push({ target, heard: this.heard }); }
+  };
+  try {
+    const names = ["Englisch", "Spanisch", "Russisch", "Portugiesisch"];
+    const row = choiceRow(names.map((name) => ({ value: name, label: name })), "Russisch", "Sprache", () => {});
+    document.body.append(row);
+    const lines = () => [...row.children].map((line) => [...line.children].map((one) => one.textContent));
+    assert.deepStrictEqual(lines(), [names], "one line before it is measured");
+    assert.strictEqual(row.getAttribute("role"), "group");
+    assert.strictEqual(row.getAttribute("aria-label"), "Sprache");
+    for (const one of row.querySelectorAll("button")) one.getBoundingClientRect = () => ({ width: 110 });
+    const { heard } = watched.find(({ target }) => target === row);
+    const resize = (width) => heard([{ target: row, contentRect: { width } }]);
+    resize(360);
+    assert.deepStrictEqual(lines(), [["Englisch", "Spanisch"], ["Russisch", "Portugiesisch"]], "three fit: two and two");
+    assert.ok(!row.classList.contains("measuring"));
+    assert.ok([...row.children].every((line) => line.className === "joined-line"));
+    resize(480);
+    assert.deepStrictEqual(lines(), [names], "wider, one line again");
+    resize(0);
+    assert.deepStrictEqual(lines(), [names], "hidden, left as it is");
+    /* The chosen one keeps the focus across a new laying. */
+    row.querySelector("[aria-pressed=true]").focus();
+    resize(300);
+    assert.deepStrictEqual(lines(), [["Englisch", "Spanisch"], ["Russisch", "Portugiesisch"]]);
+    assert.strictEqual(document.activeElement.textContent, "Russisch");
+    row.remove();
+
+    /* What ends the row stays at the end of the last line. */
+    const choices = ["a", "b", "c"].map((name) => {
+      const one = document.createElement("button");
+      one.textContent = name;
+      one.getBoundingClientRect = () => ({ width: 100 });
+      return one;
+    });
+    const plus = document.createElement("span");
+    plus.getBoundingClientRect = () => ({ width: 40 });
+    const tailed = joinedLines(document.createElement("div"), choices, plus);
+    watched.find(({ target }) => target === tailed).heard([{ target: tailed, contentRect: { width: 330 } }]);
+    assert.deepStrictEqual([...tailed.children].map((line) => [...line.children].map((one) => one.textContent)), [["a", "b"], ["c", ""]],
+      "three and the plus do not fit on one line");
+    assert.strictEqual(tailed.lastElementChild.lastElementChild, plus);
+  } finally {
+    globalThis.ResizeObserver = was;
+  }
+});
+
+test("a bar's hairline stands only while something scrolls behind it", () => {
+  const scroller = document.createElement("div");
+  const bar = document.createElement("div");
+  let top = 0;
+  Object.defineProperty(scroller, "scrollTop", { get: () => top });
+  Object.defineProperty(scroller, "scrollHeight", { get: () => 1000 });
+  Object.defineProperty(scroller, "clientHeight", { get: () => 400 });
+  const ends = new window.AbortController();
+  const edge = watchBarEdges(scroller, { top: bar, above: "more-above", below: "more-below" }, { signal: ends.signal });
+  edge();
+  assert.deepStrictEqual([bar.classList.contains("more-above"), scroller.classList.contains("more-below")], [false, true], "at the top, the page going on under the foot");
+  top = 600;
+  scroller.dispatchEvent(new window.Event("scroll"));
+  assert.deepStrictEqual([bar.classList.contains("more-above"), scroller.classList.contains("more-below")], [true, false], "scrolled to the end");
+  ends.abort();
+  top = 0;
+  scroller.dispatchEvent(new window.Event("scroll"));
+  assert.ok(bar.classList.contains("more-above"), "no longer watched once its page is gone");
+});
+
+test("a way back is a word after its symbol, and says what a finger's sweep does with it", () => {
+  const pressed = [];
+  const back = backButton("Vokabular", () => pressed.push("back"));
+  assert.deepStrictEqual([back.className, back.type, back.dataset.back, back.textContent], ["way-back", "button", "step", "Vokabular"]);
+  back.click();
+  assert.deepStrictEqual(pressed, ["back"]);
+  assert.strictEqual(backButton("Zurück", null, { way: "close" }).dataset.back, "close");
+  /* Of the same look and leading nowhere back: no sweep presses it. */
+  assert.strictEqual(backButton("Einfügen", null, { way: null, symbol: "paste" }).dataset.back, undefined);
+});
+
+test("a loudspeaker stands only where a voice can say it, and never in the reader's own language", () => {
+  const said = [];
+  const tools = { reader: "de", speak: (words, language) => said.push([words, language]), canSpeak: (language) => language !== "eo" };
+  voiceButton("Vorlesen", "el cajón", "es", tools).click();
+  assert.deepStrictEqual(said, [["el cajón", "es"]]);
+  assert.strictEqual(voiceButton("Vorlesen", "la lingvo", "eo", tools), null, "no voice for it");
+  assert.strictEqual(voiceButton("Vorlesen", "el cajón", "es", { ...tools, speak: null }), null, "nothing to speak with");
+  /* author 2026-11-30: nowhere, as a reading had it. */
+  assert.strictEqual(voiceButton("Vorlesen", "Schublade", "de", tools), null);
+  assert.strictEqual(voiceButton("Vorlesen", "Schublade", "de", { ...tools, reader: undefined }, "de"), null, "the reader named where the tools do not");
+});
+
+test("on a phone a number field is text with the digits' keyboard, and a tap lands at its end", async (t) => {
+  globalThis.TRIGLOSA_SYSTEM = "ios";
+  t.after(() => delete globalThis.TRIGLOSA_SYSTEM);
+  const field = numberInput(30);
+  document.body.append(field);
+  t.after(() => field.remove());
+  assert.deepStrictEqual([field.type, field.inputMode], ["text", "numeric"]);
+  field.focus();
+  field.setSelectionRange(0, 0);
+  field.dispatchEvent(new window.MouseEvent("click"));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepStrictEqual([field.selectionStart, field.selectionEnd], [2, 2]);
+  delete globalThis.TRIGLOSA_SYSTEM;
+  assert.strictEqual(numberInput(3).type, "number", "a computer keeps its arrows");
+});
+
+test("a note at the foot: what it says, a symbol where it has one, a way back as an ordinary button under it", () => {
+  let undone = 0;
+  const note = footNote("„x“ entfernt.", { className: "learn-removed", way: { label: "Rückgängig", symbol: "undo", act: () => undone++ } });
+  assert.deepStrictEqual([...note.classList], ["foot-note", "learn-removed"]);
+  assert.strictEqual(note.getAttribute("role"), "status");
+  assert.strictEqual(note.querySelector("span").textContent, "„x“ entfernt.");
+  const way = note.querySelector("button.row-button");
+  assert.ok(way && !way.dataset.primary, "not the accent");
+  way.click();
+  assert.strictEqual(undone, 1);
+  const said = sayAtFoot("Gespeichert.", { symbol: "done" }, 0);
+  assert.ok(said.parentElement === document.body && said.classList.contains("passing") && said.querySelector("svg"));
+});
+
+/* jsdom lays nothing out: each word says how wide it is and how much room
+   it has, measured as one line beside its symbol. */
+globalThis.MutationObserver ??= dom.window.MutationObserver;
+globalThis.requestAnimationFrame ??= dom.window.requestAnimationFrame.bind(dom.window);
+globalThis.getComputedStyle ??= dom.window.getComputedStyle.bind(dom.window);
+const sized = (node, needs, room, shown = true) => {
+  const word = node.querySelector(".row-button-label");
+  Object.defineProperty(word, "scrollWidth", { configurable: true, get: () => needs });
+  Object.defineProperty(word, "clientWidth", { configurable: true, get: () => room });
+  Object.defineProperty(word, "offsetParent", { configurable: true, get: () => (shown ? document.body : null) });
+  return node;
+};
+
+test("a row's symbols go over their words where one word does not fit beside its symbol, never one button alone", () => {
+  const row = buttonRow([
+    sized(rowButton("Weitere Geschichte", "story", () => {}), 140, 120),
+    sized(rowButton("Einzeln abfragen", "review", () => {}), 110, 120),
+  ]);
+  document.body.append(row);
+  let measured = null;
+  const word = row.querySelector(".row-button-label");
+  Object.defineProperty(word, "scrollWidth", { configurable: true, get: () => { measured = row.classList.contains("measuring"); return 140; } });
+  fitButtonRow(row);
+  assert.ok(row.classList.contains("symbols-over"), "one word too long: the whole row");
+  assert.strictEqual(measured, true, "measured as one line");
+  assert.ok(!row.classList.contains("measuring"));
+  sized(row.children[0], 100, 120);
+  fitButtonRow(row);
+  assert.ok(!row.classList.contains("symbols-over"), "every word fits: beside again");
+  row.remove();
+});
+
+test("a row whose words are not shown is left as it is, and a row of words alone never puts anything over", () => {
+  const hidden = buttonRow([sized(rowButton("Weitere Geschichte", "story", () => {}), 140, 0, false)]);
+  hidden.classList.add("symbols-over");
+  document.body.append(hidden);
+  fitButtonRow(hidden);
+  assert.ok(hidden.classList.contains("symbols-over"), "hidden: left as it was");
+  const plain = buttonRow([sized(rowButton("Gewusst", "done", () => {}), 140, 120)]);
+  plain.querySelector("svg").style.display = "none";
+  document.body.append(plain);
+  fitButtonRow(plain);
+  assert.ok(!plain.classList.contains("symbols-over"), "no symbol shown: the word takes a second line");
+  /* A class of the settings' own on the row is not the measuring's. */
+  const settings = buttonRow([sized(rowButton("Kopieren", "copy", () => {}), 140, 120)], "stacked");
+  document.body.append(settings);
+  fitButtonRow(settings);
+  assert.ok(settings.classList.contains("stacked"));
+  hidden.remove();
+  plain.remove();
+  settings.remove();
+});
+
+test("a row is measured again once its width changes — shown after standing hidden, a window resized", async () => {
+  const heard = [];
+  const was = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    constructor(callback) { this.callback = callback; }
+    observe(target) { heard.push({ target, callback: this.callback }); }
+  };
+  try {
+    const row = buttonRow([sized(rowButton("Weitere Geschichte", "story", () => {}), 140, 0, false)]);
+    document.body.append(row);
+    watchButtonRows(document);
+    await new Promise((done) => requestAnimationFrame(() => done()));
+    const seen = heard.find(({ target }) => target === row);
+    assert.ok(seen, "the row is watched");
+    assert.ok(!row.classList.contains("symbols-over"), "hidden: not measured");
+    sized(row.children[0], 140, 120);
+    seen.callback([{ target: row, contentRect: { width: 300 } }]);
+    assert.ok(row.classList.contains("symbols-over"), "shown: measured, the symbol over its word");
+    row.remove();
+  } finally {
+    globalThis.ResizeObserver = was;
+  }
 });

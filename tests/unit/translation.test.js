@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import { readTranslation } from "../../src/parse/translation.js";
-import { whenRunning } from "../../src/platform/translation.js";
+import { createTranslationBackend, whenRunning } from "../../src/platform/translation.js";
 
 const SPANISH = "Para promocionarlo, en marzo de 1976 se lanzó «The Ripper» como sencillo en el Reino Unido";
 const GERMAN = "Zur Förderung erschien im März 1976 „The Ripper“ als Single im Vereinigten Königreich.";
@@ -56,4 +56,14 @@ test("a helper slow to come up is waited for, and one that never does is given u
   assert.strictEqual(await whenRunning(slow, { pause: 1 }), true);
   assert.strictEqual(asked, 21);
   assert.strictEqual(await whenRunning({ running: async () => false }, { tries: 3, pause: 1 }), false);
+});
+
+test("a phone whose system answers 503 is too old, not merely silent", async () => {
+  const answering = (status) => async () => ({ ok: status === 200, status, text: async () => "ok 8" });
+  const old = createTranslationBackend({ helperUrl: "http://x", system: "ios" }, answering(503));
+  assert.strictEqual(await old.running(), false);
+  assert.strictEqual(old.tooOld(), true);
+  const silent = createTranslationBackend({ helperUrl: "http://x", system: "ios" }, answering(500));
+  assert.strictEqual(await silent.running(), false);
+  assert.strictEqual(silent.tooOld(), false);
 });

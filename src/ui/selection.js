@@ -4,6 +4,8 @@
    text keeps the system's own selection. */
 
 import { onPhone } from "../system.js";
+import { icon } from "./icons.js";
+import { lightStretch } from "./marking.js";
 
 
 const wordSpan = (node) => {
@@ -29,18 +31,58 @@ function fromClick(target) {
   return word ? spanOf(word) : null;
 }
 
+/* Whether a point lies on the text's own lines: a word, the space between
+   two, a stop. A click a pixel beside a word looks nothing up and must not
+   open the text either. Where the page cannot say (no layout), nothing is. */
+function onTheText(box, x, y) {
+  const range = document.createRange();
+  range.selectNodeContents(box);
+  const rects = typeof range.getClientRects === "function" ? range.getClientRects() : [];
+  for (const rect of rects) {
+    if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return true;
+  }
+  return false;
+}
+
+/* The original is a field: a click or a tap into the room beside its text
+   opens it for writing (author 2026-11-25), the pencil it replaces gone. A
+   drag, a sweep, a scroll or a selection made is no click; a word keeps its
+   lookup, a button its own action. On the phone too it is the click that
+   opens it, as a button's would: a field focused from the touch's own end
+   left the keyboard down now and then. */
+export function writeOnBlank(box, act) {
+  box.classList.add("writes-on-blank");
+  const blank = (target, x, y) =>
+    !wordSpan(target) && !target.closest?.("button, a, input, textarea, select") && !onTheText(box, x, y);
+  let down = false;
+  box.addEventListener("mousedown", (event) => {
+    down = event.button === 0 && blank(event.target, event.clientX, event.clientY);
+  });
+  box.addEventListener("click", (event) => {
+    const was = down;
+    down = false;
+    if (!was || !blank(event.target, event.clientX, event.clientY)) return;
+    if (window.getSelection?.()?.isCollapsed === false) return;
+    act();
+  });
+}
+
 /* panel is the index the panel has; onPick gets { panel, start, end } once the
    pointer is released. */
-/* On a phone a word is marked by a tap, several by a finger swept sideways
-   across them, over lines too (author 2026-11-11): the mark stays when the
-   finger is lifted — in a panel with the sign over it and its places lit in
-   the others (glance-view.js) — and the row over the bar looks up what
-   is marked, one word or several alike, in every box that has words.
-   Swept up or down, the page scrolls. Another tap marks anew, a tap beside
-   the words lets the mark go. The system's own selection plays no part in
+/* On a phone a tap looks a word up at once (author 2026-11-30), and a
+   finger swept sideways marks several, over lines too (author 2026-11-11):
+   the mark stays when the finger is lifted — its places lit in the others
+   (glance-view.js), no sign over it — and the card over
+   the bar looks up what is marked. Where nothing is looked up, a tap marks
+   as a sweep does. Swept up or down, the page scrolls. A tap beside the
+   words lets the mark go. The system's own selection plays no part in
    these boxes. */
 let touchPick = null;
 let touchLabel = "";
+/* Copying, left of the lookup, a grey symbol as a field's (author
+   2026-11-19, moved 2026-11-29): its name, the name once it is done, and
+   how the text reaches the clipboard. */
+let touchCopy = { label: "", done: "", copy: null };
 /* What is marked: the box, its key, the words' place and text, and how it
    is picked. The boxes are drawn anew with every drawing; the mark goes
    with the box of the same key whose words are still the same. */
@@ -62,15 +104,20 @@ const tell = () => {
 };
 
 /* What the row says it does. */
-export function nameTouchPick(label) {
+export function nameTouchPick(label, copy = touchCopy) {
   touchLabel = String(label || "");
+  touchCopy = copy;
   if (!touchPick) return;
   touchPick.querySelector(".touch-pick-label").textContent = touchLabel;
+  const copying = touchPick.querySelector(".touch-pick-copy");
+  copying.setAttribute("aria-label", touchCopy.label);
+  copying.hidden = !touchCopy.copy || !touchCopy.label;
   touchPick.setAttribute("aria-label", `${touchLabel}: ${touchPick.querySelector(".touch-pick-text").textContent}`);
 }
 
-/* A row on the bar for as long as something is marked: what is marked,
-   and the lookup. The whole row is the button. */
+/* A card over the bar for as long as something is marked: what is marked
+   and copying on its first line, the lookup over the whole width under
+   them (author 2026-11-30). The whole card is the button. */
 function touchPickButton() {
   if (touchPick?.isConnected) return touchPick;
   touchPick = document.createElement("button");
@@ -83,19 +130,49 @@ function touchPickButton() {
   label.className = "touch-pick-label";
   const action = document.createElement("span");
   action.className = "touch-pick-action";
-  action.append(label);
-  touchPick.append(marked, action);
-  nameTouchPick(touchLabel);
+  const copying = document.createElement("span");
+  copying.className = "touch-pick-copy";
+  copying.setAttribute("role", "button");
+  copying.append(icon("copy"));
+  /* The chevron of a section folded open: what is marked opens below
+     (author 2026-11-30). */
+  action.append(icon("open"), label);
+  touchPick.append(marked, copying, action);
+  nameTouchPick(touchLabel, touchCopy);
   /* On the press, not the click: the tap's own end would otherwise read as
-     a tap beside the words. */
+     a tap beside the words. Copying waits for the finger's lift, which the
+     clipboard takes as the reader's own doing; the row says so a moment,
+     then goes with the mark. */
+  let copyPressed = false;
   const press = (event) => {
     event.preventDefault();
+    if (event.target.closest?.(".touch-pick-copy")) {
+      copyPressed = true;
+      return;
+    }
     const mark = touchMark;
     unmark();
     mark?.act?.();
   };
+  const lift = (event) => {
+    if (!copyPressed) return;
+    copyPressed = false;
+    event.preventDefault();
+    const mark = touchMark;
+    if (!mark) return;
+    Promise.resolve(touchCopy.copy?.(mark.copied || mark.text)).catch(() => {});
+    copying.replaceChildren(icon("done"));
+    copying.setAttribute("aria-label", touchCopy.done || touchCopy.label);
+    setTimeout(() => {
+      copying.replaceChildren(icon("copy"));
+      copying.setAttribute("aria-label", touchCopy.label);
+      if (touchMark === mark) unmark();
+    }, 700);
+  };
   touchPick.addEventListener("touchstart", press, { passive: false });
   touchPick.addEventListener("mousedown", press);
+  touchPick.addEventListener("touchend", lift, { passive: false });
+  touchPick.addEventListener("mouseup", lift);
   document.body.append(touchPick);
   return touchPick;
 }
@@ -113,12 +190,8 @@ function clear(box) {
    The words are what is returned. */
 function paint(box, start, end) {
   clear(box);
-  const within = (piece) => Number(piece.dataset.from) >= start && Number(piece.dataset.to) <= end;
-  const pieces = [...box.querySelectorAll(".w, .g")].filter(within);
-  for (const piece of pieces) piece.classList.add("touch-marked");
-  pieces[0]?.classList.add("touch-first");
-  pieces.at(-1)?.classList.add("touch-last");
-  return wordsOf(box).filter(within);
+  return lightStretch([...box.querySelectorAll(".w, .g")], [{ start, end }], MARKED)
+    .filter((piece) => piece.classList.contains("w"));
 }
 
 function unmark() {
@@ -129,23 +202,49 @@ function unmark() {
   tell();
 }
 
+/* The mark let go from outside — an area changed by a reading, a reminder
+   or a card, with no finger on the page — or its row would float over
+   whatever is shown now. */
+export const letMarkGo = () => { if (touchMark) unmark(); };
+
 function mark(box, key, panel, onPick, start, end, touching) {
   /* Marked anew in another box: the old one's words let go. */
   if (touchMark?.box && touchMark.box !== box) clear(touchMark.box);
   const words = paint(box, start, end);
   if (!words.length) return unmark();
   const pick = { panel, start, end };
-  touchMark = { box, key, panel, start, end, touching, text: words.map((word) => word.textContent).join(" "), act: () => onPick(pick) };
+  touchMark = { box, key, panel, start, end, touching, text: words.map((word) => word.textContent).join(" "), act: onPick ? () => onPick(pick) : null };
+  document.documentElement.classList.add("touch-marking");
+  /* Words that light up what they became and are looked up nowhere (the
+     vocabulary's example sentences, the reader's own side of a sentence
+     practised): marked, with no row. */
+  if (!onPick) {
+    if (touchPick) touchPick.hidden = true;
+    tell();
+    return;
+  }
   const row = touchPickButton();
   /* As it stands, the spaces and marks between the words included. */
   const stretch = document.createRange();
   stretch.setStartBefore(words[0]);
   stretch.setEndAfter(words[words.length - 1]);
   row.querySelector(".touch-pick-text").textContent = stretch.toString().replace(/\s+/g, " ").trim();
+  touchMark.copied = copiedText(box, stretch);
   nameTouchPick(touchLabel);
+  /* Already while a finger sweeps, saying what it has reached (author
+     2026-11-30), and then the finger goes through it to the words under
+     it: over the page's last lines it stood in the sweep's way. */
   row.hidden = false;
-  /* On the bar along the bottom, wherever its top is. */
-  const bar = document.querySelector(".window-actions");
+  row.classList.toggle("sweeping", !!touching);
+  if (!touching) row.classList.remove("see-through");
+  /* On the areas' bar along the bottom (phone-areas.js), wherever its top
+     is; in the vocabulary's sheet on the bar at the page's foot where there
+     is one, the reviews' answers — not the ways on at a story's end, which
+     scroll with it and may lie far below. */
+  const sheet = box.closest?.(".learn-sheet");
+  row.classList.toggle("in-sheet", !!sheet);
+  const answers = sheet?.querySelector(".learn-review-bar:not(.practice-end-bar)");
+  const bar = answers?.getBoundingClientRect().height ? answers : document.querySelector(".phone-areas");
   const edge = bar?.getBoundingClientRect();
   const top = edge && edge.height > 0 ? edge.top : window.innerHeight;
   /* Rounded down: the row reaches into the bar rather than leave a hair
@@ -155,10 +254,26 @@ function mark(box, key, panel, onPick, start, end, touching) {
      there: the page goes up by as much (the page ends with room for it,
      style.css). Not while a finger still sweeps. */
   if (!touching) uncover(words[words.length - 1], row);
-  /* What was looked up before steps back while something new is marked:
-     its spots beside the new mark's would read as two marks. */
-  document.documentElement.classList.add("touch-marking");
+  /* What was looked up before steps back while something new is marked
+     (the class above): its spots beside the new mark's would read as two
+     marks. */
   tell();
+}
+
+/* What copying the marked words puts on the clipboard: the stretch as it
+   stands, the marks between the words included, and the marks that cling
+   to its ends — the full stop after the last word, the "¿" before the
+   first (author 2026-11-25). Lines inside it stay lines. */
+export function copiedText(box, stretch) {
+  const before = document.createRange();
+  before.selectNodeContents(box);
+  before.setEnd(stretch.startContainer, stretch.startOffset);
+  const after = document.createRange();
+  after.selectNodeContents(box);
+  after.setStart(stretch.endContainer, stretch.endOffset);
+  const lead = before.toString().match(/[\p{P}\p{S}]*$/u)[0];
+  const tail = after.toString().match(/^[\p{P}\p{S}]*/u)[0];
+  return (lead + stretch.toString() + tail).replace(/[^\S\n]+/g, " ").trim();
 }
 
 function uncover(word, row) {
@@ -166,10 +281,14 @@ function uncover(word, row) {
   if (!(covered > 0)) return;
   for (let at = word.parentElement; at; at = at.parentElement) {
     if (!/(auto|scroll)/.test(window.getComputedStyle(at).overflowY) || at.scrollHeight <= at.clientHeight) continue;
-    /* The page is enlarged on a phone: its scrolling counts in its own
-       measure, the boxes in the screen's. */
-    const zoom = Number.parseFloat(window.getComputedStyle(at).zoom) || 1;
-    at.scrollBy?.({ top: Math.ceil((covered + 8) / zoom), behavior: "smooth" });
+    /* The system scrolls the word above the row, the row's room kept as
+       the scroller's padding in its own measure, before the phone's
+       enlargement: counted by hand, the enlargement was taken out once too
+       often and the word stayed partly under the card (author 2026-11-30). */
+    const frame = at.getBoundingClientRect();
+    const zoom = at.clientHeight ? frame.height / at.clientHeight : 1;
+    at.style.scrollPaddingBottom = `${Math.max(0, frame.bottom - row.getBoundingClientRect().top + 8) / zoom}px`;
+    word.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
     return;
   }
 }
@@ -194,6 +313,7 @@ let watchingBeside = false;
 function watchBeside() {
   if (watchingBeside) return;
   watchingBeside = true;
+  document.addEventListener("scroll", () => { scrolled = Date.now(); }, { passive: true, capture: true });
   let down = null;
   document.addEventListener("touchstart", (event) => {
     const touches = event.touches || [];
@@ -220,9 +340,68 @@ function pickable(node) {
   return null;
 }
 
+/* When the page last moved: a finger put down on a page still gliding
+   stops it, and is no tap on the word it lands on. */
+let scrolled = 0;
+const STOPPING = 150;
+
+/* A finger lands a little below where its owner aims (3a, author
+   2026-11-30): the point is read a few pixels higher first. */
+const LIFT = 4;
+function wordAt(x, y) {
+  return pickable(document.elementFromPoint(x, y - LIFT)) || pickable(document.elementFromPoint(x, y));
+}
+
+const rtl = (box) => window.getComputedStyle(box).direction === "rtl";
+
+/* The word a sweep starts on: where the finger went down, or the next one
+   the way it sweeps where it went down on the last sliver of a word, a
+   quarter of it and at most 8 px. */
+function sweepStart(x0, y0, rightwards, key) {
+  const found = wordAt(x0, y0);
+  if (!found || boxKeys.get(found.box) !== key) return null;
+  const words = wordsOf(found.box);
+  const at = words.indexOf(found.word);
+  const onward = rightwards !== rtl(found.box);
+  const box = found.word.getBoundingClientRect();
+  const sliver = Math.min(box.width / 4, 8);
+  const left = rightwards ? box.right - x0 : x0 - box.left;
+  const next = words[at + (onward ? 1 : -1)];
+  if (next && left >= 0 && left < sliver) {
+    const beside = next.getBoundingClientRect();
+    if (Math.abs(beside.top - box.top) < box.height / 2) return spanOf(next);
+  }
+  return spanOf(found.word);
+}
+
+/* Where a sweep reaches with the finger over this word (3b, author
+   2026-11-30): a word further on joins once the finger is past its middle,
+   and one already in stays until the finger has left it, so the mark's end
+   does not flicker between two words. */
+function sweptTo({ box, word }, x, anchor, now) {
+  const words = wordsOf(box);
+  const at = words.indexOf(word);
+  const from = words.findIndex((one) => Number(one.dataset.from) === anchor.start);
+  if (from < 0 || at === from) return { start: Math.min(anchor.start, spanOf(word).start), end: Math.max(anchor.end, spanOf(word).end) };
+  const onward = at > from;
+  const reached = now ? words.findIndex((one) => Number(onward ? one.dataset.to : one.dataset.from) === (onward ? now.end : now.start)) : from;
+  const rect = word.getBoundingClientRect();
+  const middle = (rect.left + rect.right) / 2;
+  const past = (x > middle) !== (onward === rtl(box));
+  const further = onward ? at > reached : at < reached;
+  const end = further && !past ? at + (onward ? -1 : 1) : at;
+  const one = words[end];
+  return onward
+    ? { start: anchor.start, end: Math.max(anchor.end, Number(one.dataset.to)) }
+    : { start: Math.min(anchor.start, Number(one.dataset.from)), end: anchor.end };
+}
+
 function watchTouch(box, panel, onPick, key) {
   boxKeys.set(box, key);
   box.classList.add("touch-words");
+  /* Words that look nothing up are marked in one grey, the group's
+     (author 2026-11-18): the stronger says what a lookup would take. */
+  box.classList.toggle("touch-plain", !onPick);
   carry(box, key, panel, onPick);
   watchBeside();
   box.addEventListener("touchstart", (event) => {
@@ -235,6 +414,7 @@ function watchTouch(box, panel, onPick, key) {
     let anchor = word ? spanOf(word) : null;
     let sweeping = false;
     let gone = false;
+    const stopping = Date.now() - scrolled < STOPPING;
     /* The rest of a touch goes to the node it began on, even where a
        drawing in the meantime took it off the page: heard there. */
     const target = event.target;
@@ -245,23 +425,41 @@ function watchTouch(box, panel, onPick, key) {
         if (Math.hypot(x - x0, y - y0) <= SLOP) return;
         if (Math.abs(y - y0) > Math.abs(x - x0)) { gone = true; return; }
         sweeping = true;
+        anchor = sweepStart(x0, y0, x > x0, key) || anchor;
       }
       if (moved.cancelable) moved.preventDefault();
-      const found = pickable(document.elementFromPoint(x, y));
+      const found = wordAt(x, y);
       if (!found || boxKeys.get(found.box) !== key) return;
-      const here = spanOf(found.word);
-      anchor ||= here;
-      mark(found.box, key, panel, onPick, Math.min(anchor.start, here.start), Math.max(anchor.end, here.end), true);
+      anchor ||= spanOf(found.word);
+      const stretch = sweptTo(found, x, anchor, touchMark?.key === key && touchMark.touching ? touchMark : null);
+      mark(found.box, key, panel, onPick, stretch.start, stretch.end, true);
+      /* The finger down where the card lies: the card all but clears, so
+         the words under it are seen as they are marked. */
+      if (touchPick && !touchPick.hidden) touchPick.classList.toggle("see-through", y > touchPick.getBoundingClientRect().top - 12);
     };
     const done = (ended) => {
       for (const [type, listener] of listeners) target.removeEventListener(type, listener);
       if (gone) return;
-      /* No click after it: a word touched is marked, not picked. */
-      if (ended.cancelable) ended.preventDefault();
+      /* No click after it: a word touched is marked, not picked. A tap
+         beside the words keeps its click, which opens the field
+         (writeOnBlank). */
+      if (ended.cancelable && (sweeping || anchor)) ended.preventDefault();
       if (ended.type === "touchcancel") return;
       if (sweeping && touchMark?.key === key) {
-        touchMark.touching = false;
-        tell();
+        /* The card comes once the finger is lifted, and the words under
+           it go up above it. */
+        mark(touchMark.box, key, panel, onPick, touchMark.start, touchMark.end, false);
+      } else if (!sweeping && anchor && touchMark?.key === key && !touchMark.touching
+                 && anchor.start >= touchMark.start && anchor.end <= touchMark.end) {
+        /* A tap on what is marked lets it go (author 2026-11-27). */
+        unmark();
+      } else if (!sweeping && anchor && onPick) {
+        /* A word tapped is looked up at once (author 2026-11-30): one word
+           is mostly hit right, and one hit wrong costs a tap either way. A
+           tap that stopped the page scrolling looks nothing up. */
+        if (stopping) return;
+        unmark();
+        onPick({ panel, start: anchor.start, end: anchor.end });
       } else if (!sweeping && anchor) {
         /* Drawn anew under the finger: the box now in its place. */
         const point = ended.changedTouches?.[0];
@@ -277,12 +475,15 @@ function watchTouch(box, panel, onPick, key) {
 
 /* key names the box among those of a reading, so that a mark outlives
    the drawing that replaces it. */
+/* `onPick` null: on a phone the words are marked and their places lit, and
+   nothing is looked up; elsewhere nothing happens. */
 export function watchSelection(box, panel, onPick, key = `panel:${panel}`) {
   let anchor = null;
   if (onPhone()) {
     watchTouch(box, panel, onPick, key);
     return;
   }
+  if (!onPick) return;
 
   const extend = (target) => {
     const word = wordSpan(target);

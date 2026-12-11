@@ -14,20 +14,22 @@
    - docs/DEVELOPMENT.md names every file of src/, src/platform/, src/ui/
      and the shell, every folder of src/, every npm script and every script
      a developer runs — so a new file cannot leave the page behind;
-   - docs/behind-a-translation.md lists every question the model is asked:
-     each prompt of src/prompts/ has a numbered row in its table, and no row
-     is left without one;
+   - docs/behind-a-translation.md and docs/behind-the-learning.md list
+     every question the model is asked: each prompt of src/prompts/ has a
+     numbered row in one of their tables, and no row is left without one;
    - with --staged, run as the pre-commit hook: a commit that changes the app
      without touching CHANGELOG.md is reminded of it. Only reminded — a
      comment or a test changes the app's files without changing what it does.
      Likewise where the path of a reading changed and the page on it did not.
+     And where the page's look or drawing changed, the phone's bars are
+     checked in a real browser (npm run test:phone): too slow for every
+     npm test, and a change elsewhere cannot move a line.
 
    Usage: node scripts/check.mjs [--staged]
    The hook: git config core.hooksPath scripts/hooks */
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { UNFINISHED_IN } from "./unfinished.mjs";
 import { dirname, join, normalize, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -84,10 +86,12 @@ export function missingFromDevelopment(page, { src, dirs, platform, ui, shell, n
   return wanted.filter((name) => !page.includes(name));
 }
 
-/* Which row of the table in docs/behind-a-translation.md a prompt is: the
-   number its question carries there and in the diagrams. Two prompts for
-   one question — with one translation and with two — share a number. An
-   empty one is a question the page leaves out: the flashcards'. */
+/* Which row a prompt is in the tables of docs/behind-a-translation.md (a
+   reading's questions) and docs/behind-the-learning.md (the flashcards',
+   the vocabulary's and practice sentences'): the number its question
+   carries there and in the diagrams, one numbering across both. Two
+   prompts for one question — with one translation and with two — share a
+   number. An empty one is a question the pages leave out. */
 export const REQUESTS = {
   detectPrompt: "Q1",
   translatePrompt: "Q2",
@@ -96,37 +100,44 @@ export const REQUESTS = {
   wordClassPrompt: "Q5",
   findVerbsPrompt: "Q6",
   annotateVerbsPrompt: "Q7",
-  alternativesPrompt: "Q11",
-  verbFormPrompt: "Q12",
-  meaningPrompt: "Q13",
-  passagePrompt: "Q15",
-  synonymPrompt: "Q16",
-  explainMorePrompt: "Q18",
-  exampleSentencePrompt: "Q19",
-  spellingPrompt: "Q20",
-  wordLanguagePrompt: "Q21",
-  checkFactsPrompt: "Q22",
-  improveCardPrompt: "",
-  explainCardPrompt: "",
-  checkCardNotesPrompt: "",
-  headwordPrompt: "",
+  alternativesPrompt: "Q8",
+  verbFormPrompt: "Q9",
+  meaningPrompt: "Q10",
+  passagePrompt: "Q11",
+  synonymPrompt: "Q12",
+  explainMorePrompt: "Q13",
+  exampleSentencePrompt: "Q14",
+  spellingPrompt: "Q15",
+  wordLanguagePrompt: "Q16",
+  baseFormPrompt: "Q17",
+  headwordPrompt: "Q18",
+  cardSentencePrompt: "Q19",
+  anotherMeaningPrompt: "Q20",
+  cardNotesPrompt: "Q21",
+  memoryHookPrompt: "Q22",
+  practiceStoryPrompt: "Q23",
+  practiceGradePrompt: "Q24",
+  practiceFeedbackPrompt: "Q25",
 };
 
 export const READING_PAGE = "docs/behind-a-translation.md";
+export const LEARNING_PAGE = "docs/behind-the-learning.md";
+const PAGES = `${READING_PAGE} and ${LEARNING_PAGE}`;
 
-/* Where that page and the prompts no longer agree: a prompt without a
-   number, a number without a row, a row without a prompt. */
+/* Where those pages, read as one, and the prompts no longer agree: a
+   prompt without a number, a number without a row, a row without a
+   prompt. */
 export function staleRequests(page, prompts, requests = REQUESTS) {
   const rows = new Set([...page.matchAll(/^\| (Q\d+) \|/gm)].map((match) => match[1]));
   const live = prompts.filter((name) => name in requests);
   const numbered = new Set(live.map((name) => requests[name]).filter(Boolean));
   return [
     ...prompts.filter((name) => !(name in requests))
-      .map((name) => `${READING_PAGE}: ${name} is a question the page does not know — give it a row and a box there, and its number in scripts/check.mjs`),
+      .map((name) => `${PAGES}: ${name} is a question neither page knows — give it a row and a box on one, and its number in scripts/check.mjs`),
     ...live.filter((name) => requests[name] && !rows.has(requests[name]))
-      .map((name) => `${READING_PAGE}: no row ${requests[name]} for ${name}`),
+      .map((name) => `${PAGES}: no row ${requests[name]} for ${name}`),
     ...[...rows].filter((row) => !numbered.has(row))
-      .map((row) => `${READING_PAGE}: row ${row} has no prompt behind it any more`),
+      .map((row) => `${PAGES}: row ${row} has no prompt behind it any more`),
   ];
 }
 
@@ -188,8 +199,8 @@ if (import.meta.main) {
     }
   }
 
-  const reading = join(ROOT, READING_PAGE);
-  if (existsSync(reading)) problems.push(...staleRequests(readFileSync(reading, "utf8"), promptNames()));
+  const pages = [READING_PAGE, LEARNING_PAGE].map((page) => join(ROOT, page)).filter(existsSync);
+  if (pages.length) problems.push(...staleRequests(pages.map((page) => readFileSync(page, "utf8")).join("\n"), promptNames()));
 
   const updates = readFileSync(join(ROOT, "src/updates.js"), "utf8");
   for (const [, anchor] of updates.matchAll(/\$\{PROJECT_URL\}#([\w-]+)/g)) {
@@ -243,22 +254,27 @@ if (import.meta.main) {
       console.warn(`Reminder: the app changed (${app.length} file${app.length > 1 ? "s" : ""}) and CHANGELOG.md did not.` +
         " Add a line under Unreleased if a reader would notice.");
     }
+    /* The phone's bars, each with its line exactly while something lies
+       behind it: a rule anywhere in the look can take one away. */
+    if (staged.some((f) => /^(src\/ui\/|index\.html)/.test(f))) {
+      try {
+        execFileSync("npm", ["run", "--silent", "test:phone"], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
+      } catch (error) {
+        problems.push(`The phone's bars (npm run test:phone):\n${[...new Set(String(error.stdout || "").split("\n").filter((line) => /^ {2}\d+×/.test(line)))].join("\n") || error.message}`);
+      }
+    }
     /* Who is asked what, and who steps in: no list can tell whether the
        page still says it, so it is read again whenever these change. */
-    const path = staged.filter((f) => /^src\/(run|ask|detect)\.js$|^src\/prompts\//.test(f));
+    const path = staged.filter((f) => /^src\/(run|ask|detect)\.js$|^src\/prompts\/(?!card|practice)/.test(f));
     if (path.length && !staged.includes(READING_PAGE)) {
       console.warn(`Reminder: the path of a reading changed (${path.join(", ")}) and ${READING_PAGE} did not.` +
         " Read its diagrams against the change.");
     }
-  }
-
-  /* What can only be written once the stores have answered: the store
-     pages' addresses and the counter's. The export refuses them; until then
-     every commit says so. */
-  for (const [file, holes] of UNFINISHED_IN) {
-    const text = existsSync(join(ROOT, file)) ? readFileSync(join(ROOT, file), "utf8") : "";
-    const open = holes.filter((hole) => hole.test(text));
-    if (open.length) console.warn(`Reminder: ${file} still holds ${open.map(String).join(", ")} — fill it in before the release.`);
+    const learning = staged.filter((f) => /^src\/(card|practice|review|schedule|memory|sync)\.js$|^src\/prompts\/(card|practice)\.js$/.test(f));
+    if (learning.length && !staged.includes(LEARNING_PAGE)) {
+      console.warn(`Reminder: the learning changed (${learning.join(", ")}) and ${LEARNING_PAGE} did not.` +
+        " Read its diagrams against the change.");
+    }
   }
 
   if (problems.length) {

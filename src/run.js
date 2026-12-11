@@ -25,16 +25,17 @@ import {
   alternativesFor,
   spellingFor,
   wordLanguageFor,
+  lookupBaseForm,
 } from "./ask.js";
 import { checkerOffer, inAnotherLanguage, languageByDictionaries, mayBeMisspelled, spellingLanguages, spellingWords, translationWords, wordLanguage } from "./spelling.js";
-import { glancePairs, glossOf, placeThird, placeUnits } from "./glance.js";
+import { glanceGroups, glossOf, placeThird, placeUnits } from "./glance.js";
 import { asHeadword, casedLike } from "./parse/alternatives.js";
 import { unitsFromLinks, unitsOfThird } from "./parse/glance.js";
 import { rangesAcross } from "./match/links.js";
 import { spotsFor } from "./match/positions.js";
 import { SHORT_MAX_WORDS, wordCount } from "./text.js";
 import { sentenceAround } from "./sentence.js";
-import { deviceBaseForm, deviceBaseOfWord, deviceHeadword, verbMeaning } from "./base-form.js";
+import { basedText, deviceBaseForm, deviceBaseOfWord, deviceHeadword, verbMeaning } from "./base-form.js";
 
 export { SHORT_MAX_WORDS };
 
@@ -115,9 +116,13 @@ export function emptyState() {
     text: "",
     short: false,
     sentence: null,
+    /* The looked-up words' base form in short mode (lookedUpBase). */
+    lookupBase: "",
     source: null,
     panels: [],
     words: null,
+    /* The reader's hidden words the text holds, passed over as terms. */
+    hiddenWords: [],
     verbs: null,
     forms: [],
     wordAlign: null,
@@ -166,7 +171,7 @@ export function emptyState() {
    wherever a term stands on it, since the term is already drawn. */
 function untangle(state, only = "") {
   if ((!only || only === "words") && state.words?.length && state.forms.length) {
-    state.words = withoutVerbs(state.words, state.forms);
+    state.words = withoutVerbs(state.words, state.forms, state.source?.code || "");
   }
   if (only === "words") return;
   if (state.verbs?.length && state.words?.length) {
@@ -181,7 +186,7 @@ function untangle(state, only = "") {
 /* `later`, where the window offers it, holds the verbs and the terms back
    while their section is folded away: `folded(key)` says whether it is as
    the reading starts, and `unfolded(key)` settles once it is opened. */
-export async function runText(text, { settings, translation, llm, aligner = null, identifier = null, speller = null, dictionary = null, onChange, language = "", languageBy = "", guesses = [], sentence = null, asTyped = false, choice = null, kept = null, later = null }) {
+export async function runText(text, { settings, translation, llm, aligner = null, identifier = null, speller = null, dictionary = null, onChange, language = "", languageBy = "", guesses = [], sentence = null, asTyped = false, choice = null, kept = null, later = null, known = null }) {
   const state = emptyState();
   const blame = (error) => {
     const found = faultOf(error);
@@ -363,10 +368,14 @@ export async function runText(text, { settings, translation, llm, aligner = null
       return missing ? "missing" : "no-answer";
     }
     if (!named) return "unknown-source";
-    if (!(await translation?.running?.())) return "no-device";
-    /* A pair Apple cannot translate at all is no download away: telling
-       the reader to load its pack sent them after one that does not exist. */
-    return (await pairOf(to)) === "unsupported" ? "unsupported" : "missing";
+    if (!(await translation?.running?.())) return translation?.tooOld?.() ? "old-system" : "no-device";
+    /* The pack is named only where Apple says it is a download away. A
+       pair Apple cannot translate at all has none to load; one whose pack
+       is there, or about which Apple did not answer in time, failed for
+       another reason — "the pack is missing" over a pack the settings
+       showed as loaded sent the reader after nothing (author 2026-11-30). */
+    const pair = await pairOf(to);
+    return pair === "unsupported" ? "unsupported" : pair === PAIR_DOWNLOADABLE ? "missing" : "no-answer";
   };
 
   if (state.short) {
@@ -563,6 +572,22 @@ export async function runText(text, { settings, translation, llm, aligner = null
       return { text: words, meaning, note: "", device: true, dictionary: held, ...(base ? { verb: { infinitive: base, form: words } } : {}) };
     };
 
+    /* The looked-up words' base form, which the card button finds them in
+       the vocabulary by ("los osos" under *el oso*): the term's below them
+       where it is those words, else asked as a term's is, else Apple's
+       tagger. "" where none is named. */
+    const lookedUpBase = async (words) => {
+      const fold = (value) => String(value || "").trim().toLocaleLowerCase();
+      const term = state.words?.[0];
+      if (term && fold(term.text) === fold(words)) return term.verb?.infinitive || term.infinitive || term.headword || "";
+      if (!asked) return "";
+      if (llm) {
+        const sentence = state.sentence?.apart ? null : askedSentence();
+        return lookupBaseForm(llm, { term: words, text: sentence?.text || words, source: asked }).catch(() => "");
+      }
+      return (await basedText(translation, asked, words)).of(words);
+    };
+
     /* The upper panel first and alone, so it is reliably filled first; then
        the second panel and the term side by side, the panel's question sent
        first so that a model answering one at a time answers it first. */
@@ -579,6 +604,7 @@ export async function runText(text, { settings, translation, llm, aligner = null
     if (!llm && dictionary && !keptWords && from && showsSection(settings, "terms", detected.code)) {
       state.words = [await deviceTerm(looked())];
     }
+    state.lookupBase = await lookedUpBase(looked());
     state.busy = false;
     tell();
     return state;
@@ -592,7 +618,7 @@ export async function runText(text, { settings, translation, llm, aligner = null
     model: async (code, panel) => {
       if (!llm) return "";
       try {
-        return await translateText(llm, { text, target: code });
+        return await translateText(llm, { text, target: code, onCut: () => { panel.cut = true; } });
       } catch (error) {
         /* Which panel it was is not interesting — the reason is, and it is
            recorded once for the whole run. */
@@ -744,20 +770,32 @@ export async function runText(text, { settings, translation, llm, aligner = null
       tell();
     });
 
-  if (wantWords && keptWords) state.words = keptWords;
+  if (wantWords && keptWords) {
+    state.words = keptWords;
+    state.hiddenWords = kept.hiddenWords || [];
+  }
   const lateWords = wantWords && !keptWords && heldBack("terms");
   state.status.words = wantWords && !keptWords ? (lateWords ? "later" : "working") : "";
   const wordsDone = !wantWords || keptWords
     ? Promise.resolve()
     : gate(lateWords, "terms", "words")
-    .then(() => wordsFor(llm, {
-    text,
-    source: asked,
-    sourceName: askedName,
-    languages: settings.languages,
-    levels: settings.levels,
-    identifier,
-  }))
+    .then(async () => {
+      /* The reader's known words of this language, and on the Mac and the
+         iPhone the text in base forms to find them by (memory.js). */
+      const knownForms = asked ? known?.(asked) || null : null;
+      state.hiddenWords = [];
+      return wordsFor(llm, {
+        text,
+        source: asked,
+        sourceName: askedName,
+        languages: settings.languages,
+        levels: settings.levels,
+        identifier,
+        known: knownForms,
+        based: knownForms?.size ? await basedText(translation, asked, text) : null,
+        hidden: state.hiddenWords,
+      });
+    })
     .then((list) => {
       state.words = list;
       state.status.words = "";
@@ -862,21 +900,15 @@ function glanceSentences(state, text, reader) {
     ? [readerPanel, ...translated.filter((index) => index !== readerPanel)]
     : translated;
 
-  /* Each panel is paired with the original sentence by sentence, and a panel
-     that does not come apart into as many sentences is left out rather than
-     paired by guesswork. */
-  const pairsOf = (index) => {
-    const pairs = glancePairs(text, state.panels[index].text);
-    return pairs.length ? pairs : null;
-  };
-  const first = columns[0] === undefined ? null : pairsOf(columns[0]);
-  if (!first) return null;
-  const secondPairs = columns[1] === undefined ? null : pairsOf(columns[1]);
-  const second = secondPairs && secondPairs.length === first.length ? columns[1] : -1;
-
-  const sentences = first.map((pair, index) => ({
-    ...pair,
-    second: second === -1 ? null : secondPairs[index].to,
+  /* Each panel is paired with the original by groups of sentences that all
+     of them agree on (glanceGroups), so that a translation cut differently
+     from the other is never left out. */
+  if (columns[0] === undefined) return null;
+  const second = columns[1] === undefined ? -1 : columns[1];
+  const groups = glanceGroups(text, columns.slice(0, 2).map((index) => state.panels[index].text));
+  const sentences = groups.map((group) => ({
+    ...group,
+    second: group.second || null,
     status: "waiting",
     units: null,
   }));

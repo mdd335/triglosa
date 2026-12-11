@@ -49,11 +49,14 @@ test("with the permission the text is selected, and the permission is not mentio
   assert.match(said[3], /^Get started\. Select text/);
   assert.match(said[0], /^Triglosa runs/);
   assert.doesNotMatch(said[3], /⌘C/);
+  /* Where getting started leads: flashcards, and the vocabulary that the
+     first steps give way to. */
+  assert.match(said[3], /as flashcards and practice them in the vocabulary\.$/);
 });
 
 test("without a shortcut the step says where one is set", () => {
   const said = steps(draw("en", "mac", { key: "" }));
-  assert.match(said[3], /press your shortcut\. You set it in the settings under “Shortcuts”\./);
+  assert.match(said[3], /press your shortcut\. You set it in the settings\./);
 });
 
 test("no sentence holds a semicolon", () => {
@@ -77,30 +80,37 @@ test("the box, the buttons and the links say what was done", () => {
   assert.strictEqual(box.checked, true);
   box.checked = false;
   box.dispatchEvent(new dom.window.Event("change"));
-  const [settings, close] = view.querySelectorAll(".welcome-foot button");
-  /* Not the grey of a button beside the one that matters: there are two,
-     alike, a row of buttons with a symbol each. */
+  /* One way on, to the vocabulary: the settings through the steps' links,
+     the window's own button closing the window. */
+  const buttons = view.querySelectorAll(".welcome-foot button");
+  assert.strictEqual(buttons.length, 1);
+  const [onward] = buttons;
   assert.ok(view.querySelector(".welcome-foot > .button-row"));
-  assert.strictEqual(close.className, settings.className);
-  assert.deepStrictEqual([settings.dataset.icon, close.dataset.icon], ["settings", "close"]);
+  assert.strictEqual(onward.dataset.icon, "vocabulary");
+  assert.strictEqual(onward.textContent, "Go to Vocabulary");
   assert.strictEqual(view.querySelector(".welcome-steps strong").textContent, "Ctrl+Alt+T");
-  settings.click();
-  close.click();
-  for (const link of view.querySelectorAll(".text-link")) link.click();
-  assert.deepStrictEqual(done, [["hide", false], "settings", "close", "readme"]);
+  view.querySelector(".welcome-steps a").click();
+  onward.click();
+  for (const link of view.querySelectorAll(".welcome-more .text-link")) link.click();
+  assert.deepStrictEqual(done, [["hide", false], "settings", "close", "readme"], "a step's link, the way on, the README");
 });
 
-test("every step that leads to the settings names the page it is on, and the model's leads nowhere else", () => {
+/* As in a question mark's card (author 2026-12-08): "settings" a link to
+   the page, the page itself not named. */
+test("every step that leads to the settings links the word to the page it is on", () => {
   for (const code of INTERFACE_LANGUAGES) {
     for (const system of ["windows", "mac"]) {
       const text = labels(code, system);
-      const view = draw(code, system);
-      const said = steps(view);
-      assert.ok(said[1].includes(text.groupLanguages), `${code} ${system}: languages`);
-      assert.ok(said[2].includes(text.groupModel), `${code} ${system}: model`);
-      assert.ok(said[3].includes(text.groupShortcuts), `${code} ${system}: shortcut`);
-      if (said[4]) assert.ok(said[4].includes(text.groupReadingEntry), `${code} ${system}: permission`);
-      assert.strictEqual(view.querySelectorAll(".welcome-steps a").length, 0, `${code} ${system}: no link in a step`);
+      const opened = [];
+      const view = draw(code, system, { consent: null, asking: true }, { onSettings: (page) => opened.push(page) });
+      const links = [...view.querySelectorAll(".welcome-steps a, .welcome-consent a")].filter((one) => !/privacy|Datenschutz|privacidad|confidentialité|privacy|privacidade|конфиденциальности/i.test(one.textContent) && one.closest("li, .welcome-consent-body"));
+      for (const one of links) one.click();
+      const pages = system === "mac" ? ["languages", "model", "shortcuts", "reading", "about"] : ["languages", "model", "shortcuts", "about"];
+      assert.deepStrictEqual(opened, pages, `${code} ${system}`);
+      const said = steps(view).join(" ");
+      for (const name of [text.groupLanguages, text.groupShortcuts, text.groupReadingEntry]) {
+        assert.ok(!said.includes(`${name}“`) && !said.includes(`${name}”`) && !said.includes(`${name}»`) && !said.includes(`${name} »`), `${code} ${system}: "${name}" not named`);
+      }
     }
   }
 });
@@ -115,7 +125,7 @@ test("the window that asks puts the count as a question with two answers, and sa
   const box = asked.querySelector(".welcome-consent");
   assert.ok(box.textContent.includes(text.welcome.stats.question));
   assert.ok(box.textContent.includes(text.statsHint), "in the settings' words");
-  assert.ok(box.textContent.includes(text.welcome.stats.change));
+  assert.ok(box.textContent.includes("You can change this at any time in the settings."));
   assert.ok(box.querySelector(".welcome-consent-body").textContent.endsWith(text.statsThanks), "thanked last");
   assert.strictEqual(box.querySelector("input"), null, "no box to tick");
   const [no, yes] = box.querySelectorAll(".button-row button");
@@ -124,21 +134,23 @@ test("the window that asks puts the count as a question with two answers, and sa
   yes.click();
   no.click();
   assert.deepStrictEqual(answers, [true, false]);
-  const linked = box.querySelector("a");
+  const linked = [...box.querySelectorAll("a")].at(-1);
   assert.strictEqual(linked.textContent, "privacy policy");
   linked.click();
   assert.strictEqual(privacy.length, 1);
-  assert.strictEqual(draw("en", "mac", { consent: true, asking: true, answered: true }).querySelector(".welcome-consent-done").textContent,
-    text.welcome.stats.yesDone);
+  const opened = [];
+  const done = draw("en", "mac", { consent: true, asking: true, answered: true }, { onSettings: (page) => opened.push(page) }).querySelector(".welcome-consent-done");
+  assert.strictEqual(done.textContent, "Thank you. You can change this in the settings.");
+  done.querySelector("a").click();
+  assert.deepStrictEqual(opened, ["about"], "the link leads to where it is changed");
   assert.strictEqual(draw("en", "mac", { consent: false, asking: true, answered: true }).querySelector(".welcome-consent-done").textContent,
-    text.welcome.stats.noDone);
+    "Nothing is counted. You can change this in the settings.");
   const later = draw("en", "mac", { consent: false });
   assert.strictEqual(later.querySelector(".welcome-consent, .welcome-consent-done"), null, "asked before, asked no more");
   for (const code of INTERFACE_LANGUAGES) {
     const words = labels(code).welcome.stats;
     for (const key of ["question", "yes", "no", "change", "yesDone", "noDone"]) assert.ok(words[key], `${code} ${key}`);
-    assert.ok(words.change.includes(labels(code).groupAbout), `${code}: where it is changed`);
-    assert.ok(words.yesDone.includes(labels(code).groupAbout), `${code}: where it is changed`);
+    for (const key of ["change", "yesDone", "noDone"]) assert.strictEqual(words[key]((word) => `[${word}]`).join("").match(/\[/g).length, 1, `${code} ${key}: the settings linked`);
     assert.strictEqual(labels(code).statsPrivacy((word) => word).length, 3, `${code}: the privacy policy linked`);
   }
 });
@@ -235,7 +247,7 @@ const touchEvent = (type, target, x = 10, y = 10) => {
   return event;
 };
 
-test("on the phone a tap on a word looks it up at once and says what it became; a sweep marks nothing", async () => {
+test("on the phone a tap on a word looks it up at once and lights its places, with no sign; a sweep marks nothing", async () => {
   globalThis.TRIGLOSA_SYSTEM = "ios";
   try {
     const node = exampleView(labels("de").welcome.example, "de");
@@ -252,14 +264,14 @@ test("on the phone a tap on a word looks it up at once and says what it became; 
     pasear.dispatchEvent(touchEvent("touchend", pasear));
     assert.strictEqual(node.querySelector(".glance-lit, .glance.shown, .touch-marked"), null);
     assert.strictEqual(node.querySelector('.row[data-hl="sel"]'), null);
-    /* A tap: the entry, the sign over the word, its places. */
+    /* A tap: the entry and its places, no sign over the word. */
     const salimos = find("salimos");
     salimos.dispatchEvent(touchEvent("touchstart", salimos));
     const lifted = touchEvent("touchend", salimos);
     salimos.dispatchEvent(lifted);
     assert.ok(lifted.defaultPrevented, "no click after the tap");
     assert.ok(node.querySelector('.row[data-hl="sel"]'), "looked up");
-    assert.strictEqual(node.querySelector(".glance.shown").textContent, "gingen");
+    assert.strictEqual(node.querySelector(".glance.shown"), null, "no sign under a finger");
     assert.ok(node.querySelector('.words[data-panel="1"] .glance-lit'));
     assert.ok(node.querySelector('.words[data-panel="0"]').classList.contains("touch-words"), "still after the pick");
     /* Another word: one entry, the new one. */
@@ -267,12 +279,16 @@ test("on the phone a tap on a word looks it up at once and says what it became; 
     casco.dispatchEvent(touchEvent("touchstart", casco));
     casco.dispatchEvent(touchEvent("touchend", casco));
     assert.strictEqual(node.querySelectorAll('.row[data-hl="sel"]').length, 1);
-    assert.strictEqual(node.querySelector('.row[data-hl="sel"] .term').textContent, "casco antiguo");
-    /* A tap beside the words lets the sign go. */
+    assert.strictEqual(node.querySelector('.row[data-hl="sel"] .term').textContent, "casco");
+    /* Marked as a reading's finger marks it, the one word alone. */
+    assert.deepStrictEqual([...node.querySelectorAll(".touch-marked")].map((one) => one.textContent), ["casco"]);
+    assert.ok(node.querySelector(".touch-marked").classList.contains("touch-first") && node.querySelector(".touch-marked").classList.contains("touch-last"));
+    /* A tap beside the words lets the lights go. */
     const beside = node.querySelector(".row");
     beside.dispatchEvent(touchEvent("touchstart", beside));
     beside.dispatchEvent(touchEvent("touchend", beside));
-    assert.strictEqual(node.querySelector(".glance.shown"), null);
+    assert.strictEqual(node.querySelector(".glance-lit"), null);
+    assert.strictEqual(node.querySelector(".touch-marked"), null, "and the mark");
     node.remove();
   } finally {
     delete globalThis.TRIGLOSA_SYSTEM;
@@ -299,7 +315,9 @@ test("every word of the example's original can be picked: its entry, its synonym
       assert.strictEqual(node.querySelectorAll('.row[data-hl="sel"]').length, 1, `${code}: "${word.textContent}" picked, once`);
       const row = node.querySelector('.row[data-hl="sel"]');
       const lit = node.querySelectorAll('.words:not([data-panel="0"]) .sel');
-      const entry = example.picks.find((pick) => pick.text === row.querySelector(".term").textContent);
+      const term = row.querySelector(".term").textContent;
+      const same = example.picks.filter((pick) => pick.text === term);
+      const entry = same.find((pick) => pick.at === Number(word.dataset.from)) || same.find((pick) => pick.at == null);
       assert.ok(entry, `${code}: "${word.textContent}" has its entry`);
       const wanted = entry.in.filter(Boolean).length;
       assert.strictEqual(lit.length, wanted, `${code}: "${entry.text}" marked in ${wanted} translations`);
@@ -308,6 +326,39 @@ test("every word of the example's original can be picked: its entry, its synonym
     }
     node.remove();
   }
+});
+
+/* As in a reading (author 2026-12-02): a click inside a marked term looks
+   up the word under the pointer, never the whole term. */
+test("a word of a marked term in the example looks up that word alone", () => {
+  for (const code of INTERFACE_LANGUAGES) {
+    const example = labels(code).welcome.example;
+    const node = exampleView(example, code);
+    document.body.append(node);
+    const words = () => [...node.querySelectorAll('.words[data-panel="0"] .w')];
+    for (const at of words().keys()) {
+      const word = words()[at];
+      click(word);
+      assert.strictEqual(node.querySelector('.row[data-hl="sel"] .term').textContent, word.textContent, `${code}: "${word.textContent}" alone`);
+      assert.strictEqual(node.querySelector('.words[data-panel="0"] .sel').textContent, word.textContent, `${code}: "${word.textContent}" framed alone`);
+    }
+    node.remove();
+  }
+});
+
+/* "a" stands twice in the Spanish original, once inside "a cántaros":
+   each is explained where it stands. */
+test("a word that stands twice in the example's original has an entry for each place", () => {
+  const node = exampleView(labels("de").welcome.example, "de");
+  document.body.append(node);
+  const notes = [];
+  for (const from of ["14", "34"]) {
+    click(node.querySelector(`.words[data-panel="0"] .w[data-from="${from}"]`));
+    notes.push(node.querySelector('.row[data-hl="sel"]').textContent);
+  }
+  assert.notStrictEqual(notes[0], notes[1]);
+  assert.match(notes[0], /cántaros/);
+  node.remove();
 });
 
 test("a word of a translation in the example is not picked", () => {
@@ -328,4 +379,51 @@ test("a word that stands twice in a translation is marked where it belongs", () 
   assert.strictEqual(text.indexOf("in der"), [...lit.parentNode.childNodes].slice(0, [...lit.parentNode.childNodes].indexOf(lit))
     .reduce((n, child) => n + child.textContent.length, 0), "the second \"in\", before \"der\"");
   node.remove();
+});
+
+test("the switch for starting with the computer stands under the steps where it is handed in", async () => {
+  assert.strictEqual(draw("en", "mac").querySelector("input.toggle"), null);
+  const written = [];
+  const view = draw("en", "mac", { atLogin: { read: async () => true, write: async (on) => { written.push(on); } } });
+  const control = view.querySelector(".welcome-steps + .learn-setting input.toggle");
+  assert.ok(control, "the switch follows the steps");
+  assert.match(view.querySelector(".welcome-steps + .learn-setting").textContent, /Start at login/);
+  assert.ok(control.disabled, "greyed until the system answers");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.ok(control.checked && !control.disabled);
+  control.checked = false;
+  control.dispatchEvent(new dom.window.Event("change"));
+  assert.deepStrictEqual(written, [false]);
+});
+
+test("a switch that does not take is turned back and says so", async () => {
+  const view = draw("en", "windows", { atLogin: { read: async () => false, write: async () => { throw new Error("no"); } } });
+  const control = view.querySelector("input.toggle");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  control.checked = true;
+  control.dispatchEvent(new dom.window.Event("change"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.strictEqual(control.checked, false);
+  assert.match(view.querySelector(".hint.failed").textContent, /could not be changed/);
+});
+
+/* The example is drawn with the reading window's stylesheet alone: a rule of
+   the page around it that reaches into it moves its parts from where the
+   window has them (an ≈ six pixels low, author 2026-12-08). */
+test("no rule of the first steps' page reaches into the example", () => {
+  const css = fs.readFileSync(new URL("../../src/ui/style.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const page = /(^|\s)\.(welcome-sheet|phone-welcome)(\s|$)/;
+  const selectors = [...css.matchAll(/([^{}]+)\{/g)].flatMap(([, list]) => list.split(","))
+    .map((one) => one.trim()).filter((one) => page.test(one));
+  assert.ok(selectors.length > 3, "the page's rules found");
+  for (const system of ["mac", "windows"]) {
+    const view = draw("de", system, { example: exampleView(labels("de", system).welcome.example, "de") });
+    document.body.append(view);
+    assert.ok(view.querySelector(".welcome-example .label"), "the example's own labels there to be reached");
+    for (const selector of selectors) {
+      const inside = [...document.querySelectorAll(selector)].filter((node) => node.closest(".welcome-example"));
+      assert.strictEqual(inside.length, 0, `${system}: ${selector}`);
+    }
+    view.remove();
+  }
 });

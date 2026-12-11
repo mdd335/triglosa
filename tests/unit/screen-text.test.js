@@ -236,7 +236,7 @@ test("words whose boxes only touch keep every letter", () => {
   assert.strictEqual(screenText(lines), "Ende eines Satzes.");
 });
 
-test("the shortcut under the pointer is answered either way: a piece read, or why there is none", async () => {
+test("a frame on the screen is answered either way: drawn, or why there is none", async () => {
   /* The shell as the page meets it: commands and events through its
      internals, here a stand-in that keeps what is listened for. */
   const listened = new Map();
@@ -253,15 +253,16 @@ test("the shortcut under the pointer is answered either way: a piece read, or wh
   globalThis.__TAURI_INTERNALS__ = internals;
   globalThis.window = { __TAURI_INTERNALS__: internals };
   try {
-    const { onPointerScreen } = await import("../../src/platform/screen.js");
-    const read = [];
+    const { onScreen } = await import("../../src/platform/screen.js");
+    const chosen = [];
     const failed = [];
-    await onPointerScreen({ onRead: (piece) => read.push(piece), onFailed: (reason) => failed.push(reason) });
-    listened.get("pointer-screen")({ payload: { sentence: true, at: [3, 4], size: [10, 10] } });
-    listened.get("pointer-failed")({ payload: "permission" });
-    listened.get("pointer-failed")({ payload: null });
-    assert.deepStrictEqual(read, [{ sentence: true, at: [3, 4], size: [10, 10] }]);
-    assert.deepStrictEqual(failed, ["permission", ""]);
+    await onScreen({ onChosen: (said) => chosen.push(said), onFailed: (said) => failed.push(said) });
+    listened.get("screen-chosen")({ payload: { purpose: "copy", shown: true } });
+    listened.get("screen-chosen")({ payload: null });
+    listened.get("screen-failed")({ payload: "permission" });
+    listened.get("screen-failed")({ payload: { reason: "capture", purpose: "card" } });
+    assert.deepStrictEqual(chosen, [{ purpose: "copy", shown: true }, { purpose: "read", shown: false }]);
+    assert.deepStrictEqual(failed, [{ reason: "permission", purpose: "read" }, { reason: "capture", purpose: "card" }]);
   } finally {
     delete globalThis.__TAURI_INTERNALS__;
     delete globalThis.window;

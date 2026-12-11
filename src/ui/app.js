@@ -10,46 +10,54 @@
    it is in is the only piece of interface state this file keeps. The settings
    have a window of their own and are not part of this one. */
 
+import { watchEdgeSwipe, watchStatusTap } from "./edge-swipe.js";
 import { onPhone, onWindows } from "../system.js";
 import { SHORT_MAX_WORDS, runText, sentenceFor } from "../run.js";
-import { wordAround, wordCount } from "../text.js";
+import { wordCount } from "../text.js";
 import { detectLanguage, keepsChosenLanguage, sentenceInChosen } from "../detect.js";
-import { freeCard } from "../card.js";
+import { freeCard, hidingMeanings } from "../card.js";
 import { addExample, explainMarked, explainMore } from "../ask.js";
+import { answerKey, kept } from "../kept-answers.js";
 import { chooseLanguage as choosePanel, configuredCount, otherPanels } from "../panels.js";
-import { rangesAcross } from "../match/links.js";
+import { placeMarked, placesOfPick } from "../match/links.js";
 import { HELPER_URL, PAIR_DOWNLOADABLE, createTranslationBackend } from "../platform/translation.js";
 import { createLlmBackend } from "../platform/llm.js";
-import { allowKeyboard, appleDictionary, copyText, ensureTranslationHelper, feelHeld, insideApp, languageIdentifier, modelFetch, noteFault, noteJournal, onOpenedWith, openUrl, paintGround, pasteHeld, pastedText, putAwayOverPage, searchName, searchUrl, spellingChecker, textHandedOver, trace, translationFetch, wordAligner } from "../platform/env.js";
+import { allowKeyboard, appleDictionary, soundFor, copyText, ensureTranslationHelper, feelHeld, insideApp, languageIdentifier, modelFetch, noteFault, noteJournal, onOpenedWith, openUrl, paintGround, pasteHeld, pastedText, putAwayOverPage, searchName, searchUrl, spellingChecker, textHandedOver, trace, translationFetch, wordAligner } from "../platform/env.js";
 import { faultLine } from "../diagnostics.js";
 import { accessibilityGranted, insertText, keyLabels, useDirectSelection } from "../platform/capture.js";
 import { hotkeyLabel, menuAccelerator } from "../hotkey.js";
 import { countFault, countRead, countSeen } from "../platform/stats.js";
-import { applyPresence, applyTray, fitReadingWindow, hideWindow, onAppearAsked, onFreshAsked, onHandOverAsked, takenOver, unveilWindow, onSettingsChanged, onWindowShown, openCard, openSettings, openWelcome, showNote, updateCard, showWindow } from "../platform/windows.js";
-import { lightUp, listenForForceClick, onCapture, onCardCapture, registerShortcuts } from "../platform/shortcut.js";
-import { runsTogether, selectionSpan, sentenceAfter, sentenceUnder } from "../sentence.js";
+import { applyPresence, applyScheme, applyTray, fitReadingWindow, showDueCount, hideWindow, onAppearAsked, onFreshAsked, onHandOverAsked, takenOver, unveilWindow, onSettingsChanged, onWindowShown, openCard, openLearn, openSettings, showNote, updateCard, showWindow } from "../platform/windows.js";
+import { lightUp, onCapture, onCardCapture, registerShortcuts } from "../platform/shortcut.js";
+import { beginningOf, selectionSpan, sentenceAfter } from "../sentence.js";
 import { rightToLeft, screenText } from "../screen-text.js";
-import { copyRecognized, frameImage, lightScreen, onImageDropped, onPointerScreen, onScreen, readPicture, readScreen, readUnderPointer, screenPermitted } from "../platform/screen.js";
-import { wordUnderPointer } from "../screen-pointer.js";
+import { copyRecognized, frameImage, onImageDropped, onScreen, readPicture, readScreen } from "../platform/screen.js";
 import { searchLink } from "../platform/search.js";
 import { createSpeech } from "../platform/speech.js";
 import { loadSettings, saveSettings } from "../platform/store.js";
+import { createMemoryStore } from "../platform/memory.js";
+import { HIDDEN, emptyMemory, entryWith, formsIn, hasCard, headwordOf, headwordsOf, cardNoun, keptAsCard, knownEntry, nounAsMet, withFirstMeaning, withHiding, withWordRenamed, wordId } from "../memory.js";
+import { baseFinder } from "./card-improver.js";
 import { loadApiKey } from "../platform/keychain.js";
-import { faultOf } from "../faults.js";
+import { faultForCapture, faultOf } from "../faults.js";
 import { faultText, labels, windowTitle } from "./labels.js";
-import { MARKED, renderHeading, renderReading } from "./reading-view.js";
+import { MARKED, faultPlace, renderHeading, renderReading } from "./reading-view.js";
+import { readingHelp } from "./reading-help.js";
+import { helpMark } from "./help-mark.js";
 import { readRecognized } from "../platform/translation.js";
-import { labelsInside, nameButton, quietContextMenu } from "./elements.js";
+import { barEdges, closeRowMenu, drawnWhenNotWriting, element, labelsInside, nameButton, quietContextMenu, watchBarEdges, watchButtonRows, watchFootBars } from "./elements.js";
 import { watchGlance } from "./glance-view.js";
-import { onTouchMark } from "./selection.js";
 import { glossOf } from "../glance.js";
 import { casedLike } from "../parse/alternatives.js";
 import { deviceBaseForm, deviceHeadword, verbInTranslation, verbMeaning } from "../base-form.js";
-import { citationForm } from "../languages/index.js";
+import { citationForm, isSupported, languageLabel } from "../languages/index.js";
+import { dueByLanguage } from "../review.js";
 import { iconPaths } from "./icons.js";
-import { roomForExample, withExamples, withExplanationExamples } from "../examples.js";
-import { cardLanguages, levelFor, modelConsentFor, neededPairs, offersCard, phoneSettings, usesPermission } from "../settings.js";
-import { dropOldest, handOver, keptReading, lastPlace, readingKey, takeOver } from "../history.js";
+import { roomForExample, withExamples } from "../examples.js";
+import { nameAreas, phoneAreas, settleAreas, showArea } from "./phone-areas.js";
+import { stickyHeading } from "./sticky-heading.js";
+import { cardLanguages, learnRules, learnedLanguages, levelFor, modelConsentFor, neededPairs, offersCard, phoneSettings, usesPermission } from "../settings.js";
+import { carriedState, dropOldest, handOver, keptReading, lastPlace, orphanedLater, readingKey, takeOver } from "../history.js";
 
 /* What a phone acts on of the settings (settings.js). */
 const forSystem = (read) => (onPhone() ? phoneSettings(read) : read);
@@ -70,6 +78,10 @@ function keyNow() {
    store and never travels with the settings file. */
 let apiKey = await loadApiKey(settings);
 let text = labels(settings.languages[0]);
+/* The word memory as last read (below), and what of it is due as last put
+   on the menu: here, before anything that may build the menu reads them. */
+let memory = emptyMemory();
+let dueShown = "";
 
 /* The window has no bar of its own and no traffic lights: the shell hides
    them, and what would have stood in a strip of its own stands at the right
@@ -91,20 +103,11 @@ const FORWARD = barIcon(iconPaths("next"));
    the app; the cross stands after it, where a window's own close button
    stands on every other window. */
 const FRESH = barIcon(iconPaths("add"));
-/* On a phone: a card that is not there yet. */
-const CARD = barIcon(iconPaths("newCard"));
 const CLOSE = barIcon(iconPaths("close"));
 /* A pushpin, before the cross because it decides what the cross is for:
    pinned, the window stays above every other one until it is put away. Its
    body fills in while it is pinned. */
 const PIN = barIcon(iconPaths("pin"));
-
-const GEAR = `<svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true">
-  ${[0, 45, 90, 135, 180, 225, 270, 315]
-    .map((turn) => `<rect x="6.8" y="1.2" width="2.4" height="3.4" rx="0.5" transform="rotate(${turn} 8 8)"/>`)
-    .join("")}
-  <circle cx="8" cy="8" r="4.6" fill="none" stroke="currentColor" stroke-width="2.6"/>
-</svg>`;
 
 const root = document.getElementById("app");
 root.innerHTML = `
@@ -114,8 +117,6 @@ root.innerHTML = `
       <button id="back" class="icon">${BACK}<span class="pill-label"></span></button>
       <button id="forward" class="icon">${FORWARD}<span class="pill-label"></span></button>
       <button id="fresh" class="icon">${FRESH}<span class="pill-label"></span></button>
-      <button id="new-card" class="icon">${CARD}<span class="pill-label"></span></button>
-      <button id="open-settings" class="icon">${GEAR}<span class="pill-label"></span></button>
       <button id="pin" class="icon">${PIN}<span class="pill-label"></span></button>
       <button id="close" class="icon">${CLOSE}<span class="pill-label"></span></button>
     </div>
@@ -124,14 +125,78 @@ root.innerHTML = `
   <div class="status-line" id="status"></div>
 `;
 
-const settingsButton = root.querySelector("#open-settings");
 const freshButton = root.querySelector("#fresh");
-const cardButton = root.querySelector("#new-card");
+/* A new card, on a phone alone: joined to the vocabulary, it needs no card
+   in its symbol — the plus says it (author 2026-11-24, back in the bar
+   since 2026-12-06). */
+const cardButton = onPhone() ? element("button", "icon") : null;
+/* On a phone the areas' bar along the bottom (phone-areas.js), a plus
+   joined to the translation and one to the vocabulary. The chevrons stay
+   in the first line. */
+if (onPhone()) {
+  cardButton.type = "button";
+  cardButton.innerHTML = `${FRESH}<span class="pill-label"></span>`;
+  document.body.append(phoneAreas({
+    text,
+    actions: { translation: freshButton, vocabulary: cardButton },
+    open: {
+      translation: (again) => again && toAreaStart("translation"),
+      vocabulary: async (again) => {
+        if (again) await toAreaStart("vocabulary");
+        else await openVocabularyArea(null);
+      },
+      learning: async (again) => {
+        if (again) await toAreaStart("learning");
+        else await openLearningArea(null);
+      },
+      settings: async (again) => {
+        if (again) await toAreaStart("settings");
+        await openSettingsArea(again ? "" : null);
+      },
+    },
+  }));
+}
 const closeButton = root.querySelector("#close");
 const pinButton = root.querySelector("#pin");
+/* What the reading window says about the reading on screen
+   (reading-help.js): its sources and the hidden words it holds. On a phone
+   behind a question mark before the pin, with how the translation is used
+   and its buttons; on a computer under the word "Original" for a pointer
+   resting on it, as the hints there always came (author 2026-11-27). */
+const phoneHelp = onPhone() ? helpMark(text.readingHelp.label) : null;
+if (phoneHelp) {
+  phoneHelp.classList.add("window-help");
+  pinButton.before(phoneHelp);
+}
+const helpMarkButton = phoneHelp?.querySelector(".learn-review-help-mark") || null;
+const helpCard = phoneHelp?.querySelector(".learn-review-help-card") || element("div", "heading-sources");
+helpCard.setAttribute("role", "note");
+/* Shown, the card is part of the page's height: a short window grows for
+   it (pageHeight). */
+const helpShown = () => (phoneHelp
+  ? helpMarkButton.getAttribute("aria-expanded") === "true"
+  : helpCard.isConnected && parseFloat(getComputedStyle(helpCard).opacity) > 0.5);
+if (phoneHelp) new MutationObserver(() => fitSoon()).observe(helpMarkButton, { attributes: true, attributeFilter: ["aria-expanded"] });
+else {
+  /* The card comes after a pause (style.css); the window grows once it
+     stands, and shrinks back as the pointer leaves. */
+  let waiting = 0;
+  root.addEventListener("pointerover", (event) => {
+    if (!event.target.closest?.(".topline .heading > .name")) return;
+    clearTimeout(waiting);
+    waiting = setTimeout(() => fitSoon(), 1000);
+  });
+  root.addEventListener("pointerout", (event) => {
+    if (!event.target.closest?.(".topline .heading > .name")) return;
+    clearTimeout(waiting);
+    fitSoon();
+  });
+}
 const backButton = root.querySelector("#back");
 const forwardButton = root.querySelector("#forward");
 const heading = root.querySelector("#heading");
+/* The line names the section at the top (sticky-heading.js). */
+const stuckHeading = stickyHeading({ band: root.querySelector(".topline"), heading, sheet: root.querySelector("#sheet") });
 const sheet = root.querySelector("#sheet");
 const statusLine = root.querySelector("#status");
 
@@ -195,8 +260,6 @@ async function checkPermission() {
   if (now === granted && there === trusted) return;
   trusted = there;
   granted = now;
-  /* A force click is heard only once the permission is there. */
-  listenForForceClick(wantsForceClick());
   tools = makeTools();
   applyMenu();
   draw();
@@ -331,6 +394,7 @@ function applyLanguage() {
   if (text !== labels(settings.languages[0])) say("");
   text = labels(settings.languages[0]);
   nameTitleBar();
+  if (onPhone()) nameAreas(text);
   showPin();
   /* The menu bar symbol is named in the same language as everything else,
      and it is the only piece of interface outside the two windows. */
@@ -340,8 +404,8 @@ function applyLanguage() {
 /* The keys this window answers to itself, written the way each system
    writes them. */
 const WINDOW_KEYS = onWindows()
-  ? { close: "Esc", settings: "Ctrl+,", pin: "Ctrl+.", back: "Alt+←", forward: "Alt+→" }
-  : { close: "esc", settings: "⌘,", pin: "⌘.", back: "⌘←", forward: "⌘→" };
+  ? { close: "Esc", pin: "Ctrl+.", back: "Alt+←", forward: "Alt+→" }
+  : { close: "esc", pin: "⌘.", back: "⌘←", forward: "⌘→" };
 
 /* Named the way every other symbol button in the window is named: the word
    appears over the button while the pointer rests on it. The system's own
@@ -351,10 +415,10 @@ const WINDOW_KEYS = onWindows()
 async function nameTitleBar() {
   nameButton(backButton, text.historyBack, onPhone() ? "" : WINDOW_KEYS.back);
   nameButton(forwardButton, text.historyForward, onPhone() ? "" : WINDOW_KEYS.forward);
-  nameButton(settingsButton, text.settingsOpen, WINDOW_KEYS.settings);
   nameButton(closeButton, text.closeWindow, WINDOW_KEYS.close);
   nameButton(freshButton, text.newReading);
-  nameButton(cardButton, text.trayCardBlank);
+  if (cardButton) nameButton(cardButton, text.trayCardBlank);
+  dueShown = "";
   if (!settings.freshHotkey || onPhone()) return;
   keyLayout = keyLayout || keyLabels();
   const layout = await keyLayout;
@@ -380,11 +444,27 @@ async function applyMenu() {
     screen: text.trayScreen,
     screenCopy: text.trayScreenCopy,
     screenCard: text.trayScreenCard,
+    learning: text.trayLearning,
+    learn: text.trayOpenApp,
+    /* A line per language, what is due at its right edge in grey where a
+       shortcut stands on others: on the Mac AppKit's badge, on Windows
+       after a tab, which its menus draw there; nothing where nothing is
+       ready (author 2026-11-17). */
+    reviews: dueNow().map(({ code, count }) => {
+      const name = languageLabel(code, settings.languages[0]) || code;
+      const due = count > 0 ? text.trayDue(count) : "";
+      return onWindows()
+        ? { code, label: due ? `${name}\t${due}` : name, badge: "" }
+        : { code, label: name, badge: due };
+    }),
     settings: text.settings,
     updates: text.trayUpdates,
     help: text.trayHelp,
     restart: text.trayRestart,
     quit: text.trayQuit,
+    /* The Mac's menu bar, in the interface's language too, with the way to
+       the settings where every Mac app has it (author 2026-11-25). */
+    app: onWindows() ? null : { ...text.appMenu, quit: text.trayQuit },
   };
   const layout = await keyLayout;
   /* A Windows menu writes whatever follows a tab at the right edge of its
@@ -413,13 +493,17 @@ async function applyShortcut() {
   await useDirectSelection(usesPermission(settings));
   const failed = await registerShortcuts(settings);
   if (failed) say(text.hotkeyFailed(failed));
-  listenForForceClick(wantsForceClick());
 }
 
-/* What the force click reads, where it stands in one of the two fields;
-   the shell hears it only with the permission. */
-function wantsForceClick() {
-  return onWindows() ? false : settings.forceClick;
+/* The first of these words, in this language, whose entry has a card —
+   for the card button's look and its press alike. `noun` whether they are
+   known to be a noun or none (nounAsMet). */
+function cardedEntry(language, words, bases = [], noun = null) {
+  for (const word of [words].flat().filter(Boolean)) {
+    const entry = entryWith(memory, language, word, bases, { noun });
+    if (entry && hasCard(entry)) return entry;
+  }
+  return null;
 }
 
 /* Everything a row's buttons can set off. Assembled once per run, because
@@ -444,6 +528,8 @@ function makeTools() {
             await insertText(source, value);
           } catch (error) {
             if (!pinned) await showWindow();
+            const unreadable = faultForCapture(String(error?.message ?? error));
+            if (unreadable) showNote(faultText(settings.languages[0], unreadable));
             throw new Error(text.insertNoWay(error.message || String(error)), { cause: error });
           }
         }
@@ -453,12 +539,28 @@ function makeTools() {
     searchName: () => searchEngine,
     /* Where a missing language pack is loaded. */
     translations: () => openSettingsWindow("translation"),
+    /* The reading made again, where a panel came to nothing. */
+    readAgain: () => readAgain(),
     /* Opens the card in a window of its own and files nothing. What happens
        to it afterwards is that window's business — copied out field by field,
        copied as one line, or handed to Anki where the reader set that up. */
-    card: async (card) => {
+    card: async (card, { language = card.termLanguage, words = [], kind = "" } = {}) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      await showCard(windowTitle(text.cardCreate), { ...card, id });
+      /* A word whose card is in the reader's vocabulary is shown there,
+         where a card is corrected; this window only makes cards. Every
+         word on the list has one, a hidden one too (author 2026-11-23).
+         Looked for as the button looked (`words`, in `language`), and by
+         the card's own term. */
+      const bases = [card.base].filter(Boolean);
+      const noun = cardNoun(card, { language, kind });
+      const carded = cardedEntry(language, words, [], nounAsMet(language, words, kind))
+        || cardedEntry(card.termLanguage, [card.seen, card.term], bases, noun);
+      if (carded) {
+        await showLearn(wordId(carded.language, carded.word));
+        return;
+      }
+      const kept = entryWith(memory, card.termLanguage, [card.seen, card.term].filter(Boolean), bases, { noun });
+      await showCard(windowTitle(text.cardCreate), { ...card, stored: kept ? wordId(kept.language, kept.word) : "", id });
     },
     /* Which languages are worth a card is the reader's answer, by place in
        their own list. Asked per row, because the language is the word's and
@@ -467,6 +569,41 @@ function makeTools() {
     /* Apple's dictionary for a word no model explains, where the word stands
        (`at`, in the window's points) — see platform/dictionary.js. */
     dictionary: async (term, at) => (await appleDictionary())?.show(term, at),
+    /* The reader's word list: which words are hidden from the terms and
+       which have a card, asked per row, and a word hidden or shown there. */
+    words: {
+      hidden: (language, term, bases = []) =>
+        !!knownEntry(memory, language, term, formsIn(memory, language, HIDDEN, settings.learn.autoHide, learnRules(settings, language).direction), bases),
+      hide: async (language, { word, seen, meaning, base, verb = false }, on) => {
+        const reader = settings.languages[0];
+        const meanings = hidingMeanings(meaning, { verb });
+        await memoryStore.change((list) => withHiding(list, { language, word, seen, meanings, base, on, reader }));
+        if (!on) return;
+        /* Written anew as a dictionary writes it, where that is more than
+           the word (author 2026-11-19): "Lehrerin" becomes "der Lehrer / die
+           Lehrerin", which its page shows and which finds both. Its one
+           meaning, beside it, in its base form: "Lehrerinnen" "Lehrerin" —
+           but no expression, which alone would read word for word. */
+        const find = baseFinder(settings);
+        const first = verb ? "" : meanings[0]?.text || "";
+        const [named, based] = await Promise.all([
+          find(language, base || word).catch(() => ""),
+          first && wordCount(first) <= SHORT_MAX_WORDS
+            ? find(reader, first, { meaning: base || word, meaningLanguage: language, beside: false }).catch(() => "") : "",
+        ]);
+        if (!named && !based) return;
+        await memoryStore.change((list) => {
+          const entry = entryWith(list, language, [seen, word].filter(Boolean), base ? [base] : []);
+          if (!entry || keptAsCard(entry)) return list;
+          const next = withFirstMeaning(list, { language, word: entry.word, from: first, to: based });
+          if (!named || headwordsOf(language, entry.word).includes(headwordOf(language, named))) return next;
+          return withWordRenamed(next, { language, word: entry.word, to: named });
+        });
+      },
+      /* Whether one of these words has a card in the vocabulary; `kind` the
+         class the reading named them. */
+      carded: (language, words, kind = "") => !!cardedEntry(language, words, [], nounAsMet(language, words, kind)),
+    },
     speak: speech.speak,
     canSpeak: speech.canSpeak,
     /* On a phone, the buttons under a new translation's field: what was
@@ -479,11 +616,119 @@ function makeTools() {
   };
 }
 
+/* The word memory as the file last had it: read once, and again whenever
+   this window or another changes it. A reading on screen is drawn again,
+   so that a row's button says what is now true. */
+const memoryStore = createMemoryStore();
+/* The reading's marks of kept words drawn anew, once the reader is out of
+   the field they are writing in: a sync may bring words at any moment. */
+const drawForMemory = drawnWhenNotWriting(document.body, () => {
+  if (current) draw();
+});
+const memoryRead = (list) => {
+  memory = list;
+  memoryKnown = true;
+  showDue();
+  if (current) drawForMemory();
+};
+
+/* What is due today, language by language: on the menu bar's menu, a line
+   each, and on the vocabulary's button in the title line, the whole of it
+   — the reminder to learn stands where the reader already looks, and only
+   where they learn in Triglosa at all. Looked at again whenever the memory
+   changes and every few minutes, for a day turning or a step of minutes
+   coming due; the menu is built anew only when something on it changed. */
+const dueNow = () => dueByLanguage(memory, {
+  languages: learnedLanguages(settings),
+  rulesOf: (code) => learnRules(settings, code),
+});
+function showDue() {
+  const due = dueNow();
+  const total = due.reduce((sum, { count }) => sum + count, 0);
+  /* On a phone learning's flag lights up while cards are ready, always
+     (author 2026-12-06); a computer says it in the vocabulary itself. */
+  const host = onPhone() ? document.querySelector('.phone-area[data-area="learning"]') : null;
+  host?.classList.toggle("due", total > 0);
+  showDueCount(total, settings.learn.trayCount, text.learnDue(total)).catch(() => {});
+  remindLater();
+  const key = JSON.stringify(due);
+  if (key !== dueShown) {
+    dueShown = key;
+    applyMenu();
+  }
+}
+setInterval(showDue, 5 * 60000);
+
+/* On a phone, the reminders of due cards — the number on the app's symbol
+   and the daily note — laid down anew with the system whenever what is
+   due may have changed, a moment after, and at once as the app goes to
+   the background (reminders.js). Not before the memory was read: an
+   empty one would take the number off the symbol. */
+let memoryKnown = false;
+let reminding = 0;
+function remindLater() {
+  if (!onPhone() || !memoryKnown) return;
+  clearTimeout(reminding);
+  reminding = setTimeout(remindNow, 1500);
+}
+async function remindNow() {
+  if (!onPhone() || !memoryKnown) return;
+  clearTimeout(reminding);
+  const [{ reminderPlan }, { layReminders }] = await Promise.all([import("../reminders.js"), import("../platform/reminders.js")]);
+  await layReminders(reminderPlan(memory, {
+    languages: learnedLanguages(settings),
+    rulesOf: (code) => learnRules(settings, code),
+    badge: settings.learn.badge,
+    remind: settings.learn.remind,
+    remindAt: settings.learn.remindAt,
+    text: text.reminderText,
+  })).catch(() => {});
+}
+/* A reminder tapped opens learning at its start (author 2026-11-25; its
+   own area since 2026-12-03); heard as the app comes to the
+   front, and once more a moment later, since iOS may tell of the tap only
+   after it is in front. */
+async function openIfReminded() {
+  const { wasReminded } = await import("../platform/reminders.js");
+  if (!(await wasReminded().catch(() => false))) return;
+  const { LIST_ASKED } = await import("./learn-page.js");
+  await showLearn(LIST_ASKED);
+}
+if (onPhone()) {
+  document.addEventListener("visibilitychange", () => {
+    noteJournal(document.hidden ? "page put away" : "page shown");
+    if (document.hidden) {
+      remindNow();
+      return;
+    }
+    openIfReminded();
+    setTimeout(openIfReminded, 1000);
+  });
+  setTimeout(openIfReminded, 500);
+  /* A page that did not get to run for a while though it was on screen is
+     a line in the app's journal: busy with itself, or its process held up.
+     A tick missed while the app was away proves nothing. */
+  let ticked = Date.now();
+  let seen = !document.hidden;
+  document.addEventListener("visibilitychange", () => {
+    ticked = Date.now();
+    seen = !document.hidden;
+  });
+  setInterval(() => {
+    const now = Date.now();
+    if (seen && !document.hidden && now - ticked > 8000) noteJournal("page stalled");
+    ticked = now;
+    seen = !document.hidden;
+  }, 2000);
+}
+memoryStore.load().then(memoryRead, () => {});
+memoryStore.onChanged(memoryRead);
+
 /* One for the window's life. Its voices can arrive after the first drawing,
    and a reading on screen then gets its loudspeakers. */
 const speech = createSpeech(globalThis.speechSynthesis, globalThis.SpeechSynthesisUtterance, () => {
   if (current) draw();
-});
+}, soundFor);
 
 /* The name of the service the search opens, once the shell has said which
    the Mac is set to; drawn again where it changed under a reading. */
@@ -512,13 +757,13 @@ let tools = { reader: settings.languages[0], copy: copyText, open: openUrl,
 /* What the line under the sheet says while a reading is on screen: the one
    reason nothing came of it, or what the run is doing, or nothing at all.
 
-   The reason stands here rather than in the areas that are empty because of
-   it. One endpoint and one model fail for all of them at once, so a sentence
-   in each would be the same sentence two, three or four times over — the
-   areas say that they are empty, this says why. */
+   The reason stands once, at the first area that is empty because of it
+   (faultPlace, author 2026-12-06): testers overlooked it down here. One
+   endpoint and one model fail for all areas at once, so the others only say
+   that they are empty. Only where no area can carry it does this line. */
 function sayFor(state) {
-  if (state?.fault) return say(faultText(settings.languages[0], state.fault));
-  say(state?.busy && !state.source ? text.detecting : "");
+  if (state?.fault && !faultPlace(state, settings)) return say(faultText(settings.languages[0], state.fault));
+  say(state?.busy && !state.source ? text.detecting : showing()?.cut || state?.panels?.some((panel) => panel.cut) ? text.onlyBeginning : "");
 }
 
 /* Back to the top of the sheet. Only where the sheet becomes a different one
@@ -530,26 +775,60 @@ function sayFor(state) {
 /* On a phone the whole page scrolls, the first line with it (style.css). */
 const toTop = () => { sheet.scrollTop = 0; root.scrollTop = 0; };
 
-/* The bar along a phone's bottom edge is divided from the page only while
-   something of the page lies under it, and the top edge only while
-   something has gone up past it. */
+watchButtonRows();
+
+/* The top line is divided from the page only while something has gone
+   up past it; every bar at a foot — the areas' bar, a card's ways out, the
+   reviews' answers — only while the page goes on under it (footBarLines). */
 if (onPhone()) {
-  const edge = () => {
-    root.classList.toggle("more-above", root.scrollTop > 2);
-    root.classList.toggle("more-below", root.scrollHeight - root.scrollTop - root.clientHeight > 2);
-  };
-  root.addEventListener("scroll", edge, { passive: true });
-  new ResizeObserver(edge).observe(sheet);
+  const footLines = watchFootBars();
+  const edge = watchBarEdges(root, { above: "more-above" });
+  new ResizeObserver(() => { edge(); footLines(); }).observe(sheet);
   /* The sheets over the reading — the settings, a card, the first steps —
      have their bar divided from the page the same way: only while
      something has gone up under it (author 2026-11-13). Each scrolls in
      the part under its bar. */
   document.addEventListener("scroll", (event) => {
     const scroller = event.target;
-    const over = scroller?.parentElement;
-    if (!over?.classList?.contains("settings-sheet") || scroller.classList.contains("settings-sheet-bar")) return;
-    over.classList.toggle("scrolled", scroller.scrollTop > 2);
+    /* The sheet itself, or the frame its top line shares (settings-sheet.js). */
+    const parent = scroller?.parentElement;
+    const over = parent?.classList?.contains("sheet-frame") ? parent.parentElement : parent;
+    if (!over?.classList?.contains("settings-sheet")) return;
+    barEdges(scroller, { top: over, above: "scrolled" });
   }, { capture: true, passive: true });
+
+  /* Whatever the page holds changing, the bars at a foot are divided anew,
+     after its rows of buttons are fitted (`watchButtonRows`, watching
+     first). */
+  const pageChanged = () => {
+    footLines();
+    /* A sheet's page changes height without a change of what it holds —
+       a field growing to its text: measured again whenever it does. */
+    for (const scroller of document.querySelectorAll(SHEET_SCROLLERS)) {
+      for (const part of [scroller, ...scroller.children]) {
+        if (watchedParts.has(part)) continue;
+        watchedParts.add(part);
+        partSizes.observe(part);
+      }
+    }
+  };
+  /* The part of each sheet that scrolls: the sheet's own child, or the one
+     under the top line where the two share a frame (settings-sheet.js) —
+     measured again as what it holds grows shorter, or the line over the
+     bar stayed (author 2026-11-25). */
+  const SHEET_SCROLLERS = ".settings-sheet > :not(.sheet-frame), .settings-sheet > .sheet-frame > :not(.sheet-top)";
+  const watchedParts = new WeakSet();
+  const partSizes = new ResizeObserver(() => footLines());
+  let changing = 0;
+  const pageChangedSoon = () => {
+    if (!changing) changing = requestAnimationFrame(() => { changing = 0; pageChanged(); });
+  };
+  new MutationObserver(pageChangedSoon).observe(document.body, { childList: true, subtree: true });
+  window.addEventListener("resize", pageChangedSoon);
+  pageChangedSoon();
+
+  watchEdgeSwipe(document);
+  watchStatusTap(document);
 
   /* The keyboard covers the lower part of the page without making the page
      any shorter, so the system would let the whole of it be pushed up and
@@ -564,7 +843,23 @@ if (onPhone()) {
       document.documentElement.classList.toggle("keyboard", up);
       document.documentElement.style.setProperty("--keyboard", `${up ? keyboard : 0}px`);
       edge();
+      if (up) requestAnimationFrame(intoSight);
     };
+    /* The page as a whole is held still (Translation.swift), so the field
+       written in is brought into sight in the part that scrolls round it —
+       once that part ends above the keyboard. */
+    const intoSight = () => {
+      const field = document.activeElement;
+      if (!field?.matches?.("textarea, input:not([type=checkbox])")) return;
+      /* A sentence and its translation are written as one: both shown,
+         where they fit. */
+      const pair = field.closest(".card-context, .card-example");
+      const room = field.closest(".card-window")?.clientHeight || 0;
+      (pair && pair.getBoundingClientRect().height < room * 0.6 ? pair : field).scrollIntoView({ block: "nearest" });
+    };
+    document.addEventListener("focusin", () => {
+      if (document.documentElement.classList.contains("keyboard")) requestAnimationFrame(intoSight);
+    });
     seen.addEventListener("resize", covered);
     /* What is left to push is the page as a whole, by a finger that drags
        where nothing scrolls. That drag is not taken up; pulling the page
@@ -579,6 +874,19 @@ if (onPhone()) {
   }
 }
 
+/* The question mark's card, rebuilt only when what it says changes. */
+function drawHelp() {
+  const parts = readingHelp(current, {
+    text, settings, recognizedBy: showing()?.recognized || null, reading: !!current?.panels?.length && !editing,
+  });
+  const key = parts.map((part) => part.textContent).join("\n");
+  helpMarkButton?.setAttribute("aria-label", text.readingHelp.label);
+  if (!phoneHelp && helpCard.parentNode !== heading) heading.append(helpCard);
+  if (helpCard.dataset.key === key) return;
+  helpCard.dataset.key = key;
+  helpCard.replaceChildren(...parts);
+}
+
 function draw() {
   /* The drawing answers with what the line above the sheet says — the
      original's heading, which lives up there because that line carries the
@@ -586,11 +894,12 @@ function draw() {
   drawReading();
   renderHeading(heading, current, {
     text, settings, editing, recent: recentChoices, onLanguage: current?.panels?.length ? chooseLanguage : null,
-    recognizedBy: showing()?.recognized || null,
   });
+  drawHelp();
   applyHistory();
   watchHeight();
   glance.refresh();
+  stuckHeading.refresh();
 }
 
 /* The window is as tall as what it holds, the way Spotlight is: a blank
@@ -612,7 +921,10 @@ function pageHeight() {
   const margin = last ? parseFloat(getComputedStyle(last).marginBottom) || 0 : 0;
   const bottom = last ? last.getBoundingClientRect().bottom + margin + sheet.scrollTop : top;
   const padding = parseFloat(getComputedStyle(sheet).paddingBottom) || 0;
-  return Math.ceil(root.querySelector(".topline").offsetHeight + (bottom - top) + padding + statusLine.offsetHeight);
+  const height = root.querySelector(".topline").offsetHeight + (bottom - top) + padding + statusLine.offsetHeight;
+  /* The question mark's card where it is shown, with a little room under it. */
+  const help = helpShown() ? helpCard.getBoundingClientRect().bottom - root.getBoundingClientRect().top + 10 : 0;
+  return Math.ceil(Math.max(height, help));
 }
 
 const arriving = () =>
@@ -677,6 +989,7 @@ function drawReading() {
       onDraft: (value) => { draft = value; source = 0; },
       onEdit: startEditing,
       onTranslate: translate,
+      onLeave: leaveUnchanged,
     },
     onPick: pick,
     onLookUp: lookUp,
@@ -684,6 +997,7 @@ function drawReading() {
     sentences: neighbours(),
     onSentence: stepSentence,
     onSpelling: spellingChoice,
+    onLookedUpIn: lookedUpInChoice,
     onFold: fold,
     onMore: more,
     onExample: example,
@@ -725,18 +1039,35 @@ function startEditing() {
   edited = chosen.get(showing()?.draft) || null;
   editedIn = showing()?.sentence ? { word: showing().draft, sentence: showing().sentence } : null;
   draft = current?.panels[0]?.text ?? draft;
+  untouched = current ? { entry: showing(), draft } : null;
   editing = true;
   draw();
   focusDraft();
   say("");
 }
 
+/* The reading's text, as it stood when Edit was pressed; the field left
+   with it unchanged goes back to that same reading, whatever state it is in
+   — a failed one included, which only the arrow asks again. */
+let untouched = null;
+
+function leaveUnchanged(value) {
+  const was = untouched;
+  if (!was || !editing || !was.entry || showing() !== was.entry || value !== was.draft) return;
+  edited = null;
+  editedIn = null;
+  editing = false;
+  current = was.entry.state;
+  draw();
+  sayFor(current);
+}
+
 /* On the page asked for, or where the reader left them: "translation" is
    where a missing language pack is loaded. */
 async function openSettingsWindow(page = "") {
   if (onPhone()) {
-    const { openSettingsSheet } = await import("./settings-sheet.js");
-    return openSettingsSheet(page);
+    await openSettingsArea(page);
+    return showArea("settings");
   }
   if (await openSettings(windowTitle(text.settings), page || null)) return;
   /* Outside the app there is no second window to open; the settings are a
@@ -769,7 +1100,9 @@ async function backends() {
 }
 
 async function translate() {
-  const body = draft.trim();
+  untouched = null;
+  /* Past the most one reading takes only the beginning is read, and said. */
+  const { text: body, cut } = beginningOf(draft.trim());
   /* Nothing to read. The field is where that gets fixed, so the window goes
      into the state that has one — it may not be in it: the shortcut can
      arrive with a text that is nothing but spaces, and answering that with a
@@ -797,6 +1130,11 @@ async function translate() {
     }
   }
 
+  /* Edited and not changed, a word looked up in its sentence is the same
+     question: the sentence stays with it. Changed, it is a text of its own. */
+  const lookedUp = lookup || (editing && editedIn?.word === body ? editedIn.sentence : null);
+  lookup = null;
+  editedIn = null;
   /* Read already — edited and not changed, or selected again in a program.
      A kept reading is the answer to exactly this text, so there is nothing to
      ask: it is shown again. Asked again it would pay for every call of a run —
@@ -804,11 +1142,6 @@ async function translate() {
      selection brings its own program to write back into; a text typed over
      and restored character for character is the one over there again, and
      `onDraft` had given up on it at the first keystroke. */
-  /* Edited and not changed, a word looked up in its sentence is the same
-     question: the sentence stays with it. Changed, it is a text of its own. */
-  const lookedUp = lookup || (editing && editedIn?.word === body ? editedIn.sentence : null);
-  lookup = null;
-  editedIn = null;
   const kept = keptReading(history, body, settings, lookedUp?.text || "", panelChoice);
   if (kept) {
     const moved = history.indexOf(kept) !== place;
@@ -834,21 +1167,21 @@ async function translate() {
   draft = body;
   editing = false;
   current = null;
-  /* Kept from the first moment, not from the last. A reader who walks back
-     while this is still being worked out has to be able to walk forward into
-     it again — and it goes on filling itself in the meantime, so what they
-     come back to is further along than what they left. */
   /* A word whose language the reader corrected before is read in it again,
      and its sentence with it where the two were named alike. */
   const sentence = chosen.has(body) && lookedUp
     ? sentenceInChosen(lookedUp, chosen.get(body).code, lookedUp.code !== lookedUp.detected?.code)
     : lookedUp;
-  const entry = { draft: body, source, state: null, key: keyNow(), sentence,
+  const entry = { draft: body, source, state: null, key: keyNow(), sentence, cut,
     recognized: recognized?.text === body ? recognized.by : null };
+  /* Kept from the first moment, not from the last. A reader who walks back
+     while this is still being worked out has to be able to walk forward into
+     it again — and it goes on filling itself in the meantime, so what they
+     come back to is further along than what they left. */
   remember(entry);
   draw();
   toTop();
-  say(chosen.has(body) || entry.sentence?.detected.code ? "" : text.detecting);
+  say(chosen.has(body) || entry.sentence?.detected.code ? (cut ? text.onlyBeginning : "") : text.detecting);
   await read(entry);
 }
 
@@ -939,6 +1272,13 @@ function rememberChoice(text, choice) {
   while (chosen.size > MOST_CHOSEN) chosen.delete(chosen.keys().next().value);
 }
 
+/* A new entry in the place of the one on screen: the walk through the text's
+   sentences and the kept readings both hold it from now on. */
+function swapEntry(old, entry) {
+  if (walked()) walk.entries[walk.at] = entry;
+  history[history.indexOf(old)] = entry;
+}
+
 /* The reader says the original is in another language. The reading is made
    again in it, in the place of the one that was wrong: every panel, row and
    marking hung on the language, so nothing of the old one carries over but
@@ -952,8 +1292,7 @@ async function chooseLanguage(code) {
   const apart = old.state?.sentence ? Boolean(old.state.sentence.apart) : old.sentence?.code !== old.sentence?.detected?.code;
   const entry = { draft: old.draft, source: old.source, state: null, key: keyNow(),
                   sentence: sentenceInChosen(old.sentence, code, apart) };
-  if (walked()) walk.entries[walk.at] = entry;
-  history[history.indexOf(old)] = entry;
+  swapEntry(old, entry);
   draft = old.draft;
   current = null;
   draw();
@@ -977,10 +1316,28 @@ async function chooseTarget(index, code) {
   panelChoice = choosePanel(panelChoice, { codes, configured: configuredCount(codes[0], settings.languages), index, code });
   const entry = { draft: old.draft, source: old.source, state: null, key: keyNow(), sentence: old.sentence,
                   kept: old.state, folded: old.state.folded };
-  if (walked()) walk.entries[walk.at] = entry;
-  history[history.indexOf(old)] = entry;
+  swapEntry(old, entry);
   /* The sheet stays as it is until the new one has its panels: the same
      reading with a panel changed, not a different sheet. */
+  say("");
+  await read(entry);
+}
+
+/* The reading on screen made again, as it was asked (author 2026-11-30):
+   on the button under a panel nothing came to. */
+async function readAgain() {
+  const old = showing();
+  if (!old || editing || old.state?.busy) return;
+  await readAnew(old);
+}
+
+/* The reading on screen made again in its own place, from its text alone. */
+async function readAnew(old) {
+  const entry = { draft: old.draft, source: old.source, state: null, key: keyNow(), sentence: old.sentence, cut: old.cut };
+  swapEntry(old, entry);
+  current = null;
+  draw();
+  toTop();
   say("");
   await read(entry);
 }
@@ -1003,14 +1360,21 @@ async function spellingChoice({ typed, offer }) {
   const old = showing();
   if (!old || editing || !typed) return;
   asTyped.add(old.draft);
-  const entry = { draft: old.draft, source: old.source, state: null, key: keyNow(), sentence: old.sentence };
-  if (walked()) walk.entries[walk.at] = entry;
-  history[history.indexOf(old)] = entry;
-  current = null;
-  draw();
-  toTop();
-  say("");
-  await read(entry);
+  await readAnew(old);
+}
+
+/* The two buttons beside the sentence a word was looked up in: the word
+   read alone, or the whole sentence read — each a reading of its own, as a
+   word offered for a misspelling is, so going back returns to the word in
+   its sentence. The sentence was not what the program selected, so nothing
+   is written back into it. */
+async function lookedUpInChoice({ alone, whole }) {
+  const words = alone || whole;
+  if (editing || !words) return;
+  if (whole) source = 0;
+  draft = words;
+  lookup = null;
+  await translate();
 }
 
 /* One reading, start to finish, into its entry. */
@@ -1035,6 +1399,7 @@ async function read(entry) {
       asTyped: asTyped.has(entry.draft),
       choice: panelChoice,
       kept: entry.kept || null,
+      known: (language) => formsIn(memory, language, HIDDEN, settings.learn.autoHide, learnRules(settings, language).direction),
       later: {
         folded: (key) => (entry.state?.folded ?? entry.folded ?? folds).has(key),
         unfolded: (key) => gateOf(entry, key).promise,
@@ -1060,9 +1425,9 @@ async function read(entry) {
            during the run keeps its place — the run knows nothing about it,
            and redrawing must not take it away. */
         const before = entry.state;
-        entry.state = { ...state, selection: before?.selection, marked: before?.marked,
-                        markedStatus: before?.markedStatus, folded: before?.folded ?? entry.folded ?? new Set(folds),
-                        more: before?.more };
+        entry.state = carriedState(state, before, entry.folded ?? new Set(folds));
+        /* A word picked before the aligner's links came gets its places now. */
+        if (entry.state.marked) entry.state.marked = placeMarked(entry.state);
         update(entry);
       },
     });
@@ -1138,7 +1503,8 @@ function settle(entry) {
 
 /* The row under the pointer and its spots in the panels belong together. The
    attribute sits on the whole window rather than on the spans: the panels are
-   rebuilt at any time, and classes set there would be lost. */
+   rebuilt at any time, and classes set there would be lost. Under a finger
+   nothing is lit: a tap on a row lights nothing (author 2026-12-09). */
 sheet.addEventListener("mouseover", (event) => {
   if (onPhone()) return;
   const row = event.target.closest?.(".row[data-hl]");
@@ -1148,21 +1514,6 @@ sheet.addEventListener("mouseout", (event) => {
   if (onPhone()) return;
   if (event.target.closest?.(".row[data-hl]")) delete root.dataset.hl;
 });
-/* Under a finger there is no pointer to arrive and leave: a tap on a row
-   lights its spots, and a second tap on it puts them out again. One of the
-   row's buttons lights them and never puts them out. */
-sheet.addEventListener("click", (event) => {
-  if (!onPhone()) return;
-  const row = event.target.closest?.(".row[data-hl]");
-  if (!row) return;
-  const lit = root.dataset.hl === row.dataset.hl;
-  if (!lit) root.dataset.hl = row.dataset.hl;
-  else if (!event.target.closest("button, a")) delete root.dataset.hl;
-});
-/* Something new marked by a finger: a row lit by a tap goes out, as the
-   word looked up before steps back (selection.js) — one thing lit at a
-   time, and the same whichever was tapped before. */
-onTouchMark((mark) => { if (mark) delete root.dataset.hl; });
 
 /* A translation, the verbs, the terms or the picked word folded away or
    back. Kept with the reading, so one stepped back to is as it was left, and
@@ -1177,8 +1528,23 @@ function fold(key) {
   else folded.add(key);
   folds = new Set([...folded].filter((name) => name !== MARKED));
   /* Opened, a section the run held back is asked for now (run.js). */
-  if (!folded.has(key)) showing()?.gates?.[key]?.open();
+  if (!folded.has(key)) {
+    const entry = showing();
+    if (orphanedLater(entry, key)) resumeLater(entry);
+    else entry?.gates?.[key]?.open();
+  }
   draw();
+}
+
+/* A handed-over reading has no run behind a section it held back. Read again
+   from what is kept — the translations, the original, the section already
+   there — only what is missing is asked: the opened section, and the other
+   one while it stays folded. */
+function resumeLater(entry) {
+  if (entry.resuming || reading) return;
+  entry.resuming = true;
+  entry.kept = entry.state;
+  read(entry).finally(() => { delete entry.resuming; });
 }
 
 /* What a run waits on for a section held back while folded: settled once
@@ -1204,12 +1570,15 @@ function bothOf(marked, picked) {
   return targets;
 }
 
+/* A picked word's answer is kept again with what was added to it
+   (kept-answers.js); a verb's or a term's row has no key and is not. */
 function settleMore(marked, answer, status, picked) {
   for (const target of bothOf(marked, picked)) {
     target.more = answer?.text || "";
-    target.examples = withExplanationExamples(target.examples, answer?.examples);
+    target.morePlain = answer?.plain || null;
     target.moreStatus = status;
   }
+  kept.keep(marked);
 }
 
 function settleExample(marked, example, status, picked) {
@@ -1217,6 +1586,7 @@ function settleExample(marked, example, status, picked) {
     if (example) target.examples = withExamples(target.examples, [example]);
     target.exampleStatus = status;
   }
+  kept.keep(marked);
 }
 
 /* The language a question about a panel's words names. A language without a
@@ -1272,6 +1642,7 @@ const otherTexts = (panel) => otherPanels(panel, current.panels.map((entry) => e
 async function more(row) {
   if (!currentLlm || !current) return;
   const shown = current;
+  const entry = showing();
   const asking = askingFor(row, shown);
   if (!asking) return;
   const { holder, ask } = asking;
@@ -1279,16 +1650,15 @@ async function more(row) {
   holder.moreStatus = "working";
   draw();
   try {
-    const answer = await explainMore(currentLlm, { ...ask, reader: settings.languages[0],
-                                                   level: levelFor(settings, ask.source),
-                                                   /* What the reader has already asked for, so the
-                                                      paragraph's own example is not one of them again. */
-                                                   examples: holder.examples || [] });
+    const answer = await explainMore(currentLlm, { ...ask, reader: settings.languages[0], level: levelFor(settings, ask.source) });
     settleMore(holder, answer, answer ? "" : { kind: "empty" }, row.kind === "marked");
   } catch (error) {
     settleMore(holder, null, faultOf(error), row.kind === "marked");
   }
-  if (current === shown) draw();
+  /* The run may have drawn the reading anew while this was asked (its state
+     is a new object each time): what counts is that the reading is still
+     the one on screen. */
+  update(entry);
 }
 
 /* One more example sentence under a longer explanation, on the reader's
@@ -1298,6 +1668,7 @@ async function more(row) {
 async function example(row) {
   if (!currentLlm || !current) return;
   const shown = current;
+  const entry = showing();
   const asking = askingFor(row, shown);
   if (!asking) return;
   const { holder, ask } = asking;
@@ -1310,14 +1681,17 @@ async function example(row) {
       /* A verb by its base form: given the form from the text, both models
          wrote every sentence in that one tense and person. */
       term: ask.base || ask.term, source: ask.source, reader: settings.languages[0],
-      level: levelFor(settings, ask.source), meaning: ask.meaning, note: ask.note,
+      level: levelFor(settings, ask.source), meaning: ask.meaning,
       examples: holder.examples || [],
     });
     settleExample(holder, answer, answer ? "" : { kind: "empty" }, row.kind === "marked");
   } catch (error) {
     settleExample(holder, null, faultOf(error), row.kind === "marked");
   }
-  if (current === shown) draw();
+  /* The run may have drawn the reading anew while this was asked (its state
+     is a new object each time): what counts is that the reading is still
+     the one on screen. */
+  update(entry);
 }
 
 /* Back and forth along the words one synonym led to another. Every entry is
@@ -1355,15 +1729,16 @@ async function lookUp(word, previous) {
   current.markedPlace = trail.length;
   current.selection = { ...current.selection, term: word };
 
-  /* A synonym already looked up in this reading is answered from what came
-     back the first time. Its answer does not depend on the text — the text is
-     not even sent — only on the word and the language it is in, so asking
-     again would pay for the same answer twice. Kept with the reading, in
-     memory like the reading itself. */
-  const answers = (current.synonymAnswers ||= {});
-  const key = `${panel.code}|${word}`;
-  if (answers[key]) {
-    current.marked = { ...answers[key], back: previous };
+  /* A synonym already looked up is answered from what came back the first
+     time (kept-answers.js). Its answer does not depend on the text — the
+     text is not even sent — only on the word and the language it is in. */
+  const others = otherTexts(current.selection.panel);
+  const question = { term: word, text: "", source: askedLanguage(panel), reader: settings.languages[0], others, inText: false };
+  const key = answerKey({ settings, ...question });
+  const held = await kept.held(key);
+  if (current.selection?.term !== word) return;
+  if (held) {
+    current.marked = { ...held, back: previous };
     current.markedStatus = "";
     trail.push(current.marked);
     current.markedPlace = trail.length - 1;
@@ -1382,22 +1757,11 @@ async function lookUp(word, previous) {
      result must not be below the fold. */
   revealMarked();
 
-  const others = otherTexts(current.selection.panel);
-
   const identifier = await languageIdentifier();
   try {
-    const marked = await explainMarked(currentLlm, {
-      term: word,
-      text: panel.text,
-      source: askedLanguage(panel),
-      reader: settings.languages[0],
-      identifier,
-      others,
-      /* It does not stand in the text — it came out of another word's
-         synonyms — so the text is not sent and there is nothing to locate. */
-      inText: false,
-    });
-    if (marked) answers[key] = marked;
+    /* It does not stand in the text — it came out of another word's
+       synonyms — so the text is not sent and there is nothing to locate. */
+    const marked = kept.keep(await explainMarked(currentLlm, { ...question, identifier }), key);
     if (current.selection?.term !== word) return;
     current.marked = marked ? { ...marked, back: previous } : null;
     current.markedStatus = "";
@@ -1445,22 +1809,26 @@ async function revealMarked() {
   area.scrollIntoView({ block, behavior: "smooth" });
 }
 
-/* On a phone the page itself scrolls, and its lower end is the bar along
-   the bottom edge, which lies over it — or the keyboard, where one is up. */
+/* On a phone the page itself scrolls, and its lower end is the areas' bar
+   along the bottom edge, which lies over it — or the keyboard, where one is
+   up; its upper end the title line standing over it. The system scrolls
+   the area into what is left between them (`scroll-padding`), in its own
+   measure: counted by hand, the page's enlargement was taken out once too
+   often, and the area stopped a seventh short, under the bar (author
+   2026-11-30). */
 function revealOnPhone(area) {
   const box = area.getBoundingClientRect();
   const frame = root.getBoundingClientRect();
-  const bar = root.querySelector(".window-actions")?.getBoundingClientRect();
+  const bar = document.querySelector(".phone-areas")?.getBoundingClientRect();
   const air = 10;
   const top = frame.top + (heading.closest(".topline")?.getBoundingClientRect().height || 0);
   const bottom = (bar && bar.height ? bar.top : frame.bottom) - air;
   if (box.top >= top - 1 && box.bottom <= bottom + 1) return;
-  /* Lengths are measured as the screen shows them; the page counts its
-     scrolling before the enlargement, and its own height says by how much
-     the two differ. */
+  /* The padding is in the page's own measure, before its enlargement. */
   const zoom = root.clientHeight ? frame.height / root.clientHeight : 1;
-  const by = box.height > bottom - top ? box.top - top : box.bottom - bottom;
-  root.scrollBy({ top: by / zoom, behavior: "smooth" });
+  root.style.scrollPaddingTop = `${Math.max(0, top - frame.top) / zoom}px`;
+  root.style.scrollPaddingBottom = `${Math.max(0, frame.bottom - bottom) / zoom}px`;
+  area.scrollIntoView({ block: box.height > bottom - top ? "start" : "end", behavior: "smooth" });
 }
 
 /* The text a word was picked out of: a panel's, a line of a dictionary
@@ -1509,32 +1877,36 @@ async function pick(choice) {
   if (!term) { draw(); revealMarked(); return; }
   if (!currentLlm) { await pickWithoutModel(choice, term, panel); return; }
 
-  current.marked = null;
-  current.markedStatus = "working";
-  draw();
-  revealMarked();
-
   const others = otherTexts(choice.panel);
+  const question = {
+    term,
+    text: from,
+    source: choice.inSentence && current.sentence?.apart ? current.sentence.code : askedLanguage(panel),
+    reader: settings.languages[0],
+    others,
+  };
+  /* The same word in the same text picked before is answered as it was
+     then, without the moment of waiting (kept-answers.js). */
+  const key = answerKey({ settings, ...question });
+  const held = await kept.held(key);
+  if (current.selection?.term !== term) return;
+  current.marked = null;
+  if (!held) {
+    current.markedStatus = "working";
+    draw();
+    revealMarked();
+  }
 
   /* Where it went in the other panels is the word aligner's alone, one word
      or several (author 2026-11-13, run eighty-four): no model is asked. */
-  const ranges = placesOfPick(current, choice);
-
-  const asked = term;
-  const identifier = await languageIdentifier();
   try {
-    const marked = await explainMarked(currentLlm, {
-      term,
-      text: from,
-      source: choice.inSentence && current.sentence?.apart ? current.sentence.code : askedLanguage(panel),
-      reader: settings.languages[0],
-      identifier,
-      others,
-    });
+    const marked = held || kept.keep(await explainMarked(currentLlm, { ...question, identifier: await languageIdentifier() }), key);
     /* A slower answer to a word the reader has already left must not
        overwrite the newer one. */
-    if (current.selection?.term !== asked) return;
+    if (current.selection?.term !== term) return;
     const shown = current.marked;
+    /* Looked up now: the links may have come while the model was thinking. */
+    const ranges = placesOfPick(current, choice);
     /* Who explained it and who placed it in the other panels, for the
        heading's hint. */
     const credited = marked && { ...marked, ranges, model: settings.model || "", assignedBy: Object.values(ranges).some(Boolean) ? "aligner" : "" };
@@ -1544,7 +1916,7 @@ async function pick(choice) {
       : credited;
     current.markedStatus = "";
   } catch (error) {
-    if (current.selection?.term !== asked) return;
+    if (current.selection?.term !== term) return;
     /* The model gave nothing — offline, a wrong key, a server down: the word
        is answered as it is without a model (author 2026-11-05: "ohne
        Internet … kommt nichts"), and why the model gave nothing stands once,
@@ -1560,28 +1932,19 @@ async function pick(choice) {
   revealMarked();
 }
 
-/* Where a picked word or stretch stands in every other panel, as the word
-   aligner knows it, by panel number; null where it found no place. A word
-   of a dictionary line or of the sentence under a short text has none. */
-function placesOfPick(reading, choice) {
-  const texts = reading.panels.map((entry) => entry.text || "");
-  const ranges = Object.fromEntries(reading.panels.map((_, index) => [index, null]).filter(([index]) => index !== choice.panel));
-  if (!reading.links || choice.entry != null || choice.inSentence) return ranges;
-  for (const index of Object.keys(ranges).map(Number)) {
-    const found = rangesAcross(reading.links, texts, choice.panel, { start: choice.start, end: choice.end }, index);
-    ranges[index] = found.length ? found : null;
-  }
-  return ranges;
-}
-
 /* A word picked where no AI model is set up (author 2026-11-05): nothing
    explains it, and still the reader sees what it became — its places in
    the other panels where the word aligner knows them, what it is in their
    own language from their own panel, else Apple's translation of the word
    alone — and can hear it, look it up and put it on a card. */
 async function pickWithoutModel(choice, term, panel) {
+  const entry = showing();
   const reading = current;
+  /* The run replaces the reading's state with a new object on every piece:
+     what is written goes into the entry's present one. */
+  const live = () => (entry?.state ?? reading);
   const reader = settings.languages[0];
+  const fold = (value) => value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const language = choice.inSentence && reading.sentence?.apart ? reading.sentence.code : askedLanguage(panel);
   const texts = reading.panels.map((entry) => entry.text || "");
   const ranges = placesOfPick(reading, choice);
@@ -1601,7 +1964,7 @@ async function pickWithoutModel(choice, term, panel) {
   reading.markedStatus = "";
   draw();
   revealMarked();
-  const left = () => current !== reading || reading.selection?.term !== term;
+  const left = () => (entry ? showing() !== entry : current !== reading) || live().selection?.term !== term;
   const device = await deviceBackend();
   const speller = await spellingChecker();
   /* A verb's base form by Apple's tagger (base-form.js), its meaning as a
@@ -1624,30 +1987,32 @@ async function pickWithoutModel(choice, term, panel) {
     : (await dictionary.has(term)) ? term
     : base && (await dictionary.has(base)) ? base : "";
   if (left()) return;
-  reading.marked = { ...reading.marked, meaning, ...(base ? { infinitive: base } : {}), dictionary: held,
+  live().marked = { ...live().marked, meaning, ...(base ? { infinitive: base } : {}), dictionary: held,
                      basedBy: base ? "device" : "" };
   draw();
+  /* A second meaning beside the first, or the only one. */
+  const addMeaning = (more) => {
+    live().marked = meaning
+      ? { ...live().marked, meaning: `${meaning}, ${more}`, meaningBy: "both" }
+      : { ...live().marked, meaning: more, meaningBy: "device" };
+    draw();
+  };
   if (!language || language === reader) return;
   /* A verb's meaning is its base form's, as a model gives it (base-form.js):
      the reader's panel's verb where it holds up, then Apple's translation of
      the base form. */
   if (base) {
     const meant = await verbMeaning({ base, from: language, reader, translation: device, speller });
-    const fold = (value) => value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     if (left() || !meant || fold(meant) === fold(meaning)) return;
-    reading.marked = meaning
-      ? { ...reading.marked, meaning: `${meaning}, ${meant}`, meaningBy: "both" }
-      : { ...reading.marked, meaning: meant, meaningBy: "device" };
-    draw();
+    addMeaning(meant);
     return;
   }
   /* Apple's translation of the word alone as well, where the aligner found
      it in the reader's panel: two words of which one may be wrong say more
      than one that may be (author 2026-11-05). */
-  const asked = term;
   let translated = "";
   try {
-    translated = await device.translate(language, reader, asked);
+    translated = await device.translate(language, reader, term);
   } catch {
     /* Nothing from Apple: the word stands without a meaning. */
   }
@@ -1658,18 +2023,14 @@ async function pickWithoutModel(choice, term, panel) {
        with the way to it; a pair Apple cannot do at all is left unsaid. */
     const pair = await Promise.resolve(device.pairStatus?.(language, reader)).catch(() => "");
     if (pair !== PAIR_DOWNLOADABLE || left()) return;
-    reading.marked = { ...reading.marked, missingPair: [language, reader] };
+    live().marked = { ...live().marked, missingPair: [language, reader] };
     draw();
     return;
   }
-  const alone = casedLike(await deviceHeadword(translated, asked, reader, device), meaning, reader);
+  const alone = casedLike(await deviceHeadword(translated, term, reader, device), meaning, reader);
   if (left()) return;
-  const fold = (value) => value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   if (meaning && fold(meaning) === fold(alone)) return;
-  reading.marked = meaning
-    ? { ...reading.marked, meaning: `${meaning}, ${alone}`, meaningBy: "both" }
-    : { ...reading.marked, meaning: alone, meaningBy: "device" };
-  draw();
+  addMeaning(alone);
 }
 
 /* A press does one thing; on a phone a finger held on the button the
@@ -1701,13 +2062,19 @@ function holdable(node, onPress, onHeld) {
 
 backButton.addEventListener("click", () => goTo(place - 1));
 forwardButton.addEventListener("click", () => goTo(place + 1));
-settingsButton.addEventListener("click", () => openSettingsWindow());
+/* On a phone a finger held on the plus reads what was copied at once
+   (holdable); either way into the translation's area, which the plus
+   belongs to. */
+const toReading = () => (onPhone() ? showArea("translation") : null);
 /* A blank sheet to write in, which is what the shortcut pressed with nothing
    selected gives — reachable without the shortcut, because the window is
    often already in front. What stood there before is one chevron away. */
-/* On a phone a finger held on the plus reads what was copied at once, as
-   one held on the card's button makes a card of it (holdable). */
-holdable(freshButton, () => { startFresh(); say(""); }, () => pasteClipboard());
+holdable(freshButton, () => { toReading(); startFresh(); say(""); }, () => { toReading(); pasteClipboard(); });
+/* A press is a blank card, looked at before it is written: the keyboard
+   comes when a field is touched (author 2026-11-18); a finger held on the
+   button is a card out of what was copied (the card's own sheet has a
+   button for the same). */
+if (cardButton) holdable(cardButton, () => openFreeCard(""), () => cardFromCopied());
 /* A card out of what was copied, as the card shortcut makes one out of
    what is selected. Nothing copied is a blank card. */
 async function cardFromCopied() {
@@ -1720,21 +2087,6 @@ async function cardFromCopied() {
   return openFreeCard(copied);
 }
 
-/* A press is a blank card; a finger held on the button is a card out of
-   what was copied (the card's own sheet has a button for the same). */
-holdable(cardButton, () => {
-  /* A phone brings the keyboard up only for a caret set during the press
-     itself, and the card's sheet is drawn a moment later: a field nobody
-     sees takes the caret until the card's word field is there (card-layer.js). */
-  if (onPhone() && !document.getElementById("keyboard-hold")) {
-    const hold = document.createElement("input");
-    hold.id = "keyboard-hold";
-    hold.setAttribute("aria-hidden", "true");
-    document.body.append(hold);
-    hold.focus();
-  }
-  openFreeCard("");
-}, () => cardFromCopied());
 /* A text that arrives whole and is read at once: what was copied, or what
    another app handed over. */
 function readAtOnce(arrived) {
@@ -1798,7 +2150,7 @@ async function recognisePicture(source) {
 if (onPhone()) {
   const refreshPaste = async () => {
     copiedHeld = Boolean(await pasteHeld().catch(() => "text"));
-    for (const node of sheet.querySelectorAll('[data-source="clipboard"]')) node.disabled = !copiedHeld;
+    for (const node of document.querySelectorAll('[data-source="clipboard"]')) node.disabled = !copiedHeld;
   };
   refreshPaste();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshPaste(); });
@@ -1808,6 +2160,9 @@ if (onPhone()) {
   paintGround();
   globalThis.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change", () => paintGround());
 }
+/* Whether something came from outside since the start: then the phone
+   opens on it, not on the area last shown (phoneArea). */
+let cameFromOutside = false;
 /* On a phone another app can hand a text over in an address of this app's
    own (`triglosa://read?text=…`, or `card` for a flashcard out of it) —
    from the Shortcuts app, and through a shortcut from the share menu. Asked for at the start as well: an app
@@ -1819,6 +2174,7 @@ if (onPhone()) {
   onOpenedWith(async (address) => {
     const handed = textHandedOver(address);
     if (!handed) return;
+    cameFromOutside = true;
     /* What comes from outside is shown, never under anything: whatever
        stands over the reading goes — the camera and every system sheet,
        the frame, a card, the settings, the first steps (author 2026-11-06,
@@ -1869,12 +2225,12 @@ async function togglePin() {
   applyPresence(settings);
 }
 pinButton.addEventListener("click", togglePin);
+quietContextMenu(document);
+
 /* What every program on this system opens its settings with, and the key a
    window lying over somebody else's full screen has to answer to. Escape puts
    it away rather than ending anything: a reading still being worked out goes
    on, and the window comes back to it. */
-quietContextMenu(document);
-
 document.addEventListener("keydown", (event) => {
   if (event.key === "," && (event.metaKey || event.ctrlKey)) {
     event.preventDefault();
@@ -1888,6 +2244,12 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "." && (event.metaKey || event.ctrlKey)) {
     event.preventDefault();
     togglePin();
+    return;
+  }
+  /* The vocabulary, as its button in the title line opens it. */
+  if (event.key.toLowerCase() === "l" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && !onPhone()) {
+    event.preventDefault();
+    openLearn();
     return;
   }
   /* The previous and the next translation, with the keys a browser goes back
@@ -1949,13 +2311,22 @@ await onSettingsChanged(async () => {
   place = shown ? history.indexOf(shown) : history.length;
   applyLanguage();
   applyPresence(settings);
+  applyScheme(settings);
   await applyShortcut();
+  /* The day's share, the preset way or the number beside the symbol may
+     be what changed. */
+  showDue();
   learnSearchEngine();
   tools = await makeTools();
   /* A word picked in a kept reading is asked about with the endpoint that is
      configured now, not the one that was configured when it was read. */
   currentLlm = (await backends()).llm;
+  /* The field drawn anew keeps the caret: a phone's area shown writes the
+     settings too, and the plus that shows the translation's area had its
+     keyboard come up and go again at once (author 2026-11-25). */
+  const writing = document.activeElement?.id === "draft";
   draw();
+  if (writing) focusDraft();
   checkPermission();
   /* A yes in the first steps counts this day at once. */
   countSeen(settings);
@@ -1966,69 +2337,37 @@ await onSettingsChanged(async () => {
    code runs the window is already in front and the focused element would be
    the original field. */
 await applyShortcut();
-/* A selection read out of another program, the sentence or the word
-   under the pointer, or the text read off a piece of the screen: shown as a
-   reading of its own. */
+/* A selection read out of another program, or the text read off a piece of
+   the screen: shown as a reading of its own. */
 async function takeSelection(selection) {
   lastSelection = selection;
-  if (selection.route !== "screen" && !selection.recognizedBy) recognized = null;
+  if (selection.route !== "screen") recognized = null;
   if (selection.route === "copied") copiedOnce = true;
   source = selection.source || 0;
   edited = null;
   draft = selection.text;
-  /* A program may answer with one character of a Chinese word as the word
-     under the pointer: the text around it says which word that is. */
-  if (selection.route === "pointer-word" && selection.context) {
-    const { text: around, at } = selection.context;
-    const word = around.slice(at, at + selection.text.length) === selection.text
-      ? wordAround(around, at, at + selection.text.length)
-      : null;
-    if (word && word.end - word.start > selection.text.length) {
-      selection = { ...selection, text: around.slice(word.start, word.end), context: { text: around, at: word.start } };
-      draft = selection.text;
-      light(selection, word.start, word.end);
-    }
-  }
-  /* The sentence under the pointer arrives as the word the pointer was on
-     and the text around it; the sentence is cut out of that here, read as
-     a text of its own, and lit up where it stands. */
   let stretch = null;
-  if (selection.route === "pointer-sentence") {
-    const sentence = sentenceUnder(selection.context, selection.text.length);
-    /* A program may hand over the word's own piece of text alone — a
-       heading's span in Chrome — or two blocks run together: what stands on
-       the screen around it has the sentence. Where the screen may not be
-       recorded, what the program gave is still better than nothing. */
-    const wanting = !sentence || wordCount(sentence.text) < 2 || runsTogether(sentence.text);
-    if (!selection.boxes && wanting && (!sentence || await screenPermitted())) {
-      readUnderPointer(true);
-      return;
-    }
-    if (!sentence) {
-      await pointerFailed(text.pointerNothing);
-      return;
-    }
-    draft = sentence.text;
-    light(selection, sentence.start, sentence.end);
-    stretch = sentence;
-  } else if (selection.context && wordCount(selection.text) > SHORT_MAX_WORDS) {
+  if (selection.context && wordCount(selection.text) > SHORT_MAX_WORDS) {
     stretch = selectionSpan(selection.context, selection.text);
   }
-  /* Read off the screen around the pointer: who recognised it is said
-     under the original. */
-  if (selection.recognizedBy) recognized = { text: draft.trim(), by: selection.recognizedBy };
   /* One to three words come with the text around them, and their sentence
      goes along where the reader switched that on (sentence.js). Naming the
      sentence's language may take the model a second: the window shows the
      word meanwhile rather than waiting for it, and what the program held is
      read already. */
-  const withSentence = settings.withSentence && selection.context
-    && selection.route !== "pointer-sentence" && wordCount(selection.text) <= SHORT_MAX_WORDS;
+  const withSentence = settings.withSentence && selection.context && wordCount(selection.text) <= SHORT_MAX_WORDS;
   if (withSentence) await showArriving();
   lookup = withSentence
     ? await sentenceFor(selection.text, selection.context, { settings, ...(await backends()) }).catch(() => null)
     : null;
-  trace({ route: selection.route, by: selection.recognizedBy || "program", text: draft, sentence: lookup?.text });
+  trace({
+    route: selection.route,
+    by: "program",
+    text: draft,
+    sentence: lookup?.text,
+    /* The sentence the window offers to step on to, for the tours. */
+    next: stretch ? sentenceAfter(selection.context, stretch.end)?.text : undefined,
+  });
   editing = false;
   current = null;
   walk = null;
@@ -2067,11 +2406,19 @@ await onCapture({
      one button away. Anything else leaves the window ready for the text to
      be pasted in. */
   async onFailed(reason) {
-    /* A blank sheet's line says only why the last try left no reading — the
-       word under the pointer not found, a screenshot unread. That try is
-       over: the window comes back without it. */
+    /* A blank sheet's line says only why the last try left no reading — a
+       screenshot unread. That try is over: the window comes back without it. */
     if (editing && !current && !draft.trim()) say("");
     if (reason === "empty") return appear();
+    /* A program the app is not let read (Windows, run as administrator): said
+       in its own words, not the general one. */
+    const unreadable = faultForCapture(reason);
+    if (unreadable) {
+      source = 0;
+      startFresh();
+      say(faultText(settings.languages[0], unreadable));
+      return appear();
+    }
     if (reason === "nothing-copied") {
       if (!copiedOnce && settings.hotkey) say(text.copyFirst(hotkeyLabel(settings.hotkey, await keyLayout)));
       return appear();
@@ -2120,60 +2467,6 @@ await onScreen({
     await appear();
   },
 });
-
-/* A stretch of the text a selection came with, lit up where it stands: in
-   the program's own text, or in the piece of the screen read around the
-   pointer. */
-function light(selection, start, end) {
-  if (selection.boxes) lightScreen(selection.boxes(start, end));
-  else lightUp(start, end);
-}
-
-/* The word or the sentence shortcut where the program handed over no text:
-   found in what the recogniser reads around the pointer, and taken as the
-   program's own would be. The piece is photographed before this hears of
-   it, so the window may stand over it now: it comes at once, saying the
-   text is being recognised, and says why where nothing comes of it — a
-   shortcut is never left without an answer. */
-await onPointerScreen({
-  async onRead({ sentence, at, size }) {
-    startFresh();
-    say(text.pointerReading);
-    await appear();
-    const translation = await deviceBackend();
-    await ensureTranslationHelper(translation);
-    const found = await readScreen({ translation, languages: settings.languages.filter(Boolean) });
-    if (found.failed) {
-      trace({ route: "pointer-screen", failed: found.failed });
-      say(found.failed === "absent" ? text.screenAbsent : text.screenNoAnswer);
-      return;
-    }
-    const under = wordUnderPointer(found.lines, at, { rtl: rightToLeft(found.lines), size });
-    if (!under) {
-      trace({ route: "pointer-screen", failed: "no word", lines: found.lines.length });
-      say(text.pointerNothing);
-      return;
-    }
-    say("");
-    const selection = {
-      text: under.word, source: 0, route: sentence ? "pointer-sentence" : "pointer-word", context: under.context, boxes: under.boxes,
-    };
-    if (!sentence) lightScreen(under.boxes(under.context.at, under.context.at + under.word.length));
-    await takeSelection({ ...selection, recognizedBy: found.by });
-  },
-  async onFailed(reason) {
-    trace({ route: "pointer-screen", failed: reason });
-    pointerFailed(reason === "permission" ? text.screenPermission : text.screenFailed);
-  },
-});
-
-/* Nothing read under the pointer, said on a blank sheet; what was read
-   before is one chevron away. */
-async function pointerFailed(saying) {
-  startFresh();
-  say(saying);
-  await appear();
-}
 
 /* An image file's text, read as a frame drawn on the screen is: from a
    file selected in the Finder or Explorer, or dropped on the window. */
@@ -2225,6 +2518,104 @@ function textOfLines(lines) {
 
 const failedSaying = (failed) => ({ absent: text.screenAbsent, nothing: text.screenNothing })[failed] || text.screenNoAnswer;
 
+/* The vocabulary, at a word or the reviews where asked: its window on a
+   computer, a sheet over the reading on a phone, a card made there laid
+   over it. On a phone the reviews and the list a reminder asks for are
+   learning's area (author 2026-12-03). */
+async function showLearn(asked = "", { over = false } = {}) {
+  if (!onPhone()) return openLearn(asked);
+  const { LIST_ASKED, REVIEW_ASKED } = await import("./learn-page.js");
+  if (asked === LIST_ASKED || asked.startsWith(REVIEW_ASKED)) {
+    await openLearningArea(asked);
+    await showArea("learning");
+    return;
+  }
+  await openVocabularyArea(asked, { over });
+  /* Laid over a card, the area it lies in stays the one shown under it. */
+  if (!over) await showArea("vocabulary");
+  else document.querySelector('[data-area-sheet="vocabulary"]')?.removeAttribute("hidden");
+}
+
+function leaveArea(wasOver) {
+  return wasOver ? settleAreas() : showArea("translation");
+}
+
+/* The phone's areas of the vocabulary and of learning over the reading,
+   built when first asked for: `asked` null leaves them where they stand,
+   "" takes them to their start, anything else to that word or page. A
+   word asked from outside the area leads back where it was asked from. */
+async function openVocabularyArea(asked, { over = false } = {}) {
+  const { openLearnSheet, learnSheetBuilt } = await import("./learn-sheet.js");
+  if (asked === null && learnSheetBuilt()) return;
+  await openLearnSheet(asked || "", {
+    makeCard: showCard,
+    over,
+    leave: leaveArea,
+  });
+}
+
+async function openLearningArea(asked) {
+  const { openLearnSheet, learnSheetBuilt } = await import("./learn-sheet.js");
+  if (asked === null && learnSheetBuilt("learning")) return;
+  await openLearnSheet(asked || "", {
+    area: "learning",
+    makeCard: showCard,
+    leave: leaveArea,
+  });
+}
+
+/* An area's symbol tapped while it is shown: its start, as a phone's apps
+   have it — a card standing in it let go, the vocabulary and learning at
+   their lists, the settings at theirs (author 2026-11-25). */
+async function toAreaStart(area) {
+  const [{ closeCardLayerIn }, { learnSheetHome }] = await Promise.all([import("./card-layer.js"), import("./learn-sheet.js")]);
+  closeCardLayerIn(area);
+  if (area === "vocabulary" || area === "learning") learnSheetHome(area);
+}
+
+async function openSettingsArea(page) {
+  const { openSettingsSheet, settingsSheetBuilt } = await import("./settings-sheet.js");
+  if (page === null && settingsSheetBuilt()) return;
+  await openSettingsSheet(page || "");
+}
+
+async function showCard(title, card, { area = null } = {}) {
+  if (!onPhone()) return openCard(title, card);
+  /* One window: the card lies over the reading, in the same page. */
+  const [{ openCardLayer }, { learnSheetOpen, underCards }] = await Promise.all([import("./card-layer.js"), import("./learn-sheet.js")]);
+  underCards();
+  /* A kept card opened from a new one for the same word: the vocabulary
+     laid over the card, back to it by its way back — where the vocabulary
+     is not open under the card already. */
+  const openKept = learnSheetOpen() ? null : (id) => showLearn(id, { over: true });
+  return openCardLayer(card, { fromCopied: cardFromCopied, openKept, area });
+}
+
+/* What lies over the reading goes — the card too, unless it is kept — and the
+   translation's area is shown. */
+async function putSheetsAway({ keepCard = false } = {}) {
+  handedOver += 1;
+  const [{ closeCardLayer }, { closePhoneSheets }, { closeLearnSheet }] = await Promise.all([
+    import("./card-layer.js"), import("./phone-sheets.js"), import("./learn-sheet.js"),
+  ]);
+  /* A language list open in a pop-up closes with its focus. */
+  document.activeElement?.blur?.();
+  closeRowMenu();
+  await putAwayOverPage();
+  if (!keepCard) closeCardLayer();
+  /* The areas stay as they were, the translation's shown. */
+  closePhoneSheets();
+  closeLearnSheet();
+  await showArea("translation", { remember: false });
+}
+
+/* A card already standing, answered further (see updateCard). */
+async function refreshCard(card) {
+  if (!onPhone()) return updateCard(card);
+  const { updateCardLayer } = await import("./card-layer.js");
+  return updateCardLayer(card);
+}
+
 /* The card shortcut, and the menu's card entry. What was selected goes on
    the side of its language — found the way a reading finds it — and the
    card window opens with it; with nothing selected, blank. The reading
@@ -2234,60 +2625,49 @@ const failedSaying = (failed) => ({ absent: text.screenAbsent, nothing: text.scr
    saying the language is being found: finding it may take the model a
    second, and a card that waits for that is a shortcut that seems not to
    have been heard. The answer then replaces the card, unless another card
-   has taken the window in the meantime. */
-async function showCard(title, card) {
-  if (!onPhone()) return openCard(title, card);
-  /* One window: the card lies over the reading, in the same page. */
-  const { openCardLayer } = await import("./card-layer.js");
-  return openCardLayer(card, { fromCopied: cardFromCopied });
-}
+   has taken the window in the meantime.
 
-/* A card already standing, answered further (see updateCard). */
-async function putSheetsAway({ keepCard = false } = {}) {
-  handedOver += 1;
-  const [{ closeCardLayer }, { closeSettingsSheet }, { closePhoneSheets }] = await Promise.all([
-    import("./card-layer.js"), import("./settings-sheet.js"), import("./phone-sheets.js"),
-  ]);
-  /* A language list open in a pop-up closes with its focus. */
-  document.activeElement?.blur?.();
-  await putAwayOverPage();
-  if (!keepCard) closeCardLayer();
-  closeSettingsSheet();
-  closePhoneSheets();
-}
-
-async function refreshCard(card) {
-  if (!onPhone()) return updateCard(card);
-  const { updateCardLayer } = await import("./card-layer.js");
-  return updateCardLayer(card);
-}
-
-async function openFreeCard(selected) {
+   One to three words bring the sentence they were read in, found and named
+   as a reading's are (takeSelection): it goes on the card, and the word's
+   language is the one named there, as a reading names it. */
+async function openFreeCard(selected, around = null) {
+  /* On a phone a new card is made in the vocabulary, wherever it was asked
+     for (author 2026-11-25): it is kept there, the area brought up once
+     the card stands (card-layer.js). */
   const reader = settings.languages[0];
   const title = windowTitle(text.cardCreate);
   const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   /* The language a card last remembered, read fresh: the card window keeps
      it without telling this one. */
   const { cards } = await loadSettings();
+  let sentence = "";
   const build = (detected) => {
-    const { choices, preset } = cardLanguages({ ...settings, cards: { ...settings.cards, language: cards.language } }, detected);
-    return { ...freeCard({ text: selected, detected, reader, choices, preset }), id };
+    const { choices, own, preset } = cardLanguages({ ...settings, cards: { ...settings.cards, language: cards.language } }, detected);
+    return { ...freeCard({ text: selected, sentence, detected, reader, choices, own, preset }), id };
   };
-  if (!selected) return showCard(title, build(""));
+  if (!selected) return showCard(title, build(""), { area: "vocabulary" });
 
-  await showCard(title, { ...build(""), detecting: true });
+  await showCard(title, { ...build(""), detecting: true }, { area: "vocabulary" });
   let detected = "";
   let base = "";
   try {
-    const { translation, llm, identifier, speller } = await backends();
-    detected = (await detectLanguage(selected, {
+    const tools = await backends();
+    const { translation, llm, identifier, speller } = tools;
+    const lookup = settings.withSentence && around && wordCount(selected) <= SHORT_MAX_WORDS
+      ? await sentenceFor(selected, around, { settings, ...tools }).catch(() => null)
+      : null;
+    sentence = lookup?.text || "";
+    const found = lookup?.detected?.code ? lookup.detected : await detectLanguage(selected, {
       languages: settings.languages, reader, translation, llm, identifier, speller,
-    })).code;
+    });
+    /* A language without a pack is named apart from `code`; the card is in
+       it all the same. */
+    detected = found.code || found.iso || found.tag || "";
     /* Without a model a verb goes on the card as its base form, as a card
        from a reading's row does (author 2026-11-13): by Apple's tagger, the
        word taken alone (base-form.js). With a model the card is improved by
        it instead. */
-    if (!llm && detected && detected !== reader && !/\s/.test(selected) && (await appleDictionary())) {
+    if (!llm && isSupported(detected) && detected !== reader && !/\s/.test(selected) && (await appleDictionary())) {
       base = await deviceBaseForm({ text: selected, start: 0, end: selected.length, code: detected, translation, speller });
     }
   } catch {
@@ -2298,14 +2678,15 @@ async function openFreeCard(selected) {
 }
 
 await onCardCapture({
-  onText: (selection) => openFreeCard(String(selection.text || "").trim()),
-  onFailed: () => openFreeCard(""),
+  onText: (selection) => openFreeCard(String(selection.text || "").trim(), selection.context),
+  onFailed: (reason) => {
+    const unreadable = faultForCapture(reason);
+    if (unreadable) showNote(faultText(settings.languages[0], unreadable));
+    return openFreeCard("");
+  },
   onBlank: () => openFreeCard(""),
 });
 
-/* The window shown once the page has drawn what it holds and the window has
-   its size — after the shortcut (set_shortcut in the shell), and when the
-   menu bar symbol or the Dock asks for it (ask_to_show). */
 /* Where the pointer last was over this page. A window shown again is sent a
    move at that same place before the real pointer has said anything — which
    is what kept the close button's label up when the close button was what
@@ -2327,6 +2708,9 @@ function forgetPointer() {
   document.documentElement.classList.add("pointer-stale");
 }
 
+/* The window shown once the page has drawn what it holds and the window has
+   its size — after the shortcut (set_shortcut in the shell), and when the
+   menu bar symbol or the Dock asks for it (ask_to_show). */
 async function appear(fresh = false) {
   forgetPointer();
   if (fresh) { startFresh(); say(""); }
@@ -2359,13 +2743,10 @@ checkPermission();
 
 applyLanguage();
 applyPresence(settings);
+applyScheme(settings);
 draw();
 focusDraft();
 
-/* The first steps, at every start until the reader says not to: a window of
-   their own, the reading window staying hidden as ever. Once more for a
-   reader who has not answered whether the app may count, which a reader of
-   an earlier version never was asked. */
 /* Built in the place of a window macOS would no longer show, rather than
    started: the readings of the page before, and the window brought forward
    with them — the reader was asking for it. */
@@ -2378,11 +2759,16 @@ if (handed !== null) {
   else if (taken.place < history.length) goTo(taken.place).then(() => appear());
   else appear();
 }
-if (handed === null && (settings.welcome || settings.stats === null) && !onPhone()) openWelcome(windowTitle(text.welcome.steps));
 /* On a phone, once, as a sheet over the reading. */
-if (settings.welcome && onPhone()) import("./phone-sheets.js").then((sheets) => sheets.openWelcomeSheet());
+if (settings.welcome && onPhone()) import("./phone-sheets.js").then((sheets) => sheets.openWelcomeSheet({ first: true }));
+/* The area the reader last had open (author 2026-11-24) — not over what
+   came from outside. */
+if (onPhone() && !cameFromOutside) showArea(settings.phoneArea, { remember: false });
 /* The day the app was started on, where the reader allowed it. */
 countSeen(settings);
+/* The reader's devices kept alike, where syncing is on: this window does
+   it for the whole app (platform/sync.js). */
+import("../platform/sync.js").then(({ startSyncing }) => startSyncing({ store: memoryStore })).catch(() => {});
 /* The page has come this far: everything that answers the shortcut and the
    menu is listening. A journal without this line after a start says why
    nothing came. */

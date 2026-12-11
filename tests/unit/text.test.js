@@ -7,12 +7,14 @@ import {
   stripDiacritics,
   stripModelWrapping,
   stripQuotes,
-  toSentences,
   toTokens,
-  wordAround,
   wordCount,
   wordIndexOf,
 } from "../../src/text.js";
+import { sentencesOf } from "../../src/sentence.js";
+
+/* A card's sentence, cut as the card cuts it. */
+const sentenceIn = (text, word, at = null) => sentenceWith(text, word, at, sentencesOf);
 
 test("tokenizing covers the text without gaps or overlap", () => {
   const t = "El fármaco mostró eficacia (n=120).";
@@ -71,6 +73,10 @@ test("quotes are stripped even with whitespace behind them", () => {
   /* A quotation inside the field keeps both its marks. */
   assert.strictEqual(stripQuotes('Widerstandsgruppe „Weiße Rose"'), 'Widerstandsgruppe „Weiße Rose"');
   assert.strictEqual(stripQuotes("l'arte"), "l'arte");
+  /* So does a quotation at the field's start. */
+  assert.strictEqual(stripQuotes("«let me know» — сленговое сокращение."), "«let me know» — сленговое сокращение.");
+  assert.strictEqual(stripQuotes("„Weiße Rose“ war eine Widerstandsgruppe"), "„Weiße Rose“ war eine Widerstandsgruppe");
+  assert.strictEqual(stripQuotes('"Hola", dijo'), '"Hola", dijo');
 });
 
 test("the angle brackets a prompt marks its fields with are stripped too", () => {
@@ -79,6 +85,37 @@ test("the angle brackets a prompt marks its fields with are stripped too", () =>
   assert.strictEqual(stripQuotes("a < b"), "a < b");
   assert.strictEqual(stripQuotes("können>"), "können");
   assert.strictEqual(stripQuotes("<Zuständigkeit"), "Zuständigkeit");
+});
+
+test("the answer's own markup in a field never reaches it, whole, half or cut short", () => {
+  /* A card from what was copied (author 2026-11-29): the model opened a
+     tag in the first field and closed it in the last. */
+  assert.strictEqual(stripQuotes("<translation>ausschelten"), "ausschelten");
+  assert.strictEqual(stripQuotes("veraltet, förmlich</translation>"), "veraltet, förmlich");
+  assert.strictEqual(stripQuotes("<target>ungeduldig</target>"), "ungeduldig");
+  /* Kept answers: one tag per field, the closing one cut short at the
+     end, and one whose bracket the model left off. */
+  assert.strictEqual(stripQuotes("<syn>papeles"), "papeles");
+  assert.strictEqual(stripQuotes("<meaning> informer </meaning>"), "informer");
+  assert.strictEqual(stripQuotes("<note> message, communication, domaine professionnel. </note"), "message, communication, domaine professionnel.");
+  assert.strictEqual(stripQuotes("base> fahren </base>"), "fahren");
+  assert.strictEqual(stripQuotes("base>adeguatamente"), "adeguatamente");
+  assert.strictEqual(stripQuotes("teilen</A>"), "teilen");
+  assert.strictEqual(stripQuotes("förmlich</transl"), "förmlich");
+  /* A word in the brackets meant for a field is that word. */
+  assert.strictEqual(stripQuotes("<caught>"), "caught");
+  assert.strictEqual(stripQuotes("<work>"), "work");
+  assert.strictEqual(stripQuotes("Präsens->Perfekt"), "Präsens->Perfekt");
+  assert.strictEqual(stripQuotes("x > y"), "x > y");
+});
+
+test("a field that is the shape's own placeholder is no answer", () => {
+  /* The cloud model, asked about a rare word it did not know, wrote the
+     shape back: "<translation>" (run 136). */
+  assert.strictEqual(stripQuotes("<translation>", ["translation", "note"]), "");
+  assert.strictEqual(stripQuotes(" < note > ", ["translation", "note"]), "");
+  assert.strictEqual(stripQuotes("<work>", ["translation", "note"]), "work");
+  assert.strictEqual(stripQuotes("translation", ["translation", "note"]), "translation");
 });
 
 test("reasoning blocks and code fences around an answer are removed", () => {
@@ -115,7 +152,7 @@ test("folding diacritics keeps the letters a script actually distinguishes", () 
 
 test("a text comes apart at the ends of its sentences", () => {
   assert.deepStrictEqual(
-    toSentences("Ayer llovió. Anduvo por el parque. ¿Quién lo vio?"),
+    sentencesOf("Ayer llovió. Anduvo por el parque. ¿Quién lo vio?"),
     ["Ayer llovió.", "Anduvo por el parque.", "¿Quién lo vio?"],
   );
 });
@@ -127,22 +164,30 @@ test("a text comes apart at the ends of its sentences", () => {
    any of the eight languages. */
 test("an abbreviation is not the end of anything", () => {
   assert.deepStrictEqual(
-    toSentences("Das war so. Und dann, z. B. am Montag, kam er."),
+    sentencesOf("Das war so. Und dann, z. B. am Montag, kam er."),
     ["Das war so.", "Und dann, z. B. am Montag, kam er."],
   );
-  assert.deepStrictEqual(toSentences("See e. g. the note. Then stop."),
+  assert.deepStrictEqual(sentencesOf("See e. g. the note. Then stop."),
     ["See e. g. the note.", "Then stop."]);
 });
 
+test("a stop inside a number, a link or after a shortened word ends nothing", () => {
+  assert.deepStrictEqual(sentencesOf("It costs 3.5 euros. Then more."), ["It costs 3.5 euros.", "Then more."]);
+  assert.deepStrictEqual(sentencesOf("Visit example.com today. Yes."), ["Visit example.com today.", "Yes."]);
+  assert.deepStrictEqual(sentencesOf("Mr. Smith left. Ok."), ["Mr. Smith left.", "Ok."]);
+  assert.deepStrictEqual(sentencesOf("Am 1. Januar kam er. Gut."), ["Am 1. Januar kam er.", "Gut."]);
+  assert.deepStrictEqual(sentencesOf("He said: \"Go!\" and left. Then."), ["He said: \"Go!\" and left.", "Then."]);
+});
+
 test("Arabic ends a sentence its own way", () => {
-  assert.deepStrictEqual(toSentences("هل ذهبت؟ نعم ذهبت. ثم عدت."),
+  assert.deepStrictEqual(sentencesOf("هل ذهبت؟ نعم ذهبت. ثم عدت."),
     ["هل ذهبت؟", "نعم ذهبت.", "ثم عدت."]);
 });
 
 test("nothing in is nothing out", () => {
-  assert.deepStrictEqual(toSentences(""), []);
-  assert.deepStrictEqual(toSentences("   "), []);
-  assert.deepStrictEqual(toSentences("Kein Punkt am Ende"), ["Kein Punkt am Ende"]);
+  assert.deepStrictEqual(sentencesOf(""), []);
+  assert.deepStrictEqual(sentencesOf("   "), []);
+  assert.deepStrictEqual(sentencesOf("Kein Punkt am Ende"), ["Kein Punkt am Ende"]);
 });
 
 /* What belongs on a flashcard as its example. A whole reading does not: the
@@ -150,9 +195,9 @@ test("nothing in is nothing out", () => {
    reader already had. */
 test("the sentence a word stands in, and only that one", () => {
   const text = "Ayer llovió. Anduvo por el parque. Nadie lo vio.";
-  assert.strictEqual(sentenceWith(text, "parque"), "Anduvo por el parque.");
+  assert.strictEqual(sentenceIn(text, "parque"), "Anduvo por el parque.");
   /* A word of its own, not a part of one: "en" is not in "ensayo". */
-  assert.strictEqual(sentenceWith("El ensayo fue largo. Se fue.", "en"),
+  assert.strictEqual(sentenceIn("El ensayo fue largo. Se fue.", "en"),
     "El ensayo fue largo.", "found as a fragment where it is no word");
 });
 
@@ -160,14 +205,14 @@ test("a fragment is found where a whole word is not", () => {
   /* A split verb arrives as "winkte + ab" and an alignment may give a form
      back in another shape. */
   assert.strictEqual(
-    sentenceWith("Er kam an. Dann winkte er ab. Sie ging.", "winkte"),
+    sentenceIn("Er kam an. Dann winkte er ab. Sie ging.", "winkte"),
     "Dann winkte er ab.",
   );
 });
 
 test("a word that is nowhere leaves a single sentence standing and no more", () => {
-  assert.strictEqual(sentenceWith("Nur ein Satz.", "nichts"), "Nur ein Satz.");
-  assert.strictEqual(sentenceWith("Eins. Zwei.", "nichts"), "",
+  assert.strictEqual(sentenceIn("Nur ein Satz.", "nichts"), "Nur ein Satz.");
+  assert.strictEqual(sentenceIn("Eins. Zwei.", "nichts"), "",
     "a wrong sentence is worse on a card than none");
 });
 
@@ -177,15 +222,15 @@ test("a word that is nowhere leaves a single sentence standing and no more", () 
    sentences — that condition is what makes it safe rather than clever. */
 test("the sentence in the same place, where both texts have as many", () => {
   const target = "Gestern regnete es. Er ging durch den Park. Niemand sah ihn.";
-  assert.strictEqual(sentenceWith(target, "kommtNichtVor", { index: 1, total: 3 }),
+  assert.strictEqual(sentenceIn(target, "kommtNichtVor", { index: 1, total: 3 }),
     "Er ging durch den Park.");
-  assert.strictEqual(sentenceWith(target, "kommtNichtVor", { index: 1, total: 4 }), "",
+  assert.strictEqual(sentenceIn(target, "kommtNichtVor", { index: 1, total: 4 }), "",
     "a text of another shape says nothing about where sentence two went");
 });
 
 test("the word wins over the place", () => {
   const target = "Gestern regnete es. Er ging durch den Park.";
-  assert.strictEqual(sentenceWith(target, "Park", { index: 0, total: 2 }),
+  assert.strictEqual(sentenceIn(target, "Park", { index: 0, total: 2 }),
     "Er ging durch den Park.");
 });
 
@@ -221,24 +266,7 @@ test("words in a script without spaces are counted one by one", () => {
 });
 
 test("a Chinese text comes apart at its own full stops, closing quotes kept", () => {
-  assert.deepStrictEqual(toSentences("他说：“我们明天见。”然后他走了。你呢？！我很好。"),
+  assert.deepStrictEqual(sentencesOf("他说：“我们明天见。”然后他走了。你呢？！我很好。"),
     ["他说：“我们明天见。”", "然后他走了。", "你呢？！", "我很好。"]);
 });
 
-test("a character read under the pointer grows to the word of a script without spaces it stands in", () => {
-  const t = "政府仍然决定提高最低工资。这项政策引起了广泛的讨论。";
-  const at = t.indexOf("政策");
-  assert.deepStrictEqual(wordAround(t, at, at + 1), { start: at, end: at + 2 });
-  assert.deepStrictEqual(wordAround(t, at, at + 2), { start: at, end: at + 2 }, "already the word");
-  assert.strictEqual(wordAround(t, 0, t.indexOf("。")), null, "a whole clause: where the pointer was is not known");
-  /* Written with spaces: the half of a broken word a PDF's line holds. */
-  const pdf = "a new language representation model";
-  assert.deepStrictEqual(wordAround(pdf, 15, 25), { start: 15, end: 29 }, "representa → representation");
-  assert.deepStrictEqual(wordAround("Die Regierung hat beschlossen", 4, 13), { start: 4, end: 13 }, "a whole word stays");
-  assert.deepStrictEqual(wordAround("l'homme pre-trained", 2, 7), { start: 2, end: 7 }, "not past an apostrophe");
-  assert.deepStrictEqual(wordAround("l'homme pre-trained", 12, 19), { start: 12, end: 19 }, "nor past a hyphen");
-  assert.strictEqual(wordAround("Die Regierung hat", 0, 13), null, "two words: where the pointer was is not known");
-  assert.deepStrictEqual(wordAround("ZweckBearbeitenQuelltext bearbeiten", 0, 5), { start: 0, end: 5 }, "not on past a capital after a small letter");
-  assert.deepStrictEqual(wordAround("ZweckBearbeitenQuelltext", 5, 15), { start: 5, end: 15 }, "nor back before one");
-  assert.deepStrictEqual(wordAround("an iPhone here", 3, 9), { start: 3, end: 9 }, "a word with such a step in it, given whole, stays whole");
-});

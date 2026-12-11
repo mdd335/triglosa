@@ -240,7 +240,7 @@ test("two rows of one verb in one sentence become one row", async () => {
 /* ---- the verbs of the first weeks ---- */
 
 import { withoutBasicVerbs } from "../../src/parse/verbs.js";
-import { SUPPORTED, bareInfinitive, citationForm, wordSet } from "../../src/languages/index.js";
+import { SUPPORTED, bareInfinitive, caseAsGiven, citationForm, leadAsGiven, markedAsGiven, particledAlike, wordSet } from "../../src/languages/index.js";
 
 const row = (form, infinitive) => ({ form, infinitive, meaning: "x", person: "", tense: "" });
 
@@ -285,6 +285,58 @@ test("an English base form is shown with to, and looked up without it", () => {
   /* No other language of the eight writes a particle in front of it. */
   for (const code of SUPPORTED.filter((c) => c !== "en")) {
     assert.strictEqual(citationForm(code, "x"), "x", code);
+  }
+});
+
+test("a card's word keeps a small word written before its base form, never an article", () => {
+  /* "sich ausruhen" came back "ausruhen" six times of six (run 145). */
+  assert.strictEqual(leadAsGiven("de", "sich ausruhen", "ausruhen"), "sich ausruhen");
+  assert.strictEqual(leadAsGiven("de", "Sich ausruhen", "ausruhen"), "sich ausruhen");
+  assert.strictEqual(leadAsGiven("de", "sich ausruhen", "sich ausruhen"), "sich ausruhen", "never twice");
+  assert.strictEqual(leadAsGiven("de", "die Lehrerin", "Lehrer"), "Lehrer");
+  assert.strictEqual(leadAsGiven("de", "der Hund", "Hund"), "Hund", "an article goes");
+  assert.strictEqual(leadAsGiven("fr", "se reposer", "reposer"), "se reposer");
+  assert.strictEqual(leadAsGiven("de", "sich ausgeruht", "ausruhen"), "ausruhen", "only where the rest is the base form");
+  assert.strictEqual(leadAsGiven("de", "ausruhen", "ausruhen"), "ausruhen");
+  assert.strictEqual(leadAsGiven("de", "sich ausruhen", ""), "");
+});
+
+test("a card's base form gains no capital its word was given without", () => {
+  /* "prueba" came back "Prueba" from one cloud model (author 2026-12-06). */
+  assert.strictEqual(caseAsGiven("es", "prueba", "Prueba"), "prueba");
+  assert.strictEqual(caseAsGiven("fr", "maison", "Maison"), "maison");
+  assert.strictEqual(caseAsGiven("es", "pruebas", "Prueba"), "Prueba", "another word keeps the model's case");
+  assert.strictEqual(caseAsGiven("es", "Madrid", "Madrid"), "Madrid");
+  assert.strictEqual(caseAsGiven("de", "haus", "Haus"), "Haus", "a language that capitalises its nouns takes the model's");
+  assert.strictEqual(caseAsGiven("es", "prueba", ""), "");
+});
+
+test("a card's meanings take the particle alike where one has it", () => {
+  /* "squander; to waste": the entry's line without it, the row's with it
+     (run 144). */
+  assert.deepStrictEqual(particledAlike("en", ["squander", "to waste"]), ["to squander", "to waste"]);
+  assert.deepStrictEqual(particledAlike("en", ["to have", "to hold"]), ["to have", "to hold"]);
+  assert.deepStrictEqual(particledAlike("en", ["live", "reside"]), ["live", "reside"], "none has it: none gets it");
+  assert.deepStrictEqual(particledAlike("en", ["to walk", "a walk"]), ["to walk", "a walk"], "a noun keeps its article");
+  assert.deepStrictEqual(particledAlike("en", ["To waste", "squander"]), ["To waste", "to squander"]);
+  assert.deepStrictEqual(particledAlike("en", ["waste", "squander"], ["to waste"]), ["to waste", "to squander"], "one let go as the same still counts");
+  for (const code of SUPPORTED.filter((c) => c !== "en")) {
+    assert.deepStrictEqual(particledAlike(code, ["x", "to y"]), ["x", "to y"], code);
+  }
+});
+
+test("a base form keeps the particle the word was given with, and gets none it was not", () => {
+  /* "to bail" copied onto a card came back "bail", and the card was the
+     noun's (run 136). */
+  assert.strictEqual(markedAsGiven("en", "to bail", "bail"), "to bail");
+  assert.strictEqual(markedAsGiven("en", "To bail", "bail"), "to bail");
+  assert.strictEqual(markedAsGiven("en", "to bailed", "bail"), "to bail");
+  assert.strictEqual(markedAsGiven("en", "to bail", "to bail"), "to bail", "never twice");
+  assert.strictEqual(markedAsGiven("en", "bail", "bail"), "bail");
+  assert.strictEqual(markedAsGiven("en", "to", "to"), "to", "the particle alone is no verb");
+  assert.strictEqual(markedAsGiven("en", "to bail", ""), "");
+  for (const code of SUPPORTED.filter((c) => c !== "en")) {
+    assert.strictEqual(markedAsGiven(code, "to x", "x"), "x", code);
   }
 });
 
@@ -339,4 +391,63 @@ test("a form the pack lists as carrying no person shows none, in every section",
   assert.deepStrictEqual(grammarOf("er/sie/es", "Partizip II", "de"), { person: "", tense: "Partizip II" });
   assert.deepStrictEqual(grammarOf("él/ella/usted", "pretérito indefinido", "es"),
     { person: "él/ella/usted", tense: "pretérito indefinido" });
+});
+
+/* ---- compound forms the model hands back in pieces (author 2026-11-25) ---- */
+
+test("a compound tense split into auxiliary and participle is one form again, whatever person of haber", () => {
+  const text = "Te lo diré cuando hayas terminado los deberes, aunque ya lo habrás adivinado";
+  assert.deepStrictEqual(parseVerbForms("diré\nhayas\nterminado\nhabrás\nadivinado", text, "es"),
+    ["diré", "hayas terminado", "habrás adivinado"]);
+  const it = "Se l'avessi saputo, sarei venuto.";
+  assert.deepStrictEqual(parseVerbForms("avessi\nsaputo\nsarei\nvenuto", it, "it"), ["avessi saputo", "sarei venuto"]);
+});
+
+test("forms listed out of order are joined where they stand in the text", () => {
+  const text = "Si hubiera sabido que llegarías tarde, no habría preparado la cena y me habría ido al cine.";
+  assert.deepStrictEqual(parseVerbForms("hubiera sabido\nllegarías\nhabría\nhabría\npreparado\nido", text, "es"),
+    ["hubiera sabido", "llegarías", "habría preparado", "habría ido"]);
+});
+
+test("two finite forms of one verb are never one row", async () => {
+  const text = "Te lo diré cuando hayas terminado, aunque ya lo habrás adivinado";
+  const llm = { chat: async () => [
+    "hayas | haber | haben | tú | subjuntivo perfecto",
+    "habrás | haber | haben | tú | futuro compuesto",
+  ].join("\n") };
+  const rows = await annotateVerbs(llm, { text, source: "es", reader: "de", level: "A1", forms: ["hayas", "habrás"] });
+  assert.deepStrictEqual(rows.map((r) => r.form), ["hayas"]);
+});
+
+test("a term that is a verb form with its pronoun goes to the verbs; an expression around a verb stays", () => {
+  const words = [{ text: "me habría ido" }, { text: "hubieran invitado" }, { text: "tiramos la toalla" }];
+  const verbs = [{ form: "habría ido" }, { form: "hubieran invitado" }, { form: "tiramos" }];
+  assert.deepStrictEqual(withoutVerbs(words, verbs, "es").map((w) => w.text), ["tiramos la toalla"]);
+});
+
+test("the Romance packs name their compound tenses", () => {
+  const has = (code, name) => languagePack(code).grammar.tenses.includes(name);
+  assert.ok(has("es", "futuro compuesto") && has("es", "subjuntivo pluscuamperfecto"));
+  assert.ok(has("fr", "futur antérieur") && has("it", "condizionale passato") && has("pt", "conjuntivo futuro"));
+});
+
+test("an auxiliary behind an elided pronoun or negation joins its participle", () => {
+  const text = "Elle s'était assoupie et crut que rien n'avait changé.";
+  assert.deepStrictEqual(parseVerbForms("s'était\nassoupie\ncrut\nn'avait\nchangé", text, "fr"),
+    ["s'était assoupie", "crut", "n'avait changé"]);
+});
+
+import { withoutInfinitives } from "../../src/parse/verbs.js";
+
+test("an infinitive standing alone gets no row; a form built with one keeps its own", () => {
+  const de = parseVerbTable([
+    "abzuwägen | abwägen | weigh up | infinitive | Infinitiv",
+    "wird entscheiden | entscheiden | decide | er/sie/es | Futur I",
+    "erwogen | erwägen | consider | participle | Partizip II",
+  ].join("\n"), "de");
+  assert.deepStrictEqual(withoutInfinitives(de, "de").map((v) => v.form), ["wird entscheiden", "erwogen"]);
+  const es = parseVerbTable("subsanar | subsanar | beheben | infinitive | infinitivo\nvoy a comer | comer | essen | yo | perífrasis de futuro", "es");
+  assert.deepStrictEqual(withoutInfinitives(es, "es").map((v) => v.form), ["voy a comer"]);
+  /* Without a tense the person field decides. */
+  assert.deepStrictEqual(withoutInfinitives([{ form: "go", person: "infinitive", tense: "" }], "en"), []);
 });

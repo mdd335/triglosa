@@ -17,6 +17,10 @@ export const MAX_ALTERNATIVES = 3;
 const MOST_WORDS = 9;
 const QUOTE = "[\"“”«»„‘’']";
 
+/* The fields of the answer's shape (alternativesPrompt): either alone in
+   its brackets is the shape written back, no translation and no note. */
+const SHAPE = ["translation", "note"];
+
 
 /* A dictionary writes its headwords in lower case, and the model writes them
    as though each began a sentence — "Pagar", "Caja" for a lookup of "pagar".
@@ -52,6 +56,43 @@ export function casedLike(text, found, target) {
   return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
+/* A note's length, and a model thinking aloud in it (run 161). The prompt
+   asks for four words; Haiku writes up to ten and puts what sets a line
+   apart first, so a note longer than six words keeps what stands before its
+   first comma or semicolon, and goes where that is still longer. Not from
+   five words on: that cut the cloud model's "in this sentence, a water
+   source" to its first three. A question mark, an ellipsis, a spaced dash
+   or a closing colon is a model deliberating ("… no, wait.", "Correct
+   output:"): that note goes. Only the note — the line stays, the reader may
+   have asked for anything, and a line plainly wrong tells them about their
+   model (author 2026-12-03). Of the two measured models' 736 recorded
+   notes it changed two. A script without spaces counts as one word and is
+   never cut. */
+const NOTE_MOST_WORDS = 6;
+const THINKING = /[?？¿…]|\.\.|\s[—–]\s|[:：]\s*$/;
+const words = (text) => text.split(/\s+/).filter(Boolean).length;
+
+/* What stands before the first comma or semicolon outside brackets:
+   "nehmen (take, grab), usual" keeps its bracket whole. */
+function beforeFirstBreak(text) {
+  let depth = 0;
+  for (let at = 0; at < text.length; at++) {
+    const one = text[at];
+    if ("([（".includes(one)) depth++;
+    else if (")]）".includes(one)) depth = Math.max(0, depth - 1);
+    else if (!depth && ",;،，；".includes(one)) return text.slice(0, at).trim();
+  }
+  return text.trim();
+}
+
+export function trimNote(note) {
+  const said = String(note || "").trim();
+  if (!said || THINKING.test(said)) return "";
+  if (words(said) <= NOTE_MOST_WORDS) return said;
+  const head = beforeFirstBreak(said);
+  return words(head) > NOTE_MOST_WORDS ? "" : head;
+}
+
 function quotesBack(key, asked) {
   const at = key.indexOf(asked);
   return at > 0 && new RegExp(QUOTE).test(key[at - 1]) && new RegExp(QUOTE).test(key[at + asked.length] || "");
@@ -70,7 +111,7 @@ export function parseAlternatives(raw, input, reader, target, source = target) {
     const firstLine = first;
     first = false;
     const cut = L.indexOf("|");
-    const text = asHeadword(stripQuotes(cut === -1 ? L : L.slice(0, cut)), input, target);
+    const text = asHeadword(stripQuotes(cut === -1 ? L : L.slice(0, cut), SHAPE), input, target);
     if (!text) continue;
 
     const key = text.trim().toLowerCase();
@@ -98,8 +139,11 @@ export function parseAlternatives(raw, input, reader, target, source = target) {
     seen.add(key);
     seen.add(word);
 
-    const note = stripQuotes(cut === -1 ? "" : L.slice(cut + 1));
-    out.push({ text, note: normalize ? normalize(note) : note });
+    /* A dash in front of a note is the model writing the field's place
+       twice ("arc | - arme"), not part of what it says; a dash alone is a
+       note left empty ("nuez | -"). */
+    const note = stripQuotes(cut === -1 ? "" : L.slice(cut + 1), SHAPE).replace(/^[-–—]+(\s+|$)/, "");
+    out.push({ text, note: trimNote(normalize ? normalize(note) : note) });
     if (out.length >= MAX_ALTERNATIVES) break;
   }
   return out;

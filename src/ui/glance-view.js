@@ -19,6 +19,7 @@
 import { glanceAt, glanceUnitsAt, glossOf, unitsOver, withoutHoles, withoutParts } from "../glance.js";
 import { onPhone } from "../system.js";
 import { element } from "./elements.js";
+import { lightStretch } from "./marking.js";
 import { onTouchMark } from "./selection.js";
 
 /* Long enough that a pointer travelling across the text does not trail signs
@@ -43,10 +44,19 @@ const SHADE = /^[vw]mark\d$/;
 
 /* signs: whether the sign over a word is wanted (`settings.glance`); the
    places light up either way. */
-export function watchGlance({ sheet, layer, reading, signs = () => true }) {
+/* `delay`: how long a pointer arriving rests before the answer stands; the
+   vocabulary window, whose sentences are short and few, lights both sides
+   at once (author 2026-11-18). */
+export function watchGlance({ sheet, layer, reading, signs = () => true, delay = GLANCE_DELAY, presses = () => true }) {
   const sign = element("div", "glance");
   sign.setAttribute("role", "tooltip");
   layer.append(sign);
+  /* What is listened to, let go of by `stop`: a page that comes and goes
+     (the vocabulary's sheet on a phone) watches only while it is there. */
+  /* The page's own kind: a listener takes no other's signal. */
+  const ends = new (document.defaultView?.AbortController || AbortController)();
+  const signal = ends.signal;
+  let unwatch = null;
 
   /* The word under the pointer, as its panel and position: the spans are
      rebuilt with every drawing, and this is how the same word is found again. */
@@ -55,14 +65,19 @@ export function watchGlance({ sheet, layer, reading, signs = () => true }) {
   let leaving = 0;
   let pressed = false;
   /* On a phone, what a finger marked (selection.js), as { box, panel,
-     start, end, touching }: the sign and the lights stand for it. */
+     start, end, touching }: the lights stand for it. */
   let marked = null;
   /* Whether the word under the pointer has been answered for, whatever the
      answer was — an answer arriving later is then drawn where it belongs. */
   let answered = false;
 
-  const bodyOf = (panel) => sheet.querySelector(`.words[data-panel="${panel}"]`);
-  const wordAt = (at) => bodyOf(at.panel)?.querySelector(`.w[data-from="${at.from}"]`) || null;
+  /* A panel's pieces. A panel is one box in a reading; a page of the
+     vocabulary lays several sentence pairs out as two panels, each in as
+     many boxes as there are sentences, their places counted on through
+     all of them (learn-view.js). */
+  const inPanel = (panel, selector) => [...sheet.querySelectorAll(`.words[data-panel="${panel}"]`)]
+    .flatMap((body) => [...body.querySelectorAll(selector)]);
+  const wordAt = (at) => inPanel(at.panel, `.w[data-from="${at.from}"]`)[0] || null;
   /* Whether an answer stands — the sign, or the places lit in every panel —
      as against a group lit in its own panel while the pointer has not yet
      rested. */
@@ -76,20 +91,7 @@ export function watchGlance({ sheet, layer, reading, signs = () => true }) {
   /* Words and the spaces between them, so that a group reads as one stretch
      the way a marked term does — its ends rounded, nothing overlapping. */
   function light(panel, ranges) {
-    const body = bodyOf(panel);
-    if (!body || !ranges.length) return;
-    const pieces = [...body.querySelectorAll(".w, .g")];
-    const lit = pieces.map((piece) => {
-      const from = Number(piece.dataset.from);
-      const to = Number(piece.dataset.to);
-      return ranges.some((range) => from >= range.start && to <= range.end);
-    });
-    pieces.forEach((piece, i) => {
-      if (!lit[i]) return;
-      piece.classList.add("glance-lit");
-      piece.classList.toggle("glance-start", !lit[i - 1]);
-      piece.classList.toggle("glance-end", !lit[i + 1]);
-    });
+    if (ranges.length) lightStretch(inPanel(panel, ".w, .g"), ranges, ["glance-lit", "glance-start", "glance-end"]);
   }
 
   function hide() {
@@ -113,16 +115,15 @@ export function watchGlance({ sheet, layer, reading, signs = () => true }) {
   }
 
   function marks(panel, shade) {
-    const body = bodyOf(panel);
-    if (!body || !shade) return [];
+    if (!shade) return [];
     const seen = new Map();
-    for (const mark of body.querySelectorAll(`.mark.${shade}`)) {
+    for (const mark of inPanel(panel, `.mark.${shade}`)) {
       seen.set(mark.dataset.markFrom, { start: Number(mark.dataset.markFrom), end: Number(mark.dataset.markTo) });
     }
     return [...seen.values()].sort((x, y) => x.start - y.start);
   }
 
-  const shadesIn = (panel) => [...new Set([...(bodyOf(panel)?.querySelectorAll(".mark") || [])]
+  const shadesIn = (panel) => [...new Set(inPanel(panel, ".mark")
     .map((mark) => [...mark.classList].find((name) => SHADE.test(name)))
     .filter(Boolean))];
 
@@ -269,20 +270,29 @@ export function watchGlance({ sheet, layer, reading, signs = () => true }) {
 
   function place(word) {
     const box = anchor(word);
-    /* A phone's page is enlarged (`zoom` in style.css): the words' boxes
-       come in the screen's measure, and the sign's own size and place are
-       counted in the page's. */
-    const zoom = Number.parseFloat(window.getComputedStyle?.(layer).zoom) || 1;
-    const width = sign.offsetWidth * zoom;
-    const height = sign.offsetHeight * zoom;
+    /* Where the sign lands is measured, not reckoned: a phone's page is
+       enlarged (`zoom` in style.css) and the sign may stand in a layer
+       that is or is not, and how a system counts a box under a zoom has
+       changed before. Set twice, the sign says where its own origin lies
+       on the screen and how many screen points one of its pixels is. */
+    sign.style.left = "0px";
+    sign.style.top = "0px";
+    const origin = sign.getBoundingClientRect();
+    sign.style.left = "100px";
+    sign.style.top = "100px";
+    const moved = sign.getBoundingClientRect();
+    const across = (moved.left - origin.left) / 100 || 1;
+    const down = (moved.top - origin.top) / 100 || 1;
+    const width = origin.width;
+    const height = origin.height;
     const room = window.innerWidth || document.documentElement.clientWidth || 0;
     const left = Math.max(8, Math.min(box.left + box.width / 2 - width / 2, room - width - 8));
     /* Over the word, the first line too — the sign may stand over the
        window's own line for as long as the pointer rests; under it only
        where the window ends above. */
     const top = box.top - height - GAP < 4 ? box.bottom + GAP : box.top - height - GAP;
-    sign.style.left = `${Math.round(left / zoom)}px`;
-    sign.style.top = `${Math.round(top / zoom)}px`;
+    sign.style.left = `${Math.round((left - origin.left) / across)}px`;
+    sign.style.top = `${Math.round((top - origin.top) / down)}px`;
   }
 
   function show() {
@@ -327,8 +337,8 @@ export function watchGlance({ sheet, layer, reading, signs = () => true }) {
   }
 
   /* On a phone nothing hovers, and the mouse events the system makes up
-     after a tap would leave a sign standing over the word just picked: the
-     sign stands for what a finger marked instead (below). */
+     after a tap would leave a sign standing over the word just picked: what
+     a finger marked is lit instead (below). */
   if (!onPhone()) sheet.addEventListener("mouseover", (event) => {
     const word = event.target.closest?.(WORD);
     if (!word) return;
@@ -343,12 +353,12 @@ export function watchGlance({ sheet, layer, reading, signs = () => true }) {
     spot = next;
     answered = false;
     clearTimeout(timer);
-    if (active()) show();
+    if (active() || !delay) show();
     else {
       preview();
-      timer = setTimeout(show, GLANCE_DELAY);
+      timer = setTimeout(show, delay);
     }
-  });
+  }, { signal });
   /* Leaving a word for the space between two words is not leaving the text:
      the next word is a few pixels away, and a sign that went and came back
      between them would flicker across every line — and it flickered on every
@@ -358,39 +368,43 @@ export function watchGlance({ sheet, layer, reading, signs = () => true }) {
     if (!event.target.closest?.(PIECE) || event.relatedTarget?.closest?.(PIECE)) return;
     clearTimeout(leaving);
     leaving = setTimeout(leave, LEAVE_DELAY);
-  });
+  }, { signal });
   /* A press is a pick, and the picked word's area is what answers it. */
   if (onPhone()) watchMarks();
   else {
-    sheet.addEventListener("mousedown", () => { pressed = true; leave(); });
-    document.addEventListener("mouseup", () => { pressed = false; });
-    sheet.addEventListener("scroll", leave, { passive: true });
-    window.addEventListener("blur", leave);
+    /* `presses`: whether a press there picks — in the vocabulary window
+       only the words of the language learned do, and a press anywhere
+       else leaves the lights as they are (author 2026-11-18). */
+    sheet.addEventListener("mousedown", (event) => {
+      if (!presses(event)) return;
+      pressed = true;
+      leave();
+    }, { signal });
+    document.addEventListener("mouseup", () => { pressed = false; }, { signal });
+    sheet.addEventListener("scroll", leave, { passive: true, signal });
+    window.addEventListener("blur", leave, { signal });
   }
 
-  /* Tapped or swept (author 2026-11-11, in place of a finger held and
-     slid, which covered the words it was answering for): what a finger
-     marked stays lit in its panel, exactly those words, its places in the
-     others, and once the finger is lifted the sign over it says what it
-     became — one word or several, until the mark goes. */
+  /* Swept (author 2026-11-11, in place of a finger held and slid, which
+     covered the words it was answering for): what a finger marked stays
+     lit in its panel, exactly those words, and its places in the others,
+     until the mark goes. No sign over it on a phone (author 2026-12-09):
+     the lights show where the words went, the card over the bar looks
+     them up. */
   function watchMarks() {
-    onTouchMark((mark) => {
+    unwatch = onTouchMark((mark) => {
       /* Another sheet's words (the first steps hold one of their own), or
-         words that are no panel's: nothing for the sign. */
+         words that are no panel's: nothing to light. */
       const ours = mark && mark.box.matches?.(".words[data-panel]") && (!mark.box.isConnected || sheet.contains(mark.box));
       marked = ours ? mark : null;
       settle();
     });
-    /* The page scrolls under a mark that stays: the sign goes with it. */
-    document.addEventListener("scroll", () => { if (marked) placeMarked(); }, { passive: true, capture: true });
   }
 
   const wordsIn = (panel, start, end) => {
-    const body = bodyOf(panel);
-    return body ? [...body.querySelectorAll(".w")]
-      .filter((word) => Number(word.dataset.from) >= start && Number(word.dataset.to) <= end) : [];
+    return inPanel(panel, ".w")
+      .filter((word) => Number(word.dataset.from) >= start && Number(word.dataset.to) <= end);
   };
-  const markedWords = () => (marked ? wordsIn(marked.panel, marked.start, marked.end) : []);
 
   /* The places of a stretch of words in every panel, as the aligner knows
      them: { columns, found, pending, own }, own being the stretch's own
@@ -425,8 +439,7 @@ export function watchGlance({ sheet, layer, reading, signs = () => true }) {
       : panel === 0 ? "source" : panel === columns.first ? "target" : panel === columns.other ? "extra" : null;
     /* In its own panel the group the words belong to, the words themselves
        always among it: on a phone the group stands lit faintly round what
-       the finger marked (author 2026-11-12), the sign saying what the group
-       became. */
+       the finger marked (author 2026-11-12). */
     if (own) found[own] = merged([...found[own], { start, end }], textOf(panel));
     return { columns, found, pending, own };
   }
@@ -447,17 +460,6 @@ export function watchGlance({ sheet, layer, reading, signs = () => true }) {
     lightAll(places);
     if (!places.own) light(panel, [{ start: marked.start, end: marked.end }]);
     standing = true;
-    /* While the finger still sweeps, no sign: it would stand over words
-       still being chosen. */
-    if (marked.touching || !signs()) return;
-    const { columns, found, pending } = places;
-    const said = columns ? saidOver(now.state, columns, panel, found) : "";
-    const text = said || (pending && panel !== columns?.own ? "…" : "");
-    if (!text) return;
-    sign.textContent = text;
-    sign.classList.toggle("pending", !said);
-    sign.classList.add("shown");
-    placeMarked();
   }
 
   /* A word picked and its answer not in yet: its places in the other
@@ -482,29 +484,17 @@ export function watchGlance({ sheet, layer, reading, signs = () => true }) {
     }
   }
 
-  function placeMarked() {
-    const word = markedWords()[0];
-    if (!word || !sign.classList.contains("shown")) return;
-    place(word);
-    /* Scrolled out of sight, or under the bar and the row laid over the
-       page's foot, the word has no sign standing over the bars instead:
-       a phone's whole page scrolls, so the sheet's own box says nothing of
-       what can be seen. What is at the word's middle says it. */
-    sign.style.visibility = inSight(word) ? "" : "hidden";
-  }
-
-  function inSight(word) {
-    if (typeof document.elementFromPoint !== "function") return true;
-    const box = word.getBoundingClientRect();
-    if (!box.width && !box.height) return true;
-    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-    return !!hit && word.contains(hit);
-  }
-
   return {
     /* After every drawing: the spans the lights were on are gone, and an
        answer may have arrived for the word the pointer is resting on. */
     refresh: settle,
     hide: leave,
+    stop: () => {
+      ends.abort();
+      unwatch?.();
+      clearTimeout(timer);
+      clearTimeout(leaving);
+      sign.remove();
+    },
   };
 }

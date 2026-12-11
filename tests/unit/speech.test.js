@@ -98,3 +98,27 @@ test("a window drawn once can wait for the voices, but not for ever", async () =
   await none.ready(30);
   assert.ok(Date.now() - started < 500);
 });
+
+test("voices that come without the system saying so are found and announced", () => {
+  const { fake } = synth([]);
+  const steps = [];
+  let heard = 0;
+  const speech = createSpeech(fake, Utterance, () => heard++, () => {}, { later: (step) => steps.push(step) });
+  assert.equal(speech.canSpeak("es"), false);
+  steps.shift()();
+  assert.equal(heard, 0, "nothing yet, nothing announced");
+  fake.list = [voice("es-ES", "Mónica")];
+  steps.shift()();
+  assert.equal(speech.canSpeak("es"), true);
+  assert.equal(heard, 1);
+  assert.equal(steps.length, 0, "found once, no longer asked");
+});
+
+test("a system without voices is asked only for a while", () => {
+  const { fake } = synth([]);
+  const steps = [];
+  createSpeech(fake, Utterance, () => {}, () => {}, { tries: 3, later: (step) => steps.push(step) });
+  let asked = 0;
+  while (steps.length && asked < 10) { steps.shift()(); asked++; }
+  assert.equal(asked, 3);
+});

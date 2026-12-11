@@ -35,10 +35,12 @@ export default {
     tenses: [
       "presente", "pretérito perfeito", "pretérito imperfeito",
       "pretérito mais-que-perfeito", "futuro do presente", "futuro do pretérito",
-      "conjuntivo presente", "conjuntivo imperfeito", "imperativo", "infinitivo",
+      "conjuntivo presente", "conjuntivo imperfeito", "conjuntivo futuro",
+      "pretérito perfeito composto", "futuro do presente composto", "futuro do pretérito composto",
+      "conjuntivo pretérito perfeito", "conjuntivo mais-que-perfeito", "imperativo", "infinitivo",
       "gerúndio", "particípio",
     ],
-    /* The forms among them that carry no person. */
+    /* The forms among them that carry no person, the infinitive first. */
     nonFinite: ["infinitivo", "gerúndio", "particípio"],
     genders: ["masculine", "feminine"],
   },
@@ -57,7 +59,9 @@ export default {
      only right spot to highlight. */
   auxiliaries:
     "sao sou somos era eram foi foram sera serao seja ser sido "
-    + "tenho tem temos tinha tinham tera ha havia "
+    + "tenho tem temos tinha tinhas tinhamos tinham terei teras tera teremos terao "
+    + "teria terias teriamos teriam tenha tenhas tenhamos tenham tivesse tivesses tivessemos tivessem "
+    + "tiver tiveres tivermos tiverem ha hei havemos hao havia haviam havera haveria houvesse houver "
     + "estou esta estao estava estavam vou vai vamos vao pode podem deve devem",
   /* The verbs a learner meets in the first weeks, in the form a dictionary
      lists them. A verb row whose base form stands here is left out for a

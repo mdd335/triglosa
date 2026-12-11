@@ -53,6 +53,12 @@ export const FAULTS = [
   /* The endpoint is there and holds no model, which LM Studio does with
      nothing loaded. */
   "noModel",
+  /* Windows: the program in front runs as administrator, which this app
+     cannot read from. Said by the capture. */
+  "elevated",
+  /* The system's key store did not answer, so the key is missing for no
+     fault of the reader's: a rejected request then says so (keychain.js). */
+  "keyStore",
   /* Nothing here recognised it. The message goes through as it stands. */
   "unknown",
 ];
@@ -61,10 +67,39 @@ export function fault(kind, extra = {}) {
   return { kind, ...extra };
 }
 
+let keyStoreFailed = false;
+/* Told by the key's loading: whether the system's key store could be read. */
+export function keyStoreReadable(readable) {
+  keyStoreFailed = !readable;
+}
+
+/* The words the shell gives for a capture that failed in a way the reader can
+   do something about, as a fault of their own to be worded like the rest;
+   every other word is the window's own business (app.js, `onFailed`). */
+const CAPTURE_FAULTS = ["elevated"];
+
+export function faultForCapture(reason) {
+  return CAPTURE_FAULTS.includes(reason) ? fault(reason) : null;
+}
+
+/* A refusal whose words say the path was not one the service has, as LM
+   Studio answers an address without its /v1: the address is the thing to
+   change, not the model name. */
+function pathUnknown(detail) {
+  return /\b(unexpected|unknown|invalid)\s+(endpoint|route|path|url)\b/i.test(String(detail || ""));
+}
+
+/* What a refusal is, by its words: the address or, as nearly always, the
+   request. */
+export function faultForRefusal(extra = {}) {
+  return fault(pathUnknown(extra.detail) ? "notFound" : "refused", extra);
+}
+
 /* Which kind an HTTP answer is. */
 export function faultForStatus(status, detail) {
-  if (status === 401 || status === 403) return fault("key", { status, detail });
+  if (status === 401 || status === 403) return fault(keyStoreFailed ? "keyStore" : "key", { status, detail });
   if (status === 404) return fault("notFound", { status, detail });
+  if ((status === 400 || status === 405) && pathUnknown(detail)) return fault("notFound", { status, detail });
   if (status === 400) return fault("refused", { status, detail });
   if (status === 429) return fault("busy", { status, detail });
   if (status >= 500) return fault("server", { status, detail });

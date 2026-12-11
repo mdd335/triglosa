@@ -8,7 +8,7 @@
    reader as "no verbs found", which is worse than a message. */
 
 import { stripModelWrapping } from "../text.js";
-import { fault, faultForStatus, faultForThrow } from "../faults.js";
+import { fault, faultForRefusal, faultForStatus, faultForThrow } from "../faults.js";
 
 /* Every error that leaves this file carries a fault: which kind of failure it
    was, in a form the window can put into the reader's own language. The
@@ -39,15 +39,18 @@ const BACKOFF_MS = 1200;
 
 /* Servers that mean it say how long to wait. The header holds either seconds
    or a date; anything else, and the plain backoff applies. A server asking
-   for longer than the request timeout is not worth waiting for. */
+   for longer is waited on only up to RETRY_AFTER_CAP_MS: the reader would
+   rather have the fallback (Apple's panel, the fault said) than minutes of
+   waiting. */
+export const RETRY_AFTER_CAP_MS = 20000;
 export function retryDelay(header, attempt) {
   const plain = BACKOFF_MS * Math.pow(2, attempt);
   const raw = String(header || "").trim();
   if (!raw) return plain;
   const seconds = Number(raw);
   const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(raw) - Date.now();
-  if (!Number.isFinite(ms) || ms < 0 || ms > REQUEST_TIMEOUT_MS) return plain;
-  return Math.max(ms, plain);
+  if (!Number.isFinite(ms) || ms < 0) return plain;
+  return Math.max(Math.min(ms, RETRY_AFTER_CAP_MS), plain);
 }
 
 /* Pick a model out of what the endpoint offers. Not simply the first match:
@@ -64,18 +67,18 @@ export function pickModel(ids) {
 
 /* What a well-formed answer looks like, and what to do with the two ways it
    can be malformed. */
-export function readAnswer(body) {
+export function readAnswer(body, onCut = null) {
   if (!body) throw throwing("The endpoint returned nothing.", "empty");
   if (body.error) {
     const detail = body.error.message || String(body.error);
     /* An answer of 200 with an error in it. The service took the request and
        then would not do it, which is the same thing for the reader as a
        refusal with a number on it. */
-    throw throwing(detail, "refused", { detail });
+    throw throwing(detail, faultForRefusal({ detail }));
   }
   const choice = (body.choices && body.choices[0]) || {};
   const message = choice.message || {};
-  const content = String(message.content || "").trim();
+  const content = stripModelWrapping(message.content);
   /* An empty answer with thinking behind it means the model spent the budget
      before it began writing. Three ways an endpoint says so: its own field,
      OpenRouter's, or nothing at all but a request that ended on "length".
@@ -96,7 +99,10 @@ export function readAnswer(body) {
       throw error;
     }
   }
-  return stripModelWrapping(message.content);
+  /* An answer that began and then ran out of room is still an answer; the
+     caller is told it stops short, so that it is never shown as whole. */
+  if (content && choice.finish_reason === "length") onCut?.();
+  return content;
 }
 
 /* How to ask a model not to think, and why there are three answers.
@@ -104,9 +110,12 @@ export function readAnswer(body) {
    Measured across the models this app is likely to meet. They fall into four kinds and no single
    field covers them:
 
-     never thinks      gemma-4-e4b-it, gemma-4-31b-it. Any of the fields is
-                       harmless — except "minimal", which switches thinking
-                       ON for gemma-4-31b-it, 201 tokens where there were none
+     never thinks      gemma-4-e4b-it, gemma-4-31b-it, unless asked to. Any
+                       of the fields is harmless — except "minimal", which
+                       switches thinking ON for gemma-4-31b-it, 201 tokens
+                       where there were none; and LM Studio's gemma-4-e4b
+                       thinks on "low" (458 tokens for two sentences,
+                       2026-11-29)
      thinks unless told otherwise  deepseek-v4-flash, kimi-k3.
                        reasoning_effort "none" turns it off cleanly
      must think        the GLM family answers HTTP 400, "Reasoning is
@@ -214,7 +223,8 @@ async function errorDetail(response) {
       const body = JSON.parse(raw);
       return String(body?.error?.message || body?.message || "").slice(0, 200);
     } catch {
-      return raw.slice(0, 200);
+      /* A web page is not a message anybody wrote for the reader. */
+      return /^\s*</.test(raw) ? "" : raw.slice(0, 200);
     }
   } catch {
     return "";
@@ -236,6 +246,53 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
     ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
   });
 
+  /* One question asked with thinking (`think`, an effort such as "low"):
+     the story of the practising sentences, the one question whose answer
+     is worth the wait (author 2026-11-29). Nothing it meets is kept for
+     the backend — neither a rung nor a field refused — so that every other
+     question goes on being asked without thinking. A field this question
+     alone refuses is left out of it; where the service will not think on
+     request, or the thinking used up the room, null: the question is then
+     asked as every other is. */
+  async function thinking({ name, system, user, maxTokens, temperature, think, onCut }) {
+    let without = refused;
+    for (;;) {
+      try {
+        const body = await request(
+          "/chat/completions",
+          {
+            method: "POST",
+            body: JSON.stringify(
+              chatPayload({ model: name, system, user, maxTokens, temperature, reasoning: think, refused: without }),
+            ),
+          },
+          REQUEST_TIMEOUT_MS,
+        );
+        return readAnswer(body, onCut);
+      } catch (error) {
+        const field = error.refusedField;
+        if (field && field !== "reasoning_effort" && !without.has(field)) {
+          without = new Set([...without, field]);
+          continue;
+        }
+        /* Anything else this question alone may have caused is asked once
+           without thinking before it is said: a refusal that names no
+           field (a provider that cannot think on request answers 400,
+           "Provider returned error"), or the time running out on a slow
+           machine that thought too long. Only a fault that the plain
+           question would meet as well — no connection, a wrong key — is
+           said at once. */
+        const kind = error.fault?.kind;
+        const why = { status: error.fault?.status, detail: error.fault?.detail || "" };
+        if (error.onlyReasoned) return { plain: { ...why, kind: "room" } };
+        if (kind === "timeout") return { plain: { ...why, kind: "time" } };
+        if (field === "reasoning_effort" || error.reasoningRefused
+          || kind === "refused" || kind === "status" || kind === "empty") return { plain: { ...why, kind: "refused" } };
+        throw error;
+      }
+    }
+  }
+
   async function request(path, init, timeout) {
     for (let attempt = 0; ; attempt++) {
       let response;
@@ -253,7 +310,18 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
         throw throwing(String(error?.message || error), faultForThrow(error));
       }
       if (response.ok) {
-        const body = await response.json();
+        let body;
+        try {
+          body = await response.json();
+        } catch {
+          /* Not JSON: a path that lands on a web page, a proxy's own page,
+             an answer cut off midway. Said as an unexpected answer. */
+          throw throwing(
+            `The endpoint answered ${response.status}, but not in the expected form.`,
+            "status",
+            { status: response.status, detail: "" },
+          );
+        }
         /* A 200 that carries the failure inside it, the way OpenRouter
            answers when the provider behind it is rate-limited. The code in
            the body is the status that was meant, and where waiting can help
@@ -327,8 +395,17 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
     get reasoning() {
       return reasoning;
     },
-    async chat({ system, user, maxTokens, temperature }) {
+    /* `onPlain(why)` hears where a question asked with thinking was asked
+       without it after all: `{ kind: "refused" | "room" | "time", status,
+       detail }`. `onCut()` hears an answer that ended for want of room
+       (finish_reason "length") with something written. */
+    async chat({ system, user, maxTokens, temperature, think = "", onPlain = null, onCut = null }) {
       const name = await modelName();
+      if (think) {
+        const thought = await thinking({ name, system, user, maxTokens, temperature, think, onCut });
+        if (typeof thought === "string") return thought;
+        onPlain?.(thought.plain);
+      }
       for (;;) {
         /* Which rung this attempt is using. A reading asks eight questions at
            once, so by the time one of them fails another may already have
@@ -350,7 +427,7 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
             },
             REQUEST_TIMEOUT_MS,
           );
-          return readAnswer(body);
+          return readAnswer(body, onCut);
         } catch (error) {
           if (reasoning !== used || refused !== without) continue;
           if (error.refusedField && !without.has(error.refusedField)) {

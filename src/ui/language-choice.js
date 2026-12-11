@@ -112,7 +112,14 @@ export function popupChoice(holder, { name, list, label }) {
 /* The heading's language, as a node. `name` is what stands there; `current`
    its code. onChoose gets the code the reader picked, never the one already
    standing there. */
-export function languageChoice({ name, current = "", recent, guesses, languages, reader, text, onChoose }) {
+export function languageChoice({ name, current = "", recent = [], guesses = [], languages = [], reader, text, onChoose }) {
+  /* A name without a code that is a code's name in the list — a language
+     without a pack, found by the identifier — is that code: the list would
+     otherwise hold it twice, once as found and once as itself. */
+  if (!current) {
+    current = [...recent, ...guesses, ...languages, ...SUPPORTED, ...WITHOUT_PACK]
+      .find((code) => code && nameOf(code, reader) === name) || "";
+  }
   const holder = element("span");
   holder.dir = "auto";
   const list = languageList(languageGroups({ current, recent, guesses, languages, reader }), { current, name, reader, text });

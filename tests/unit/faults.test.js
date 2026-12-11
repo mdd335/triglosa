@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert";
-import { faultForStatus, faultForThrow, faultOf } from "../../src/faults.js";
+import { faultForStatus, faultForThrow, faultOf, keyStoreReadable } from "../../src/faults.js";
 import { faultText, labels } from "../../src/ui/labels.js";
 import { createLlmBackend } from "../../src/platform/llm.js";
 
@@ -94,6 +94,33 @@ test("an endpoint's refusal arrives as a fault, not only as a number", async () 
   );
 });
 
+test("a refusal naming an unknown path asks for the address, not the model name", async () => {
+  /* LM Studio's answer to an address without its /v1: a 200 carrying the
+     error as a string. */
+  const llm = createLlmBackend({ endpoint: "http://127.0.0.1:1234", model: "m" }, async () =>
+    new Response(JSON.stringify({ error: "Unexpected endpoint or method. (POST /chat/completions)" }), { status: 200 }));
+  await assert.rejects(
+    () => llm.chat({ system: "s", user: "u", maxTokens: 10 }),
+    (error) => error.fault.kind === "notFound",
+  );
+  assert.strictEqual(faultForStatus(400, "Unknown route POST /chat/completions").kind, "notFound");
+  assert.strictEqual(faultForStatus(400, "model not found").kind, "refused");
+});
+
+test("a web page answering as the endpoint leaves no page source in the fault", async () => {
+  const page = '<!doctype html><html lang="en"><head><title>Example Domain</title></head></html>';
+  const llm = createLlmBackend({ endpoint: "http://x/v1", model: "m" }, async () =>
+    new Response(page, { status: 405 }));
+  await assert.rejects(
+    () => llm.chat({ system: "s", user: "u", maxTokens: 10 }),
+    (error) => {
+      assert.strictEqual(error.fault.status, 405);
+      assert.strictEqual(error.fault.detail, "");
+      return true;
+    },
+  );
+});
+
 test("an address that answers nothing arrives as one too", async () => {
   const llm = createLlmBackend({ endpoint: "http://x/v1", model: "m" }, async () => {
     throw new TypeError("Failed to fetch");
@@ -124,4 +151,48 @@ test("a model that will not stop thinking says so by name", async () => {
       return true;
     },
   );
+});
+
+test("an answer of 200 that is not JSON is a classified fault, not a parser's sentence", async () => {
+  /* A wrong path that lands on a web page, a proxy's login page, an answer
+     cut off midway: the reader gets the one sentence for an unexpected
+     answer, never `Unexpected token '<'`. */
+  for (const body of ["<!doctype html><html></html>", '{"choices":[{"message":{"content":"Hal']) {
+    const llm = createLlmBackend({ endpoint: "http://x/v1", model: "m" }, async () =>
+      new Response(body, { status: 200 }));
+    await assert.rejects(
+      () => llm.chat({ system: "s", user: "u", maxTokens: 10 }),
+      (error) => {
+        assert.strictEqual(error.fault.kind, "status");
+        assert.strictEqual(error.fault.status, 200);
+        assert.doesNotMatch(faultText("en", error.fault), /token|JSON/i);
+        return true;
+      },
+    );
+  }
+});
+
+test("a program that runs as administrator and a key store that will not answer have their sentences in every language", () => {
+  const unknown = (code) => faultText(code, { kind: "unknown", detail: "" });
+  for (const code of ["de", "en", "es", "fr", "it", "pt", "ru"]) {
+    for (const kind of ["elevated", "keyStore"]) {
+      const said = faultText(code, { kind });
+      assert.notStrictEqual(said, unknown(code), `${code}/${kind}`);
+      assert.ok(said.length > 30, `${code}/${kind}`);
+    }
+  }
+  assert.match(faultText("en", { kind: "elevated" }), /administrator.* Please /);
+  assert.match(faultText("de", { kind: "keyStore" }), /Bitte /);
+});
+
+test("a rejected key is a key store fault while the store could not be read", () => {
+  assert.strictEqual(faultForStatus(401).kind, "key");
+  keyStoreReadable(false);
+  try {
+    assert.strictEqual(faultForStatus(401).kind, "keyStore");
+    assert.strictEqual(faultForStatus(404).kind, "notFound");
+  } finally {
+    keyStoreReadable(true);
+  }
+  assert.strictEqual(faultForStatus(403).kind, "key");
 });

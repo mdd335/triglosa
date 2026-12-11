@@ -14,6 +14,7 @@ export const INSTALL_URL = `${PROJECT_URL}#installing`;
 /* The README section on setting up a model. Renaming that heading means changing this. */
 export const MODEL_HELP_URL = `${PROJECT_URL}#connecting-an-ai-model`;
 export const ISSUES_URL = `${PROJECT_URL}/issues`;
+export const MAIL_URL = "mailto:triglosa@posteo.de";
 export const RELEASES_URL = `${PROJECT_URL}/releases`;
 /* The file that does everything the Accessibility permission allows, named
    beside the permission so a reader can check what it is used for. */
@@ -23,6 +24,12 @@ export const CAPTURE_CODE_URL = `${PROJECT_URL}/blob/main/src-tauri/src/capture.
 export const COUNTER_URL = "https://counter.triglosa.workers.dev/v1";
 /* What is counted, said for whoever wants to check. */
 export const PRIVACY_URL = `${PROJECT_URL}/blob/main/PRIVACY.md`;
+/* Each store's own page for writing a rating, opened from the settings' about
+   page where the app came from that store. */
+export const RATE_URLS = {
+  ios: "https://apps.apple.com/app/id6829218889?action=write-review",
+  windows: "ms-windows-store://review/?ProductId=9MZFPHCD9TSM",
+};
 const LATEST_URL = "https://api.github.com/repos/mdd335/triglosa/releases/latest";
 
 /* "v0.2.0" and "0.2.0" are the same version; anything after a hyphen is a

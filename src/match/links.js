@@ -138,3 +138,29 @@ function grow(runs, words, text, marked, links, best, code) {
 export function fragmentsAcross(links, texts, from, range, to) {
   return rangesAcross(links, texts, from, range, to).map((run) => texts[to].slice(run.start, run.end));
 }
+
+/* Where a picked word or stretch stands in every other panel, as the word
+   aligner knows it, by panel number; null where it found no place. A word
+   of a dictionary line or of the sentence under a short text has none. */
+export function placesOfPick(reading, choice) {
+  const texts = reading.panels.map((entry) => entry.text || "");
+  const ranges = Object.fromEntries(reading.panels.map((_, index) => [index, null]).filter(([index]) => index !== choice.panel));
+  if (!reading.links || choice.entry != null || choice.inSentence) return ranges;
+  for (const index of Object.keys(ranges).map(Number)) {
+    const found = rangesAcross(reading.links, texts, choice.panel, { start: choice.start, end: choice.end }, index);
+    ranges[index] = found.length ? found : null;
+  }
+  return ranges;
+}
+
+/* A word picked before the aligner's links were there has no places in the
+   other panels; once they are, the marked answer gets them (the aligner
+   alone, no question to a model). The same marked answer where nothing
+   changes. */
+export function placeMarked(state) {
+  const { marked, selection, links } = state;
+  if (!marked?.ranges || !selection || !links || Object.values(marked.ranges).some(Boolean)) return marked;
+  const ranges = placesOfPick(state, selection);
+  if (!Object.values(ranges).some(Boolean)) return marked;
+  return { ...marked, ranges, [marked.bare ? "placedBy" : "assignedBy"]: "aligner" };
+}

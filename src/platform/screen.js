@@ -51,7 +51,7 @@ export async function readScreen({ translation, languages }) {
   if (onWindows()) {
     try {
       const lines = await shell("screen_text", { scripts: scriptsFor(languages) });
-      return { lines: lines.map((line) => ({ t: line.text, b: line.b, s: line.s, f: line.f, c: line.c || [] })), by: "triglosa" };
+      return { lines: lines.map((line) => ({ t: line.text, b: line.b, s: line.s, f: line.f })), by: "triglosa" };
     } catch (error) {
       return { failed: String(error) === "absent" ? "absent" : "helper" };
     }
@@ -117,34 +117,6 @@ export async function readPicture(source, languages = [], onChosen = () => {}, c
 
 /* The kinds of picture the shell reads (screen.rs, is_image). */
 const IMAGE = /\.(png|jpe?g|gif|bmp|tiff?|webp|heic|heif)$/i;
-
-/* Where a program under the pointer handed over no text, the shell has
-   photographed the screen around it: the word or the sentence shortcut
-   (`sentence`) and where the pointer stands in the piece (`at`) — or, where
-   it could not, why (`onFailed`: "permission" where the Mac may not record
-   the screen, "screen" where the photograph was not taken). */
-export async function onPointerScreen({ onRead, onFailed }) {
-  if (!insideApp()) return () => {};
-  const { listen } = await import("@tauri-apps/api/event");
-  const stops = [
-    await listen("pointer-screen", (event) => onRead(event.payload)),
-    await listen("pointer-failed", (event) => onFailed(String(event.payload || ""))),
-  ];
-  return () => stops.forEach((stop) => stop());
-}
-
-/* The screen read around the pointer after all: a program handed over a
-   sentence of one word. */
-export async function readUnderPointer(sentence) {
-  if (!insideApp()) return;
-  await shell("screen_under_pointer", { sentence }).catch(() => {});
-}
-
-/* Boxes in the piece read around the pointer, lit up where they stand. */
-export async function lightScreen(boxes) {
-  if (!insideApp() || !boxes?.length) return;
-  await shell("light_screen", { boxes }).catch(() => {});
-}
 
 /* Text read off the screen put on the clipboard, for "copy text from a
    screenshot" — through the shell, since the window may be hidden. */

@@ -564,17 +564,6 @@ func recognize(_ file: String, _ piece: CGRect, _ wanted: [String]) async throws
     let box = observation.boundingBox.cgRect
     let left = Int(box.minX * width), right = Int(box.maxX * width)
     let top = Int((1 - box.maxY) * height), bottom = Int((1 - box.minY) * height)
-    /* Where each character stands across the piece, for the word under
-       the pointer: left and right, one pair a character; none where Apple
-       could not say it for every one. */
-    var extents: [String] = []
-    var index = text.startIndex
-    while index < text.endIndex {
-      let next = text.index(after: index)
-      guard let part = candidate.boundingBox(for: index..<next)?.boundingBox.cgRect else { extents = []; break }
-      extents.append("\(Int(part.minX * width)) \(Int(part.maxX * width))")
-      index = next
-    }
-    return "\(left) \(top) \(right) \(bottom) \(slope(observation, width, height))\t\(text.replacingOccurrences(of: "\n", with: " "))\t\(extents.joined(separator: ","))"
+    return "\(left) \(top) \(right) \(bottom) \(slope(observation, width, height))\t\(text.replacingOccurrences(of: "\n", with: " "))"
   }.joined(separator: "\n")
 }

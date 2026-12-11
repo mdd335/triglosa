@@ -203,10 +203,6 @@ pub struct Line {
     pub s: i32,
     /// The picture's width and height, for telling a line cut by its edge.
     pub f: [i32; 2],
-    /// Where each character of the text stands across the picture, left
-    /// and right, for finding the word under the pointer. Empty where the
-    /// order read is not the order written (Arabic).
-    pub c: Vec<[i32; 2]>,
 }
 
 /// The scripts there is a recogniser for, by the file it is in, in the
@@ -355,8 +351,8 @@ pub fn read(dir: &Path, picture: &Picture, scripts: &[Script]) -> Result<Vec<Lin
     scripts.sort();
     scripts.dedup();
     for &script in &scripts {
-        if !loaded.readers.contains_key(&script) {
-            loaded.readers.insert(script, reader(dir, script)?);
+        if let std::collections::hash_map::Entry::Vacant(slot) = loaded.readers.entry(script) {
+            slot.insert(reader(dir, script)?);
         }
     }
 
@@ -394,17 +390,15 @@ pub fn read(dir: &Path, picture: &Picture, scripts: &[Script]) -> Result<Vec<Lin
     Ok(boxes
         .iter()
         .zip(read)
-        .filter(|(_, (text, score, _))| *score >= TEXT_SCORE && !text.trim().is_empty())
-        .map(|(quad, (text, score, middles))| {
+        .filter(|(_, (text, score))| *score >= TEXT_SCORE && !text.trim().is_empty())
+        .map(|(quad, (text, score))| {
             let b = bounds(quad).map(|v| (v / factor).round() as i32);
-            let arabic = script == Script::Arabic;
             Line {
-                c: if arabic {
-                    Vec::new()
+                text: if script == Script::Arabic {
+                    logical_order(&text)
                 } else {
-                    extents(&middles, b[0], b[2])
+                    text
                 },
-                text: if arabic { logical_order(&text) } else { text },
                 score,
                 b,
                 s: slope(quad),
@@ -431,31 +425,11 @@ fn slope(quad: &Quad) -> i32 {
 /// Each character's left and right edge across the picture, from the
 /// middles read: halfway to its neighbours, the line's own edges at the
 /// ends.
-fn extents(middles: &[f32], left: i32, right: i32) -> Vec<[i32; 2]> {
-    let width = (right - left) as f32;
-    let x: Vec<f32> = middles.iter().map(|m| left as f32 + m * width).collect();
-    (0..x.len())
-        .map(|i| {
-            let from = if i == 0 {
-                left as f32
-            } else {
-                (x[i - 1] + x[i]) / 2.0
-            };
-            let to = if i + 1 == x.len() {
-                right as f32
-            } else {
-                (x[i] + x[i + 1]) / 2.0
-            };
-            [from.round() as i32, to.round() as i32]
-        })
-        .collect()
-}
-
 /// How sure a reading is of its characters, over all its lines: the mean
 /// of each line's sureness, weighed by its length.
 fn sureness(read: &[Read]) -> f32 {
     let (mut sum, mut count) = (0.0, 0.0);
-    for (text, score, _) in read {
+    for (text, score) in read {
         let n = text.chars().count() as f32;
         sum += score * n;
         count += n;
@@ -908,9 +882,8 @@ fn line_picture(picture: &Picture, quad: &Quad) -> Option<Picture> {
     })
 }
 
-/// A line read: its text, how sure the recogniser was of it, and where
-/// each character's middle stands, as a share of the line's width.
-type Read = (String, f32, Vec<f32>);
+/// A line read: its text, and how sure the recogniser was of it.
+type Read = (String, f32);
 
 /// Every line read, in its order. Lines of a like width go together,
 /// padded to the widest.
@@ -918,7 +891,7 @@ fn recognise(reader: &mut Reader, cuts: &[Picture]) -> Result<Vec<Read>, String>
     let mut order: Vec<usize> = (0..cuts.len()).collect();
     let ratio = |p: &Picture| p.width as f32 / p.height as f32;
     order.sort_by(|a, b| ratio(&cuts[*a]).total_cmp(&ratio(&cuts[*b])));
-    let mut out = vec![(String::new(), 0.0, Vec::new()); cuts.len()];
+    let mut out = vec![(String::new(), 0.0); cuts.len()];
     for batch in order.chunks(BATCH) {
         let widest = batch
             .iter()
@@ -943,14 +916,7 @@ fn recognise(reader: &mut Reader, cuts: &[Picture]) -> Result<Vec<Read>, String>
         let (steps, classes) = (shape[1] as usize, shape[2] as usize);
         for (n, &i) in batch.iter().enumerate() {
             let rows = &data[n * steps * classes..(n + 1) * steps * classes];
-            let (text, score, steps_at) = collapse(rows, classes, &reader.letters);
-            /* From the steps of the padded input to the line's own width. */
-            let share = width as f32 / used(i) as f32 / steps as f32;
-            let middles = steps_at
-                .iter()
-                .map(|&step| ((step as f32 + 0.5) * share).min(1.0))
-                .collect();
-            out[i] = (text, score, middles);
+            out[i] = collapse(rows, classes, &reader.letters);
         }
     }
     Ok(out)
@@ -958,14 +924,12 @@ fn recognise(reader: &mut Reader, cuts: &[Picture]) -> Result<Vec<Read>, String>
 
 /// What a recogniser answered for every few columns, as text: the likeliest
 /// character of each, a repeat counted once and "nothing here" left out.
-/// The sureness is the mean of the characters kept; with them, the column
-/// each character was first read in, one per character of the text.
-fn collapse(rows: &[f32], classes: usize, letters: &[String]) -> (String, f32, Vec<usize>) {
+/// The sureness is the mean of the characters kept.
+fn collapse(rows: &[f32], classes: usize, letters: &[String]) -> (String, f32) {
     let mut text = String::new();
-    let mut at = Vec::new();
     let (mut sum, mut count) = (0.0, 0);
     let mut last = usize::MAX;
-    for (step, row) in rows.chunks_exact(classes).enumerate() {
+    for row in rows.chunks_exact(classes) {
         let (best, p) =
             row.iter().enumerate().fold(
                 (0, f32::MIN),
@@ -974,7 +938,6 @@ fn collapse(rows: &[f32], classes: usize, letters: &[String]) -> (String, f32, V
         if best != 0 && best != last {
             if let Some(letter) = letters.get(best) {
                 text.push_str(letter);
-                at.extend(std::iter::repeat_n(step, letter.chars().count()));
                 sum += p;
                 count += 1;
             }
@@ -982,7 +945,7 @@ fn collapse(rows: &[f32], classes: usize, letters: &[String]) -> (String, f32, V
         last = best;
     }
     let score = if count == 0 { 0.0 } else { sum / count as f32 };
-    (text, score, at)
+    (text, score)
 }
 
 fn right_to_left(c: char) -> bool {
@@ -1048,19 +1011,9 @@ mod tests {
             .iter()
             .flat_map(|&i| pick(i))
             .collect();
-        let (text, score, at) = collapse(&rows, 4, &letters);
+        let (text, score) = collapse(&rows, 4, &letters);
         assert_eq!(text, "aabb");
         assert!((score - 0.9).abs() < 1e-6);
-        assert_eq!(at, vec![0, 3, 4, 6], "the column each was first read in");
-    }
-
-    #[test]
-    fn characters_reach_halfway_to_their_neighbours() {
-        assert_eq!(
-            extents(&[0.1, 0.5, 0.9], 100, 200),
-            vec![[100, 130], [130, 170], [170, 200]]
-        );
-        assert!(extents(&[], 0, 10).is_empty());
     }
 
     #[test]
@@ -1079,7 +1032,7 @@ mod tests {
         let letters: Vec<String> = ["", "a"].iter().map(|s| s.to_string()).collect();
         assert_eq!(
             collapse(&[0.9, 0.1, 0.8, 0.2], 2, &letters),
-            (String::new(), 0.0, Vec::new())
+            (String::new(), 0.0)
         );
     }
 
@@ -1133,10 +1086,7 @@ mod tests {
 
     #[test]
     fn sureness_weighs_by_length() {
-        let read = vec![
-            ("abcd".to_string(), 1.0, Vec::new()),
-            ("x".to_string(), 0.0, Vec::new()),
-        ];
+        let read = vec![("abcd".to_string(), 1.0), ("x".to_string(), 0.0)];
         assert!((sureness(&read) - 0.8).abs() < 1e-6);
         assert_eq!(sureness(&[]), 0.0);
     }

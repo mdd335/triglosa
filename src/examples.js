@@ -1,15 +1,17 @@
-/* The example sentences under a row, and the one rule they follow.
+/* The example sentences under a row, and the one rule they follow: they
+   arrive one at a time on their button, and are joined rather than
+   replaced, oldest first, the ceiling counting them all. The longer
+   explanation brings none (author 2026-11-22). */
 
-   They arrive from two places — with a longer explanation, and one at a time
-   on the button beside it — and neither may throw the other's away. So the
-   lists are joined rather than replaced, oldest first, and the ceiling counts
-   them all. The explanation brings its own only to a row that has none: a
-   reader who asked for sentences and then for the explanation asked for the
-   explanation. */
-
-/* How many example sentences one row may hold, whichever question brought
-   them. More than this about one word is a dictionary. */
-export const MAX_EXAMPLES = 4;
+/* How many example sentences one row, card or word may hold, whichever
+   question brought them; and how many meanings a card (author 2026-11-17).
+   More than this about one word is a dictionary. */
+export const MAX_EXAMPLES = 3;
+export const MAX_MEANINGS = 3;
+/* How many examples a new card brings: two, one beside a sentence of its
+   own (author 2026-11-25), whether made as it opens or on an arrow. */
+export const EXAMPLES_MADE = 2;
+export const EXAMPLES_WITH_SENTENCE = 1;
 
 /* Letters and digits of any script. `\W` counts no Cyrillic and no Arabic
    character as a word character at all, so two different Russian sentences
@@ -23,20 +25,9 @@ export function withExamples(existing = [], arriving = []) {
   for (const one of arriving || []) {
     if (!one?.sentence) continue;
     if (kept.some((there) => bare(there.sentence) === bare(one.sentence))) continue;
-    /* A kind already standing above says nothing the second time. Asked not
-       to repeat one, the cloud model still wrote "umgangssprachlich" under
-       four sentences of eight rows in ten, so it is left off here instead. */
-    const said = one.kind && kept.some((there) => bare(there.kind) === bare(one.kind));
-    kept.push(said ? { ...one, kind: "" } : one);
+    kept.push(one);
   }
   return kept.slice(0, MAX_EXAMPLES);
-}
-
-/* The longer explanation's own sentences, which join only a row that has
-   none yet. A reader who already asked for sentences under it asked for the
-   explanation this time, not for another one. */
-export function withExplanationExamples(existing = [], arriving = []) {
-  return existing?.length ? existing : withExamples(existing, arriving);
 }
 
 /* Whether one more may be asked for. */

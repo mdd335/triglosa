@@ -11,7 +11,17 @@ come with that and are handled here, not in the window:
 - A kept connection can have died while it waited — the Mac slept, the
   network changed, the server or LM Studio closed it. A question that fails
   on the connection itself, before any answer, is asked once more; the
-  client then opens a fresh one. A timeout is not asked again. */
+  client then opens a fresh one. A timeout is not asked again.
+- A question can also wait on a connection that is gone without a word:
+  the network dropped (no internet) while it stood open, or the address
+  takes connections nowhere. Nothing comes back then until the deadline,
+  minutes later, while Apple could have stepped in at once. So while a
+  question waits, a fresh connection to the same address is tried every
+  second (`while_there`); two failing in a row end the question as
+  unreachable. A slow answer from an address that takes connections is
+  waited for as ever. An address found gone is remembered for a while
+  (`GONE_FOR`): the next question to it is tried once afresh first and,
+  still unreachable, ends at once — a card asks several in a row. */
 
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -136,6 +146,221 @@ async fn send_once(request: &ModelRequest) -> Result<reqwest::Response, reqwest:
     builder.send().await
 }
 
+/* How long a question waits before the address is tried afresh, and how
+long a try may take. */
+const FIRST_LOOK: Duration = Duration::from_secs(1);
+const LOOK_EVERY: Duration = Duration::from_secs(1);
+const LOOK_TIMEOUT: Duration = Duration::from_millis(1500);
+const MISSES: u32 = 2;
+const GONE_FOR: Duration = Duration::from_secs(60);
+
+/* The addresses found gone lately, by host and port, and when. */
+fn gone_lately() -> &'static std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>
+{
+    static GONE: OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> =
+        OnceLock::new();
+    GONE.get_or_init(Default::default)
+}
+
+fn place(url: &str) -> String {
+    reqwest::Url::parse(url)
+        .map(|parsed| {
+            format!(
+                "{}:{}",
+                parsed.host_str().unwrap_or(""),
+                parsed.port_or_known_default().unwrap_or(0)
+            )
+        })
+        .unwrap_or_default()
+}
+
+fn mark_gone(url: &str, gone: bool) {
+    if let Ok(mut lately) = gone_lately().lock() {
+        if gone {
+            lately.insert(place(url), std::time::Instant::now());
+        } else {
+            lately.remove(&place(url));
+        }
+    }
+}
+
+fn found_gone_lately(url: &str) -> bool {
+    gone_lately()
+        .lock()
+        .ok()
+        .and_then(|lately| lately.get(&place(url)).copied())
+        .is_some_and(|when| when.elapsed() < GONE_FOR)
+}
+
+/* Whether the environment names a proxy (the variables reqwest reads). */
+fn proxy_in_env(get: impl Fn(&str) -> Option<String>) -> bool {
+    [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+    ]
+    .iter()
+    .any(|name| get(name).is_some_and(|value| !value.trim().is_empty()))
+}
+
+/* Whether the system's own proxy settings are on, read from what `scutil
+--proxy` (Mac) or `reg query` (Windows) prints: a switch set to 1 or
+0x1, or a configuration script. */
+fn proxy_in_system(text: &str) -> bool {
+    text.lines().any(|line| {
+        let words: Vec<&str> = line.split_whitespace().filter(|w| *w != ":").collect();
+        match words.as_slice() {
+            [key, value, ..]
+                if matches!(
+                    *key,
+                    "HTTPEnable" | "HTTPSEnable" | "ProxyAutoConfigEnable" | "SOCKSEnable"
+                ) =>
+            {
+                *value == "1"
+            }
+            ["ProxyEnable", _, value] => *value == "0x1",
+            ["AutoConfigURL", "REG_SZ", rest @ ..] => !rest.is_empty(),
+            _ => false,
+        }
+    })
+}
+
+#[cfg(windows)]
+fn system_proxy_text() -> String {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+    let mut text = String::new();
+    for value in ["ProxyEnable", "AutoConfigURL"] {
+        if let Ok(out) = Command::new("reg")
+            .args(["query", KEY, "/v", value])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            text.push_str(&String::from_utf8_lossy(&out.stdout));
+        }
+    }
+    text
+}
+
+#[cfg(target_os = "macos")]
+fn system_proxy_text() -> String {
+    std::process::Command::new("/usr/sbin/scutil")
+        .arg("--proxy")
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        .unwrap_or_default()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn system_proxy_text() -> String {
+    String::new()
+}
+
+/* Whether questions to this address go through a proxy. reqwest follows the
+environment and the system; the watchdog's plain connection does not, and
+behind a proxy that blocks direct connections it would end every cloud
+question as unreachable. The reader's own network is not proxied. */
+fn proxied(url: &str) -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    let own = reqwest::Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(in_own_network))
+        .unwrap_or(false);
+    !own && *ON.get_or_init(|| {
+        proxy_in_env(|name| std::env::var(name).ok()) || proxy_in_system(&system_proxy_text())
+    })
+}
+
+/* Whether a fresh connection to the address's host reaches it. Behind a
+proxy the direct connection proves nothing, so it is taken as reaching. */
+fn reaches(url: &str) -> bool {
+    use std::net::{TcpStream, ToSocketAddrs};
+    if proxied(url) {
+        return true;
+    }
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    let (Some(host), Some(port)) = (parsed.host_str(), parsed.port_or_known_default()) else {
+        return false;
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let Ok(addresses) = (host, port).to_socket_addrs() else {
+        return false;
+    };
+    addresses
+        .take(2)
+        .any(|address| TcpStream::connect_timeout(&address, LOOK_TIMEOUT).is_ok())
+}
+
+/* Resolves once the address could not be reached MISSES times in a row,
+looked at on a thread of its own; never while `done` is not set. */
+fn gone(
+    url: String,
+    done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> tauri::async_runtime::JoinHandle<bool> {
+    use std::sync::atomic::Ordering;
+    tauri::async_runtime::spawn_blocking(move || {
+        std::thread::sleep(FIRST_LOOK);
+        let mut missed = 0;
+        while !done.load(Ordering::Relaxed) {
+            if reaches(&url) {
+                missed = 0;
+            } else {
+                missed += 1;
+                if missed >= MISSES {
+                    return !done.load(Ordering::Relaxed);
+                }
+            }
+            std::thread::sleep(LOOK_EVERY);
+        }
+        false
+    })
+}
+
+/* The question, or "unreachable" as soon as its address is found gone. */
+async fn while_there<T>(
+    url: &str,
+    question: impl std::future::Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    use std::future::Future;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::task::Poll;
+    let done = Arc::new(AtomicBool::new(false));
+    let mut look = gone(url.to_string(), done.clone());
+    let mut looking = true;
+    let mut question = std::pin::pin!(question);
+    let answer = std::future::poll_fn(|cx| {
+        if let Poll::Ready(answer) = question.as_mut().poll(cx) {
+            return Poll::Ready(answer);
+        }
+        if looking {
+            if let Poll::Ready(found) = std::pin::Pin::new(&mut look).poll(cx) {
+                looking = false;
+                if matches!(found, Ok(true)) {
+                    return Poll::Ready(Err(format!("unreachable: no connection to {url}")));
+                }
+            }
+        }
+        Poll::Pending
+    })
+    .await;
+    done.store(true, Ordering::Relaxed);
+    if answer
+        .as_ref()
+        .is_err_and(|said| said.starts_with("unreachable: no connection"))
+    {
+        mark_gone(url, true);
+    }
+    answer
+}
+
 pub async fn ask(request: ModelRequest) -> Result<ModelAnswer, String> {
     if !allowed(&request.url) {
         if unencrypted(&request.url) {
@@ -149,26 +374,41 @@ pub async fn ask(request: ModelRequest) -> Result<ModelAnswer, String> {
             request.url
         ));
     }
-    let response = match send_once(&request).await {
-        Ok(response) => response,
-        Err(error) if worth_asking_again(&error) => {
-            send_once(&request).await.map_err(|e| said(&e))?
+    let url = request.url.clone();
+    if found_gone_lately(&url) {
+        let again = url.clone();
+        let back = tauri::async_runtime::spawn_blocking(move || reaches(&again))
+            .await
+            .unwrap_or(false);
+        if !back {
+            mark_gone(&url, true);
+            return Err(format!("unreachable: no connection to {url}"));
         }
-        Err(error) => return Err(said(&error)),
-    };
-    let status = response.status();
-    let retry_after = response
-        .headers()
-        .get(reqwest::header::RETRY_AFTER)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_string);
-    let body = response.text().await.map_err(|e| said(&e))?;
-    Ok(ModelAnswer {
-        status: status.as_u16(),
-        status_text: status.canonical_reason().unwrap_or("").to_string(),
-        retry_after,
-        body,
+        mark_gone(&url, false);
+    }
+    while_there(&url, async {
+        let response = match send_once(&request).await {
+            Ok(response) => response,
+            Err(error) if worth_asking_again(&error) => {
+                send_once(&request).await.map_err(|e| said(&e))?
+            }
+            Err(error) => return Err(said(&error)),
+        };
+        let status = response.status();
+        let retry_after = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
+        let body = response.text().await.map_err(|e| said(&e))?;
+        Ok(ModelAnswer {
+            status: status.as_u16(),
+            status_text: status.canonical_reason().unwrap_or("").to_string(),
+            retry_after,
+            body,
+        })
     })
+    .await
 }
 
 #[tauri::command]
@@ -201,6 +441,26 @@ mod tests {
         assert!(!allowed("http://100.128.0.1/v1"));
         assert!(!allowed("file:///etc/passwd"));
         assert!(!allowed("not a url"));
+    }
+
+    #[test]
+    fn a_proxy_is_told_from_the_environment_and_the_system() {
+        assert!(!proxy_in_env(|_| None));
+        assert!(!proxy_in_env(|_| Some("  ".into())));
+        assert!(proxy_in_env(
+            |name| (name == "https_proxy").then(|| "http://proxy:3128".into())
+        ));
+        assert!(proxy_in_system(
+            "  HTTPSEnable : 1\n  HTTPSProxy : proxy.local\n"
+        ));
+        assert!(!proxy_in_system("  HTTPEnable : 0\n  HTTPSEnable : 0\n"));
+        assert!(proxy_in_system("    ProxyEnable    REG_DWORD    0x1\n"));
+        assert!(!proxy_in_system("    ProxyEnable    REG_DWORD    0x0\n"));
+        assert!(proxy_in_system(
+            "    AutoConfigURL    REG_SZ    http://wpad/proxy.pac\n"
+        ));
+        assert!(!proxy_in_system(""));
+        assert!(!proxied("http://127.0.0.1:1234/v1"));
     }
 
     fn post(url: String) -> ModelRequest {
@@ -279,6 +539,58 @@ mod tests {
         assert!(result.unwrap_err().starts_with("insecure:"));
         let result = tauri::async_runtime::block_on(ask(post("ftp://example.com/v1".into())));
         assert!(result.unwrap_err().starts_with("unreachable:"));
+    }
+
+    #[test]
+    fn a_question_whose_address_is_gone_ends_unreachable_at_once() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        /* The question arrives and is never answered, and the address takes
+        no connection any more: as a network that dropped. */
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert!(read_request(&mut stream));
+            drop(listener);
+            std::thread::sleep(Duration::from_secs(12));
+            drop(stream);
+        });
+        let started = std::time::Instant::now();
+        let result = tauri::async_runtime::block_on(ask(post(format!(
+            "http://127.0.0.1:{port}/v1/chat/completions"
+        ))));
+        assert!(result.unwrap_err().starts_with("unreachable:"));
+        /* Two missed looks: a second on Mac, where a refusal is at once, up
+        to five on Windows, which tries a refused port again — either far
+        below the minute an unanswered question would wait. */
+        assert!(started.elapsed() < Duration::from_secs(10));
+        /* The next question to it is not waited out again: one look, at
+        most LOOK_TIMEOUT where a refusal is slow. */
+        let again = std::time::Instant::now();
+        let result = tauri::async_runtime::block_on(ask(post(format!(
+            "http://127.0.0.1:{port}/v1/chat/completions"
+        ))));
+        assert!(result.unwrap_err().starts_with("unreachable:"));
+        assert!(again.elapsed() < LOOK_TIMEOUT + Duration::from_millis(500));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_slow_answer_from_an_address_still_there_is_waited_for() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert!(read_request(&mut stream));
+            std::thread::sleep(Duration::from_secs(4));
+            answer(&mut stream, "\"late\"");
+            drop(listener);
+        });
+        let got = tauri::async_runtime::block_on(ask(post(format!(
+            "http://127.0.0.1:{port}/v1/chat/completions"
+        ))))
+        .unwrap();
+        assert_eq!(got.body, "\"late\"");
+        server.join().unwrap();
     }
 
     #[test]

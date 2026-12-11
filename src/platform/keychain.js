@@ -14,6 +14,7 @@
 
 import { insideApp, shell } from "./env.js";
 import { keyAccount } from "../setup.js";
+import { keyStoreReadable } from "../faults.js";
 
 /* The one entry from before each way had a key of its own. */
 const EARLIER = "model-endpoint";
@@ -41,6 +42,7 @@ export async function loadApiKey(settings) {
     const account = keyAccount(settings);
     if (!account) return "";
     const key = await read(account);
+    keyStoreReadable(true);
     if (key) return key;
     const earlier = await read(EARLIER);
     if (!earlier) return "";
@@ -49,7 +51,10 @@ export async function loadApiKey(settings) {
     return earlier;
   } catch {
     /* A store that will not answer means no key, which the app handles. It
-       must not mean a window that will not open. */
+       must not mean a window that will not open. A request that is then
+       refused for want of a key says the store was the reason
+       (faults.js). */
+    keyStoreReadable(false);
     return "";
   }
 }

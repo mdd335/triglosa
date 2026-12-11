@@ -36,9 +36,10 @@ export default {
     tenses: [
       "présent", "passé composé", "imparfait", "passé simple", "plus-que-parfait",
       "futur simple", "conditionnel", "subjonctif présent", "subjonctif imparfait",
+      "futur antérieur", "conditionnel passé", "subjonctif passé",
       "impératif", "futur proche", "infinitif", "participe présent", "participe passé",
     ],
-    /* The forms among them that carry no person. */
+    /* The forms among them that carry no person, the infinitive first. */
     nonFinite: ["infinitif", "participe présent", "participe passé"],
     genders: ["masculine", "feminine"],
   },
@@ -57,7 +58,9 @@ export default {
      only right spot to highlight. */
   auxiliaries:
     "est sont suis es sommes etes etait etaient fut furent sera seront serait soit etre ete "
-    + "ai as a avons avez ont avait avaient aura aurait eu "
+    + "ai as a avons avez ont avais avait avions aviez avaient aurai auras aura aurons aurez auront "
+    + "aurais aurait aurions auriez auraient aie aies ait ayons ayez aient eu "
+    + "etais etions etiez serai seras serons serez serais serions seriez seraient sois soyons soyez soient "
     + "vais vas va allons vont peut peuvent peux doit doivent dois",
   /* The verbs a learner meets in the first weeks, in the form a dictionary
      lists them. A verb row whose base form stands here is left out for a

@@ -26,10 +26,13 @@ globalThis.document = dom.window.document;
 globalThis.MouseEvent = dom.window.MouseEvent;
 globalThis.Node = dom.window.Node;
 
-const { MARKED, renderHeading, renderReading } = await import("../../src/ui/reading-view.js");
+const { MARKED, faultPlace, renderHeading, renderReading } = await import("../../src/ui/reading-view.js");
 const { languageGroups } = await import("../../src/ui/language-choice.js");
+const { closeRowMenu } = await import("../../src/ui/elements.js");
 const { WITHOUT_PACK } = await import("../../src/languages/index.js");
-const { creditLine, labels } = await import("../../src/ui/labels.js");
+const { creditLine, faultText, labels } = await import("../../src/ui/labels.js");
+const { readingHelp, whoDid } = await import("../../src/ui/reading-help.js");
+const { meaningsText } = await import("../../src/card.js");
 
 const de = labels("de");
 
@@ -39,7 +42,7 @@ const SETTINGS = {
   show: { verbs: "foreign", terms: "foreign" },
   endpoint: "http://model.invalid/v1",
   model: "a-model",
-  cards: { mode: "foreign", anki: { enabled: false, decks: {} } },
+  cards: { anki: { enabled: false, decks: {} } },
 };
 
 const TOOLS = {
@@ -98,6 +101,7 @@ function draw(state, settings = SETTINGS, handlers = {}) {
     sentences: handlers.sentences,
     onSentence: handlers.onSentence,
     onSpelling: handlers.onSpelling,
+    onLookedUpIn: handlers.onLookedUpIn,
     onTarget: handlers.onTarget,
     onRemoveTarget: handlers.onRemoveTarget,
     recentTargets: handlers.recentTargets,
@@ -259,13 +263,26 @@ test("a panel the model failed on blames nobody and names no download", () => {
       { code: "en", name: "Englisch", status: "no-answer", fault: { kind: "unreachable" }, text: "" },
     ],
   }));
-  for (const name of ["Deutsch", "Englisch"]) {
-    assert.strictEqual(sectionNamed(drawn, name).body, de.noAnswer);
-  }
-  /* And the reason is nowhere on the sheet: it belongs to the run, and the
-     window says it once, under the sheet. Said here it would stand twice
-     over, and once more under every section that failed with it. */
-  assert.ok(!sections(drawn).some((s) => /Keine Verbindung/.test(s.body)));
+  /* The reason stands once, in the first empty panel (author 2026-12-06);
+     the other says only that nothing came. */
+  assert.strictEqual(sectionNamed(drawn, "Deutsch").body, faultText("de", { kind: "unreachable" }));
+  assert.strictEqual(sectionNamed(drawn, "Englisch").body, de.noAnswer);
+  assert.strictEqual(sections(drawn).filter((s) => /Keine Verbindung/.test(s.body)).length, 1);
+  assert.deepStrictEqual(faultPlace(reading({ fault: { kind: "unreachable" }, panels: [reading().panels[0], { code: "de", name: "Deutsch", status: "no-answer", text: "" }] }), SETTINGS), { panel: 1 });
+});
+
+test("where Apple filled the panels, the reason goes to the first empty section", () => {
+  const fault = { kind: "unreachable" };
+  const state = reading({ fault, status: { words: fault, verbs: fault, panels: "" }, words: null, verbs: null });
+  const drawn = draw(state);
+  assert.strictEqual(sectionNamed(drawn, de.terms).body, faultText("de", fault));
+  assert.strictEqual(sectionNamed(drawn, de.verbs).body, de.noAnswer);
+  assert.deepStrictEqual(faultPlace(state, SETTINGS), { section: "terms" });
+  /* Terms done: the verbs carry it. Nothing failed on the sheet: the line
+     under the sheet does. */
+  assert.deepStrictEqual(faultPlace({ ...state, status: { words: "", verbs: fault, panels: "" } }, SETTINGS), { section: "verbs" });
+  assert.strictEqual(faultPlace({ ...state, status: { words: "", verbs: "", panels: "" } }, SETTINGS), null);
+  assert.strictEqual(faultPlace(state, { ...SETTINGS, endpoint: "" }), null);
 });
 
 test("a helper that is not there is not a missing language pack", () => {
@@ -334,9 +351,10 @@ test("without an endpoint a picked word is answered as far as the aligner and Ap
   assert.strictEqual(row.querySelector(".term").textContent, "gobierno");
   assert.ok(row.textContent.includes("Regierung"), "what it became in the reader's language");
   assert.deepStrictEqual(iconsOf(row), ["speak", "search", "card"], "nothing that explains");
-  assert.strictEqual(area.node.querySelector(".label .status").textContent, "zugeordnet von Triglosa");
+  assert.strictEqual(area.node.querySelector(".label .status").textContent, "", "who did what stands behind the window's question mark");
+  assert.ok(!whoDid(state, { text: de, settings: SETTINGS }).some(([label]) => label === "Wörter zugeordnet"), "who placed is never said");
   row.querySelector("button[data-icon='card']").dispatchEvent(new window.MouseEvent("click"));
-  assert.deepStrictEqual([cards[0].term, cards[0].meaning], ["gobierno", "Regierung"]);
+  assert.deepStrictEqual([cards[0].term, meaningsText(cards[0].meanings)], ["gobierno", "Regierung"]);
   /* Framed where it went, as the aligner found it. */
   const lit = [...drawn.sheet.querySelectorAll(".pane .box")].slice(1, 3).map((box) => box.querySelector(".sel")?.textContent);
   assert.deepStrictEqual(lit, ["Regierung", "government"]);
@@ -361,13 +379,16 @@ test("without an endpoint a picked word is answered as far as the aligner and Ap
 
   /* Apple's word for it, where no panel said. */
   const device = draw({ ...state, marked: { ...state.marked, meaningBy: "device", placedBy: "", ranges: {} } }, { ...SETTINGS, endpoint: "" }, { tools });
-  assert.strictEqual(sectionNamed(device, markedIn("Spanisch")).node.querySelector(".label .status").textContent, "übersetzt von Apple (auf diesem Gerät)");
+  assert.deepStrictEqual(whoDid({ ...state, marked: { ...state.marked, meaningBy: "device", placedBy: "", ranges: {} } }, { text: de, settings: SETTINGS }).at(-1),
+    ["„gobierno“ übersetzt", "Apple (auf diesem Gerät)"]);
+  assert.ok(device);
   /* Both, where the aligner's word and Apple's differ (author 2026-11-05):
      the two words, and both named. */
   const both = draw({ ...state, marked: { ...state.marked, meaning: "Regierung, Staat", meaningBy: "both" } }, { ...SETTINGS, endpoint: "" }, { tools });
-  const credit = sectionNamed(both, markedIn("Spanisch")).node.querySelector(".label .status").textContent;
-  assert.match(credit, /Apple/);
-  assert.match(credit, /Triglosa/);
+  const credit = whoDid({ ...state, marked: { ...state.marked, meaning: "Regierung, Staat", meaningBy: "both" } }, { text: de, settings: SETTINGS })
+    .map((line) => line.join(": ")).join(" · ");
+  assert.match(credit, /„gobierno“ übersetzt: Apple/);
+  assert.doesNotMatch(credit, /Wörter zugeordnet/);
   assert.match(sectionNamed(both, markedIn("Spanisch")).rows[0].textContent, /Regierung, Staat/);
 });
 
@@ -396,7 +417,8 @@ test("without an endpoint a picked verb shows its base form, and Apple's diction
   assert.strictEqual(way.textContent, de.dictionary);
   way.click();
   assert.deepStrictEqual(looked.map(([term]) => term), ["impugnó"]);
-  assert.match(area.node.querySelector(".label .status").textContent, /^Grundform bestimmt von Apple \(auf diesem Gerät\)/);
+  assert.deepStrictEqual(whoDid(state, { text: de, settings: SETTINGS }).find(([label]) => label.startsWith("Grundform")),
+    ["Grundform bestimmt („impugnó“)", "Apple (auf diesem Gerät)"]);
   row.querySelector("button[data-icon='card']").dispatchEvent(new window.MouseEvent("click"));
   assert.strictEqual(cards[0].term, "impugnar", "a verb's card is its base form's");
 
@@ -426,7 +448,7 @@ test("without an endpoint a looked-up word stands under the entry as with a mode
   assert.deepStrictEqual(iconsOf(row), ["speak", "conjugation"], "no longer explanation, no example: those are a model's");
   row.querySelector(".dictionary-way button").click();
   assert.deepStrictEqual(looked, ["corrieron"]);
-  assert.strictEqual(area.node.querySelector(".label .status").textContent, "Grundform bestimmt von Apple (auf diesem Gerät)");
+  assert.deepStrictEqual(whoDid(state, { text: de, settings: SETTINGS }).at(-1), ["Grundform bestimmt („corrieron“)", "Apple (auf diesem Gerät)"]);
   assert.strictEqual(drawn.sheet.querySelectorAll(".locked-note").length, 1);
   /* Switched off, not there. */
   const off = draw(state, { ...SETTINGS, endpoint: "", show: { verbs: "foreign", terms: "never" } }, { tools });
@@ -509,6 +531,119 @@ test("a word in the sentence under a short text can be picked, and is framed the
   assert.ok(!framed.querySelector(".pane .box .sel"), "not in the original, where 3 to 9 is something else");
 });
 
+test("beside the sentence a word was looked up in: the word alone, or the whole sentence", () => {
+  const sentence = { text: "No quiero meter la pata otra vez.", start: 10, end: 23 };
+  const chosen = [];
+  const drawn = draw({ ...SHORT(), sentence }, SETTINGS, { onLookedUpIn: (choice) => chosen.push(choice) });
+  const buttons = [...drawn.sheet.querySelectorAll(".looked-up-choices button")];
+  assert.deepStrictEqual(buttons.map((node) => node.getAttribute("aria-label")), [de.wholeSentence, de.withoutSentence]);
+  buttons.forEach((node) => node.click());
+  assert.deepStrictEqual(chosen, [{ whole: "No quiero meter la pata otra vez." }, { alone: "meter la pata" }]);
+  assert.ok(!draw({ ...SHORT(), sentence }, SETTINGS).sheet.querySelector(".looked-up-choices"), "nothing to press without a way to go");
+});
+
+test("the sentence a word came with stays under its field while the word is unchanged", () => {
+  const sentence = { text: "No quiero meter la pata otra vez.", start: 10, end: 23 };
+  const sheet = document.createElement("div");
+  const picked = [];
+  renderReading(sheet, { ...SHORT(), sentence }, {
+    settings: SETTINGS, tools: TOOLS,
+    edit: { editing: true, draft: "meter la pata", onDraft() {}, onEdit() {}, onTranslate() {} },
+    onPick: (choice) => picked.push(choice),
+    onLookedUpIn: () => {},
+  });
+  const line = sheet.querySelector(".looked-up-in");
+  const shown = () => !line.closest("[hidden]");
+  assert.ok(line && shown(), "standing while the word is the same");
+  assert.ok(line.querySelector(".looked-up"), "the word lifted out of it, as while read");
+  const choices = sheet.querySelector(".looked-up-choices");
+  assert.ok(choices?.classList.contains("resting") && choices.inert, "its buttons keep their room, not there to press");
+  const word = [...line.querySelectorAll(".w")].find((node) => node.textContent === "quiero");
+  word?.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, button: 0 }));
+  word?.dispatchEvent(new window.MouseEvent("mouseup", { bubbles: true, button: 0 }));
+  assert.deepStrictEqual(picked, [], "nothing picked in it while written in");
+
+  const field = sheet.querySelector("#draft");
+  field.value = "meter la patita";
+  field.dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.ok(!shown(), "changed, the word is a text of its own");
+  field.value = "meter la pata ";
+  field.dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.ok(shown(), "the same word again");
+});
+
+test("the field stands in whole lines, not as tall as a rounded-up measurement", async () => {
+  const scroll = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "scrollHeight");
+  const computed = globalThis.getComputedStyle;
+  /* Two lines of 18.85 px and 10.6 px above and below are 58.9 px; the
+     phone's enlarged page measured 60. */
+  Object.defineProperty(window.HTMLTextAreaElement.prototype, "scrollHeight", { configurable: true, get: () => 60 });
+  globalThis.getComputedStyle = () => ({ lineHeight: "18.85px", paddingTop: "10.6px", paddingBottom: "10.6px" });
+  try {
+    const sheet = document.createElement("div");
+    renderReading(sheet, reading(), {
+      settings: SETTINGS, tools: TOOLS,
+      edit: { editing: true, draft: "Ayer", onDraft() {}, onEdit() {}, onTranslate() {} },
+    });
+    await Promise.resolve();
+    const height = parseFloat(sheet.querySelector("#draft").style.height);
+    assert.ok(Math.abs(height - 58.9) < 0.01, `${height}`);
+  } finally {
+    if (scroll) Object.defineProperty(window.HTMLTextAreaElement.prototype, "scrollHeight", scroll);
+    else delete window.HTMLTextAreaElement.prototype.scrollHeight;
+    if (computed) globalThis.getComputedStyle = computed;
+    else delete globalThis.getComputedStyle;
+  }
+});
+
+/* The card and hiding stand last, where they stay when the pointer has
+   left (author 2026-11-25). */
+test("the card and hiding stand last in every box and row, copying before them", () => {
+  const tools = { ...TOOLS, card: () => {}, cardFor: () => true };
+  const drawn = draw(SHORT(), SETTINGS, { tools });
+  let seen = 0;
+  for (const rail of drawn.sheet.querySelectorAll(".actions, .row-actions")) {
+    const names = [...rail.querySelectorAll("button")].map((node) => node.dataset.icon);
+    const kept = names.filter((name) => ["card", "vocabulary", "hide"].includes(name));
+    if (!kept.length) continue;
+    seen++;
+    assert.deepStrictEqual(names.slice(-kept.length), kept, names.join(" "));
+  }
+  assert.ok(seen > 0);
+});
+
+test("the field a text is written in capitalizes nothing by itself", () => {
+  const sheet = document.createElement("div");
+  renderReading(sheet, null, {
+    settings: SETTINGS, tools: TOOLS,
+    edit: { editing: true, draft: "", onDraft() {}, onEdit() {}, onTranslate() {} },
+  });
+  assert.strictEqual(sheet.querySelector("#draft").getAttribute("autocapitalize"), "off");
+});
+
+test("a panel Apple cannot translate on an older iPhone says so", () => {
+  const state = reading();
+  state.panels[1] = { ...state.panels[1], status: "old-system", text: "" };
+  const drawn = draw(state, { ...SETTINGS, modelDeclined: true });
+  assert.ok(drawn.sheet.textContent.includes(de.oldSystem), "named even where no model is wanted");
+});
+
+test("a term's line in its row lies on the words inside it, so a word wrapped onto two lines has it under each", () => {
+  const row = sectionNamed(draw(reading({ verbs: [VERB] })), de.verbs).rows[0];
+  const term = row.querySelector(".row-head > .term");
+  assert.ok(!term.classList.contains("mark"), "not on the first line's item, a block");
+  assert.strictEqual(term.firstElementChild.className, "mark vmark0");
+  assert.strictEqual(term.textContent, VERB.form);
+});
+
+test("a term that is the whole text has no line in its row either", () => {
+  const text = "Tomar el pelo a alguien.";
+  const state = reading({ text, words: [{ text: "tomar el pelo a alguien", meaning: "jemanden veräppeln" }, { text: "pelo", meaning: "Haar" }] });
+  state.panels[0] = { ...state.panels[0], text };
+  const terms = [...draw(state).sheet.querySelectorAll(".row .term")];
+  assert.deepStrictEqual(terms.map((node) => !!node.querySelector(".mark")), [false, true]);
+});
+
 test("a word corrected says so under it, and can be looked up as typed", () => {
   const chosen = [];
   const state = { ...SHORT(), text: "meter la pata", spelling: { typed: "meter la pta", meant: "meter la pata" } };
@@ -531,7 +666,7 @@ test("a word only offered is one press away, and nothing without one", () => {
   assert.strictEqual(press.textContent, "meter la pita");
   press.click();
   assert.deepStrictEqual(chosen, [{ offer: "meter la pita" }]);
-  assert.ok(!drawn.sheet.querySelector(".spelled svg"), "nothing ticked where nothing was corrected");
+  assert.ok(drawn.sheet.querySelector(".spelled svg"), "ticked as a corrected word is (author 2026-11-23)");
   assert.ok(!draw(SHORT()).sheet.querySelector(".spelled"));
 });
 
@@ -633,7 +768,7 @@ test("a lookup's term among the words is marked there, not in the sentence", () 
   const drawn = draw(state);
   assert.strictEqual(drawn.sheet.querySelector(".pane:first-child .box .tmark0")?.textContent, "fueron trasladados");
   assert.ok(!drawn.sheet.querySelector(".looked-up-in .tmark0"), "the sentence only lifts the looked-up words");
-  assert.ok(sectionNamed(drawn, de.term).rows[0].querySelector(".term.mark.tmark0"), "marked below as above");
+  assert.ok(sectionNamed(drawn, de.term).rows[0].querySelector(".term > .mark.tmark0"), "marked below as above");
 });
 
 test("in short mode the looked-up word and every foreign line can be said aloud", () => {
@@ -757,6 +892,46 @@ test("a word picked in the sentence of a short text loses its frame with its are
   assert.strictEqual(draw({ ...state, folded: new Set(["marked"]) }).sheet.querySelector(".looked-up-in .sel"), null);
 });
 
+/* author 2026-12-06: "prueba" picked in a dictionary line went onto its
+   card with "prueba" as the sentence it was met in. In short mode a card
+   has a sentence only where the word was looked up in one. */
+test("in short mode a card's sentence is the one looked up in, never the word itself", () => {
+  const cards = [];
+  const tools = { ...TOOLS, card: (card) => cards.push(card), cardFor: (code) => code !== "de" };
+  const press = (drawn, selector) => drawn.sheet.querySelector(`${selector} .row-actions [data-icon='card']`)
+    .dispatchEvent(new window.MouseEvent("click"));
+  const base = () => {
+    const state = { ...SHORT(), text: "prueba",
+      words: [{ text: "prueba", meaning: "Probe, Beweis", note: "Ein Test.", wordClass: { kind: "noun" } }],
+      status: { words: "done", verbs: "", panels: "" } };
+    state.panels = [
+      { code: "es", name: "Spanisch", status: "ready", text: "prueba" },
+      { code: "de", name: "Deutsch", status: "alternatives", text: "", alternatives: [{ text: "Test" }, { text: "Probe" }] },
+      { code: "en", name: "Englisch", status: "alternatives", text: "", alternatives: [{ text: "test" }, { text: "proof" }] },
+    ];
+    return state;
+  };
+  const marked = (term) => ({ text: term, meaning: "Probe, Beweis", note: "", synonyms: [] });
+  /* Picked in another panel's dictionary line. */
+  press(draw({ ...base(), selection: { panel: 2, entry: 0, start: 0, end: 4, term: "test" }, marked: marked("test"), markedStatus: "" },
+    SETTINGS, { tools }), `[data-section="${MARKED}"]`);
+  /* Picked in the looked-up word itself, looked up alone. */
+  press(draw({ ...base(), selection: { panel: 0, start: 0, end: 6, term: "prueba" }, marked: marked("prueba"), markedStatus: "" },
+    SETTINGS, { tools }), `[data-section="${MARKED}"]`);
+  /* The term below the entry. */
+  press(draw(base(), SETTINGS, { tools }), ".row[data-hl='tmark0']");
+  assert.deepStrictEqual(cards.map((card) => card.context ?? null), [null, null, null]);
+
+  /* Looked up in a sentence: that sentence, without the word's translation
+     as its own. */
+  const sentence = { text: "Mañana tenemos una prueba de matemáticas.", start: 19, end: 25, code: "es" };
+  press(draw({ ...base(), sentence, selection: { panel: 0, start: 0, end: 6, term: "prueba" }, marked: marked("prueba"), markedStatus: "" },
+    SETTINGS, { tools }), `[data-section="${MARKED}"]`);
+  press(draw({ ...base(), sentence }, SETTINGS, { tools }), ".row[data-hl='tmark0']");
+  assert.deepStrictEqual(cards.slice(3).map((card) => card.context),
+    [{ sentence: sentence.text, translation: "" }, { sentence: sentence.text, translation: "" }]);
+});
+
 test("short mode without a model shows the device's translation and the one line", () => {
   const state = SHORT();
   state.panels[1] = { code: "de", name: "Deutsch", status: "ready", text: "ins Fettnäpfchen treten", engine: "device" };
@@ -845,11 +1020,59 @@ test("the picked word's area says which panel it was picked in", () => {
   assert.ok(titles(english).includes(markedIn("Englisch")));
 });
 
+test("panels nothing came to are read again on one button, under the last of them", () => {
+  /* author 2026-11-30. */
+  const asked = [];
+  const tools = { ...TOOLS, readAgain: () => asked.push(true) };
+  const state = reading({ panels: [reading().panels[0], { code: "de", name: "Deutsch", status: "no-answer", text: "" },
+    { code: "en", name: "Englisch", status: "no-answer", text: "" }] });
+  const { sheet } = draw(state, SETTINGS, { tools });
+  const ways = sheet.querySelectorAll(".read-again button");
+  assert.strictEqual(ways.length, 1);
+  assert.strictEqual(ways[0].textContent, de.tryAgain);
+  ways[0].click();
+  assert.strictEqual(asked.length, 1);
+  assert.ok(!draw({ ...state, busy: true }, SETTINGS, { tools }).sheet.querySelector(".read-again"), "not while it is read");
+});
+
+test("a word being looked up stands at once where its row will have it, the heading saying it is looked up", () => {
+  const working = draw(reading({ selection: { panel: 0, start: 17, end: 24, term: "impugnó" }, marked: null, markedStatus: "working" }));
+  const area = sectionNamed(working, markedIn("Spanisch"));
+  assert.strictEqual(area.rows.length, 1);
+  assert.strictEqual(area.rows[0].querySelector(".row-head > .term").textContent, "impugnó", "the first line's word");
+  assert.strictEqual(area.rows[0].querySelector(".row-main").textContent, "impugnó", "and nothing else yet");
+  assert.ok(area.rows[0].classList.contains("waiting") && area.rows[0].dataset.hl === "sel", "its line at the edge, through the height kept");
+  assert.ok(area.status.includes(de.searching));
+  const done = draw(reading({ selection: { panel: 0, start: 17, end: 24, term: "impugnó" },
+    marked: { text: "impugnó", infinitive: "impugnar", meaning: "anfechten", synonyms: [] }, markedStatus: "" }));
+  assert.strictEqual(sectionNamed(done, markedIn("Spanisch")).rows[0].querySelector(".row-head").firstElementChild.className, "term", "where the answer puts it");
+});
+
+test("a picked word's area keeps the height of the one before while the next is looked up", () => {
+  /* author 2026-11-30: a synonym clicked shrank the area to a line, and it
+     grew back once the answer stood. */
+  const done = draw(reading({
+    selection: { panel: 0, start: 17, end: 24, term: "impugnó" },
+    marked: { text: "impugnar", infinitive: "impugnar", meaning: "anfechten", synonyms: ["recurrir"] },
+    markedStatus: "",
+  }));
+  const before = done.sheet.querySelector(`[data-section="${MARKED}"] .box`);
+  Object.defineProperty(before, "offsetHeight", { value: 180 });
+  const working = { ...reading({ selection: { panel: 0, start: 17, end: 24, term: "impugnó" }, marked: null, markedStatus: "working" }) };
+  renderReading(done.sheet, working, { settings: SETTINGS, tools: TOOLS,
+    edit: { editing: false, draft: "", onDraft() {}, onEdit() {}, onTranslate() {} },
+    onPick() {}, onLookUp() {}, onStep() {}, onFold() {}, onMore() {}, onExample() {} });
+  assert.strictEqual(done.sheet.querySelector(`[data-section="${MARKED}"] .box`).style.minHeight, "180px");
+  /* Another sheet's area is no measure for it. */
+  const first = draw(working);
+  assert.strictEqual(first.sheet.querySelector(`[data-section="${MARKED}"] .box`).style.minHeight, "", "nothing before it: its own height");
+});
+
 test("a verb already in its base form has no arrow", () => {
   /* "anfechten → anfechten" says nothing twice; the person and tense stay. */
   const heads = (row) => [...row.querySelectorAll(".row-head > span")].map((s) => s.className);
   const verbs = draw(reading({ verbs: [{ ...VERB, form: "Impugnar", tense: "Infinitivo", person: "" }] }));
-  assert.deepStrictEqual(heads(sectionNamed(verbs, de.verbs).rows[0]), ["term mark vmark0", "equivalent", "grammar"]);
+  assert.deepStrictEqual(heads(sectionNamed(verbs, de.verbs).rows[0]), ["term", "equivalent", "grammar"]);
   const state = { ...SHORT(), text: "indicar",
     words: [{ text: "indicar", spot: "indicar", meaning: "angeben", verb: { infinitive: "indicar", tense: "infinitivo" } }] };
   assert.ok(!sectionNamed(draw(state), de.term).rows[0].querySelector(".arrow"), "a looked-up verb");
@@ -975,6 +1198,10 @@ test("on a phone a new translation's field has the camera, the photo library, th
   const sheet = draw(phone);
   const sources = [...sheet.querySelectorAll(".text-sources button")];
   assert.deepStrictEqual(sources.map((node) => node.textContent), [de.clipboard, de.pictureCamera, de.pictureLibrary, de.pictureFiles]);
+  /* Under a heading of their own, in the learning page's look. */
+  const title = sheet.querySelector(".text-sources").previousElementSibling;
+  assert.ok(title.matches("h2.learn-heading.text-sources-title"));
+  assert.strictEqual(title.textContent, de.textSourcesTitle);
   assert.deepStrictEqual(sources.map((node) => node.querySelector("svg") && node.querySelector("svg").innerHTML.length > 0), [true, true, true, true],
     "each with its symbol");
   assert.ok(sheet.querySelector(".pane > .text-sources"), "under the field");
@@ -1059,6 +1286,37 @@ test("on a phone the keyboard's return key translates, and is labelled for it", 
   }
 });
 
+test("the field left by a click elsewhere hands its text on, not when the window loses focus", async () => {
+  const sheet = document.createElement("div");
+  document.body.append(sheet);
+  const left = [];
+  renderReading(sheet, reading(), {
+    settings: SETTINGS,
+    tools: TOOLS,
+    edit: { editing: true, draft: "Ayer", onDraft() {}, onEdit() {}, onTranslate() {}, onLeave: (value) => left.push(value) },
+    onPick() {},
+    onLookUp() {},
+    onBack() {},
+  });
+  const field = sheet.querySelector("#draft");
+  const focused = document.hasFocus;
+  try {
+    document.hasFocus = () => false;
+    field.focus();
+    field.blur();
+    await new Promise((done) => setTimeout(done, 5));
+    assert.deepStrictEqual(left, [], "the window lost focus");
+    document.hasFocus = () => true;
+    field.focus();
+    field.blur();
+    await new Promise((done) => setTimeout(done, 5));
+    assert.deepStrictEqual(left, ["Ayer"]);
+  } finally {
+    document.hasFocus = focused;
+    sheet.remove();
+  }
+});
+
 /* ---- the direction a panel is read in ---- */
 
 test("an Arabic panel is right to left and the interface around it is not", () => {
@@ -1138,7 +1396,30 @@ test("in short mode the reading itself carries the card", () => {
   assert.ok(onOriginal, "the original field offers one");
   onOriginal.dispatchEvent(new window.MouseEvent("click"));
   assert.strictEqual(cards[0].term, "aparcar");
-  assert.strictEqual(cards[0].meaning, "parken;\nabstellen");
+  assert.strictEqual(meaningsText(cards[0].meanings), "parken;\nabstellen (eher schriftlich)");
+});
+
+test("in short mode the card button above finds the word in the vocabulary by its base form", () => {
+  const asked = [];
+  const short = reading({
+    short: true,
+    text: "los osos",
+    lookupBase: "oso",
+    panels: [
+      { code: "es", name: "Spanisch", status: "ready", text: "los osos" },
+      { code: "de", name: "Deutsch", status: "alternatives", alternatives: [{ text: "die Bären" }] },
+    ],
+    verbs: null,
+    words: null,
+  });
+  const tools = { ...TOOLS, card: () => {}, cardFor: () => true, words: {
+    hidden: () => false, hide: () => {},
+    carded: (language, words) => { asked.push(words); return words.includes("oso"); },
+  } };
+  const drawn = draw(short, SETTINGS, { tools });
+  const button = drawn.sheet.querySelector(".pane:first-child .actions button[data-icon='vocabulary']");
+  assert.ok(button, "kept as *el oso*, the looked-up plural says so");
+  assert.deepStrictEqual(asked[0], ["los osos", "oso"]);
 });
 
 test("in short mode a panel Apple translated plainly is a line of the entry: a card and a voice", () => {
@@ -1161,7 +1442,7 @@ test("in short mode a panel Apple translated plainly is a line of the entry: a c
   const english = sectionNamed(drawn, "Englisch").node;
   assert.ok(english.querySelector(".actions button[data-icon='speak']"), "said aloud");
   english.querySelector(".actions button[data-icon='card']").dispatchEvent(new window.MouseEvent("click"));
-  assert.deepStrictEqual([cards[0].term, cards[0].termLanguage, cards[0].meaning], ["know-it-all", "en", "Besserwisser"]);
+  assert.deepStrictEqual([cards[0].term, cards[0].termLanguage, meaningsText(cards[0].meanings)], ["know-it-all", "en", "Besserwisser"]);
 
   /* A foreign word: its card on the original takes Apple's German as the
      meaning, and the other panel's card too. */
@@ -1178,9 +1459,9 @@ test("in short mode a panel Apple translated plainly is a line of the entry: a c
   });
   const again = draw(foreign, SETTINGS, { tools });
   again.sheet.querySelector(".pane:first-child .actions button[data-icon='card']").dispatchEvent(new window.MouseEvent("click"));
-  assert.deepStrictEqual([cards[1].term, cards[1].meaning], ["smart aleck", "Besserwisser"]);
+  assert.deepStrictEqual([cards[1].term, meaningsText(cards[1].meanings)], ["smart aleck", "Besserwisser"]);
   sectionNamed(again, "Spanisch").node.querySelector(".actions button[data-icon='card']").dispatchEvent(new window.MouseEvent("click"));
-  assert.deepStrictEqual([cards[2].term, cards[2].meaning], ["sabelotodo", "Besserwisser"]);
+  assert.deepStrictEqual([cards[2].term, meaningsText(cards[2].meanings)], ["sabelotodo", "Besserwisser"]);
   assert.ok(!sectionNamed(again, "Deutsch").node.querySelector(".actions button[data-icon='card']"), "none in the reader's own");
 
   /* A paragraph's panels stay a translation's: copy and insert. */
@@ -1221,37 +1502,77 @@ test("a panel says who translated it outright only where that was not the reader
   const drawn = draw(state);
   assert.strictEqual(statusOf(drawn, "Deutsch").textContent, "übersetzt von Apple (auf diesem Gerät)");
   assert.ok(!statusOf(drawn, "Deutsch").classList.contains("on-hover"), "said outright");
-  assert.strictEqual(statusOf(drawn, "Englisch").textContent, "übersetzt von gemma-4-e4b-it");
-  assert.ok(statusOf(drawn, "Englisch").classList.contains("on-hover"), "under the pointer only");
+  assert.strictEqual(statusOf(drawn, "Englisch").textContent, "", "the reader's choice: behind the question mark");
+  assert.deepStrictEqual(whoDid(state, { text: de, settings: SETTINGS }).filter(([label]) => label.startsWith("Übersetzung")),
+    [["Übersetzung (Deutsch)", "Apple (auf diesem Gerät)"], ["Übersetzung (Englisch)", "gemma-4-e4b-it"]]);
+  /* The same one made both: one line. */
+  const alike = { ...state, panels: [state.panels[0], state.panels[1], { ...state.panels[2], engine: "device" }] };
+  assert.deepStrictEqual(whoDid(alike, { text: de, settings: SETTINGS }).filter(([label]) => label.startsWith("Übersetzung")),
+    [["Übersetzung", "Apple (auf diesem Gerät)"]], "all by the same one: no languages named");
   /* The name itself stays the name. */
   assert.deepStrictEqual(titles(drawn).slice(0, 2), ["Deutsch", "Englisch"]);
   assert.strictEqual(creditLine(labels("en"), [["translated", [{ kind: "model", name: "" }]]]), "translated by the AI model");
   /* A model by the name a person would use, without its provider. */
   state.panels[2].model = "deepseek/deepseek-v4.1-flash";
-  assert.strictEqual(statusOf(draw(state), "Englisch").textContent, "übersetzt von deepseek-v4.1-flash");
+  assert.ok(whoDid(state, { text: de, settings: SETTINGS }).some(([, who]) => who === "deepseek-v4.1-flash"));
 });
 
-test("a section says under the pointer who explained its rows and who placed them", () => {
+test("the window's question mark says who explained the sections, not who placed their rows; no section says it", () => {
   const state = reading({
     words: [{ text: "impugnó", spot: "impugnó", meaning: "anfechten", note: "Rechtlich angreifen." }],
     verbs: [{ form: "impugnó", infinitive: "impugnar", meaning: "anfechten" }],
   });
   state.model = "deepseek/deepseek-v4.1-flash";
-  const hint = (title, change) => {
-    const status = statusOf(draw({ ...state, ...change }), title);
-    assert.ok(status.classList.contains("on-hover"), "under the pointer only");
-    return status.textContent;
-  };
+  const lines = (change) => Object.fromEntries(whoDid({ ...state, ...change }, { text: de, settings: SETTINGS }));
   const placed = (by) => ({ a: [], b: [], by });
-  assert.strictEqual(hint("Begriffe", { wordAlign: placed("aligner") }), "erklärt von deepseek-v4.1-flash · zugeordnet von Triglosa");
-  assert.strictEqual(hint("Begriffe", { wordAlign: placed("both") }),
-    "erklärt von deepseek-v4.1-flash · zugeordnet von Triglosa und deepseek-v4.1-flash");
-  assert.strictEqual(hint("Verben", { verbAlign: placed("model") }), "erklärt und zugeordnet von deepseek-v4.1-flash");
-  assert.strictEqual(hint("Verben", { verbAlign: null }), "erklärt von deepseek-v4.1-flash");
+  assert.strictEqual(lines({ wordAlign: placed("aligner") })["Erklärt (Begriffe, Verben)"], "deepseek-v4.1-flash");
+  assert.strictEqual(lines({ wordAlign: placed("aligner") })["Wörter zugeordnet"], undefined, "always Triglosa, so never said");
+  assert.strictEqual(statusOf(draw({ ...state, wordAlign: placed("aligner") }), "Begriffe").textContent, "");
   /* While the marks are being looked for the heading says that instead. */
   const busy = statusOf(draw({ ...state, status: { ...state.status, words: "linking" } }), "Begriffe");
-  assert.ok(!busy.classList.contains("on-hover"));
   assert.strictEqual(busy.textContent, de.linking);
+});
+
+test("the sources name the hidden words the text holds at a computer; how it is used only on a phone, even without a reading", () => {
+  const text = (parts) => parts.map((part) => part.textContent);
+  const known = { source: { code: "es", by: "text" } };
+  const state = reading({ ...known, hiddenWords: ["acuerdo", "gobierno"] });
+  const shown = text(readingHelp(state, { text: de, settings: SETTINGS }));
+  assert.strictEqual(shown.length, 2, "the sources and the hidden words; at a computer nothing on how it is used");
+  assert.ok(shown[1].startsWith(de.readingHelp.hiddenTitle) && shown[1].endsWith("acuerdo, gobierno"));
+  /* None hidden: no such part. Nothing read: nothing at all. */
+  assert.strictEqual(text(readingHelp(reading(known), { text: de, settings: SETTINGS })).length, 1);
+  assert.strictEqual(readingHelp(null, { text: de, settings: SETTINGS, reading: false }).length, 0);
+  globalThis.TRIGLOSA_SYSTEM = "ios";
+  try {
+    const phoneText = labels("de", "ios");
+    const onPhoneShown = text(readingHelp(state, { text: phoneText, settings: SETTINGS }));
+    assert.ok(!onPhoneShown.some((part) => part.startsWith(phoneText.readingHelp.hiddenTitle)), "no hidden words on a phone: the card was taller than the screen");
+    const empty = text(readingHelp(null, { text: phoneText, settings: SETTINGS, reading: false }));
+    const words = (line) => line((word) => word, "").join("");
+    assert.ok(empty[0].startsWith(phoneText.readingHelpUse + words(phoneText.readingHelpLanguages)) && empty[0].includes(phoneText.readingHelpPick(phoneText.lookUpMarked).join("")));
+    const use = readingHelp(null, { text: phoneText, settings: SETTINGS, reading: false })[0];
+    assert.ok(use.querySelector(".inline-icon.in-bar"), "the bar's plus in the colour it has there");
+    assert.strictEqual(use.querySelector(".text-link").textContent, phoneText.settings, "the settings named are a link to them");
+    assert.strictEqual(use.querySelector(".inline-pill").textContent, phoneText.lookUpMarked, "Select as the pill at the foot");
+  } finally {
+    delete globalThis.TRIGLOSA_SYSTEM;
+  }
+});
+
+test("on a phone the question mark names a word's card and its way to the vocabulary, after the tap on a word", () => {
+  globalThis.TRIGLOSA_SYSTEM = "ios";
+  try {
+    const phoneText = labels("de", "ios");
+    const parts = readingHelp(reading(), { text: phoneText, settings: SETTINGS });
+    const lines = [...parts.at(-1).querySelectorAll("li")];
+    const keep = lines.findIndex((line) => line.querySelector(".inline-icon [data-icon], .inline-icon svg") && line.textContent.startsWith(phoneText.readingHelpKeep("", "")[0]));
+    assert.ok(keep > 0 && lines[keep - 1].textContent.startsWith(phoneText.readingHelpPick("")[0]), "right under the tap on a word");
+    assert.strictEqual(lines[keep].querySelectorAll(".inline-icon").length, 2, "the card's and the vocabulary's symbols");
+    assert.ok(!parts.some((part) => part.textContent.includes(phoneText.search)), "the other buttons are named in their menu");
+  } finally {
+    delete globalThis.TRIGLOSA_SYSTEM;
+  }
 });
 
 test("who did what is said together where it was the same one, in every language", () => {
@@ -1276,50 +1597,26 @@ test("a panel still waiting says nothing about an engine", () => {
   assert.strictEqual(sectionNamed(draw(state), "Deutsch").status, "");
 });
 
-test("the heading above the sheet names who found the language", () => {
-  const heading = (source) => {
-    const node = document.createElement("div");
-    const state = { ...reading(), source };
-    renderHeading(node, state, { text: de, settings: SETTINGS, editing: false, onLanguage: () => {} });
-    return node.querySelector(".heading-note")?.textContent;
-  };
-  assert.strictEqual(heading({ code: "es", by: "text" }), "Sprache erkannt von Triglosa");
-  assert.strictEqual(heading({ code: "es", by: "device" }), "Sprache erkannt von Apple (auf diesem Gerät)");
-  assert.strictEqual(heading({ code: "es", by: "model", model: "google/gemma-4-e4b-it" }), "Sprache erkannt von gemma-4-e4b-it");
-  assert.strictEqual(heading({ code: "es", by: "reader" }), "Sprache von dir gewählt");
-  /* And who said which word became which, once the hover has its answer:
-     said together where it was the same one. */
-  const matched = (source, glance) => {
-    const node = document.createElement("div");
-    const state = { ...reading(), source, glance, model: "deepseek/deepseek-v4.1-flash" };
-    renderHeading(node, state, { text: de, settings: SETTINGS, editing: false, onLanguage: () => {} });
-    return node.querySelector(".heading-note")?.textContent;
-  };
-  assert.strictEqual(matched({ code: "es", by: "text" }, { sentences: [], by: "aligner" }), "Sprache erkannt und Wörter zugeordnet von Triglosa");
-  assert.strictEqual(matched({ code: "es", by: "device" }, { sentences: [], by: "aligner" }),
-    "Sprache erkannt von Apple (auf diesem Gerät) · Wörter zugeordnet von Triglosa");
-  assert.strictEqual(matched({ code: "es", by: "text" }, { sentences: [], by: "model" }),
-    "Sprache erkannt von Triglosa · Wörter zugeordnet von deepseek-v4.1-flash");
-  assert.strictEqual(matched({ code: "es", by: "reader" }, { sentences: [], by: "aligner" }), "Sprache von dir gewählt · Wörter zugeordnet von Triglosa");
-  assert.strictEqual(matched({ code: "es", by: "text" }, { pending: true }), "Sprache erkannt von Triglosa");
-  assert.strictEqual(heading({ code: "es" }), undefined, "nobody named, nobody said");
-
-});
-
-test("text read off the screen says who recognised it, first", () => {
-  const heading = (source, glance, recognizedBy, text = de) => {
-    const node = document.createElement("div");
-    const state = { ...reading(), source, glance };
-    renderHeading(node, state, { text, settings: SETTINGS, editing: false, onLanguage: () => {}, recognizedBy });
-    return node.querySelector(".heading-note")?.textContent;
-  };
-  assert.strictEqual(heading({ code: "es", by: "text" }, { sentences: [], by: "aligner" }, "triglosa"),
-    "Text erkannt von Triglosa (auf diesem Gerät) · Sprache erkannt und Wörter zugeordnet von Triglosa");
-  assert.strictEqual(heading({ code: "es", by: "device" }, null, "device"),
-    "Text erkannt und Sprache erkannt von Apple (auf diesem Gerät)");
-  assert.strictEqual(heading({ code: "es", by: "text" }, null, "device", labels("en", "mac")),
-    "Text recognized by Apple (on this device) · language detected by Triglosa");
-  assert.strictEqual(heading({ code: "es", by: "text" }, null, null), "Sprache erkannt von Triglosa");
+test("the question mark names who found the language, not who matched the words; the heading says neither", () => {
+  const lines = (source, glance = null, recognizedBy = null, text = de) =>
+    whoDid({ ...reading(), source, glance, model: "deepseek/deepseek-v4.1-flash" }, { text, settings: SETTINGS, recognizedBy })
+      .filter(([label]) => !label.startsWith(text.readingHelp.translated("")))
+      .map((line) => line.join(": "));
+  assert.deepStrictEqual(lines({ code: "es", by: "text" }), ["Sprache erkannt: Triglosa"]);
+  assert.deepStrictEqual(lines({ code: "es", by: "device" }), ["Sprache erkannt: Apple (auf diesem Gerät)"]);
+  assert.deepStrictEqual(lines({ code: "es", by: "model", model: "google/gemma-4-e4b-it" }), ["Sprache erkannt: gemma-4-e4b-it"]);
+  assert.deepStrictEqual(lines({ code: "es", by: "reader" }), ["Sprache erkannt: von dir gewählt"]);
+  assert.deepStrictEqual(lines({ code: "es", by: "text" }, { sentences: [], by: "aligner" }), ["Sprache erkannt: Triglosa"]);
+  assert.deepStrictEqual(lines({ code: "es", by: "text" }, { sentences: [], by: "model" }), ["Sprache erkannt: Triglosa"]);
+  assert.deepStrictEqual(lines({ code: "es", by: "text" }, { pending: true }), ["Sprache erkannt: Triglosa"]);
+  assert.deepStrictEqual(lines({ code: "es" }), [], "nobody named, nobody said");
+  /* Text read off the screen: who recognised it, first. */
+  assert.deepStrictEqual(lines({ code: "es", by: "text" }, null, "triglosa"), ["Text erkannt: Triglosa (auf diesem Gerät)", "Sprache erkannt: Triglosa"]);
+  assert.deepStrictEqual(lines({ code: "es", by: "text" }, null, "device", labels("en", "mac")),
+    ["Text recognized: Apple (on this device)", "Language detected: Triglosa"]);
+  const node = document.createElement("div");
+  renderHeading(node, { ...reading(), source: { code: "es", by: "text" } }, { text: de, settings: SETTINGS, editing: false, onLanguage: () => {} });
+  assert.strictEqual(node.querySelector(".heading-note"), null);
 });
 
 /* ---- folding a translation away ---- */
@@ -1444,19 +1741,27 @@ test("the picked word, a verb and a term offer a longer explanation and show it 
 });
 
 
-test("the examples stand one to a line, each with its kind and its translation", () => {
+test("a longer explanation written without thinking after all says so under it", () => {
+  const state = MARKED_READING();
+  state.more = { "verbs:0": { more: "Ein längerer Absatz.", morePlain: { kind: "time" } } };
+  const verb = sectionNamed(draw(state, SETTINGS, {}), de.verbs).rows[0];
+  assert.strictEqual(verb.querySelector(".more-plain").textContent, de.morePlain(de.practicePlainWhy.time));
+  state.more["verbs:0"].morePlain = null;
+  assert.ok(!sectionNamed(draw(state, SETTINGS, {}), de.verbs).rows[0].querySelector(".more-plain"));
+});
+
+test("the examples stand one to a line, each with its translation", () => {
   const state = MARKED_READING();
   state.more = { "verbs:0": { more: "Ein längerer Absatz.", examples: [
-    { kind: "Rechtssprache", sentence: "Impugnó la sentencia.", translation: "Er focht das Urteil an." },
-    { kind: "", sentence: "Voy a impugnar.", translation: "Ich lege Einspruch ein." },
+    { sentence: "Impugnó la sentencia.", translation: "Er focht das Urteil an." },
+    { sentence: "Voy a impugnar.", translation: "Ich lege Einspruch ein." },
   ] } };
   const verb = sectionNamed(draw(state), de.verbs).rows[0];
   const lines = [...verb.querySelectorAll(".examples .example")];
   assert.strictEqual(lines.length, 2);
-  assert.strictEqual(lines[0].querySelector(".kind").textContent, "Rechtssprache");
   assert.strictEqual(lines[0].querySelector(".sentence").textContent, "Impugnó la sentencia.");
   assert.strictEqual(lines[0].querySelector(".rendering").textContent, "Er focht das Urteil an.");
-  assert.ok(!lines[1].querySelector(".kind"), "no empty kind drawn");
+  assert.ok(!verb.querySelector(".examples .kind"), "no kind of use drawn");
 });
 
 test("one more example is offered on every row, and not past four", () => {
@@ -1485,7 +1790,7 @@ test("one more example is offered on every row, and not past four", () => {
   state.more["verbs:0"] = { more: "Ein längerer Absatz.", examples: [1, 2, 3, 4].map(example) };
   const full = sectionNamed(draw(state, SETTINGS, { onExample }), de.verbs).rows[0];
   assert.strictEqual(full.querySelectorAll(".examples .example").length, 4);
-  assert.ok(!full.querySelector("[data-icon='example']"), "four is the ceiling");
+  assert.ok(!full.querySelector("[data-icon='example']"), "three is the ceiling");
 });
 
 test("a marked passage shows itself and its translation, and only the buttons that make sense for it", () => {
@@ -1649,6 +1954,16 @@ test("languages chosen by hand before stand at the top of the list", () => {
   assert.deepStrictEqual(optionsOf(node).slice(0, 6), ["hu", "pt", "—", "es", "—", "de"]);
 });
 
+test("a language without a pack found by name alone stands in the list once", () => {
+  const node = document.createElement("div");
+  const chinese = reading({ source: { code: "", name: "Chinesisch", tag: "zh", guesses: ["zh"] } });
+  chinese.panels = [{ code: "", name: "Chinesisch", status: "ready", text: "确定选择" }, ...chinese.panels.slice(1)];
+  renderHeading(node, chinese, { text: de, settings: SETTINGS, editing: false, onLanguage: () => {}, recent: ["zh"] });
+  const names = [...node.querySelectorAll("option")].map((option) => option.textContent);
+  assert.strictEqual(names.filter((label) => label === "Chinesisch").length, 1);
+  assert.strictEqual(node.querySelector("select").value, "zh");
+});
+
 test("a list opened with the pointer shows no ground once its menu is closed; a key brings it back", () => {
   const node = heading(reading());
   const holder = node.querySelector(".language-choice");
@@ -1788,7 +2103,8 @@ test("the next sentence stands under the original, the one before over it only o
   const lines = [...first.sheet.querySelectorAll(".neighbour")];
   assert.strictEqual(lines.length, 1, "at the start, only the way on");
   assert.strictEqual(lines[0].getAttribute("aria-label"), de.nextSentenceLine);
-  assert.strictEqual(lines[0].lastChild.textContent, "El Congreso lo debatirá mañana.", "one line, whatever the text's own breaks");
+  assert.strictEqual(lines[0].children[1].textContent, "El Congreso lo debatirá mañana.", "one line, whatever the text's own breaks");
+  assert.strictEqual(lines[0].querySelector(".pill-label").textContent, de.nextSentenceLine, "named under the pointer");
   const pane = first.sheet.querySelector(".pane");
   assert.strictEqual(pane.lastElementChild, lines[0], "after the field");
   assert.ok(!pane.querySelector(".frame").contains(lines[0]), "and outside it");
@@ -1849,8 +2165,11 @@ test("on a phone with the model set up but not allowed, the line says to allow i
     const drawn = draw(panels, declined).sheet;
     const boxes = [...drawn.querySelectorAll(".pane .box")].map((box) => box.textContent);
     assert.ok(boxes.some((text) => text.startsWith(phoneDe.packMissing(panels.panels[0].name, panels.panels[1].name))), boxes.join(" | "));
-    assert.ok(boxes.includes(phoneDe.noAnswer), boxes.join(" | "));
-    assert.ok(!boxes.some((text) => /KI-Modell/.test(text)), "the switch is named once, under the sheet");
+    /* The first panel Apple could not fill says where to allow it; the
+       line under the sheet leaves it out, so it stands once. */
+    assert.ok(boxes.includes(phoneDe.modelDeclined), boxes.join(" | "));
+    assert.strictEqual(boxes.filter((text) => /KI-Modell/.test(text)).length, 1);
+    assert.strictEqual(drawn.querySelector(".locked-note"), null);
 
     /* Without a model set up at all, the old line stands. */
     assert.strictEqual(draw(reading(), { ...SETTINGS, endpoint: "" }).sheet.querySelector(".locked-note").textContent, phoneDe.lockedHow);
@@ -1866,4 +2185,324 @@ test("every interface language says on a phone that the model is not allowed", (
     assert.strictEqual(line.split(/(?<=[.!?])\s+/).length, 2, `${code}: fact, then what to do`);
     assert.ok(line.includes(labels(code, "ios").groupModel), `${code}: names where the switch is`);
   }
+});
+
+test("a term can be hidden from the terms, and shown again on the same button", () => {
+  const said = [];
+  const hidden = new Set();
+  const tools = { ...TOOLS, words: {
+    hidden: (language, term) => hidden.has(`${language}:${term}`),
+    hide: (language, word, on) => said.push([language, word, on]),
+  } };
+  const state = () => reading({ words: [{ text: "acuerdo", meaning: "Abkommen", note: "Vertragsrecht.", spot: "acuerdo" }] });
+  const buttonOf = () => sectionNamed(draw(state(), SETTINGS, { tools }), de.terms).rows[0].querySelector("button[data-icon='hide']");
+  let button = buttonOf();
+  assert.strictEqual(button.getAttribute("aria-label"), de.hideTerm);
+  assert.strictEqual(button.getAttribute("aria-pressed"), "false");
+  button.click();
+  assert.deepStrictEqual(said, [["es", { word: "acuerdo", seen: "acuerdo", meaning: "Abkommen", base: "", verb: false }, true]]);
+  assert.ok(!button.closest(".row").classList.contains("hidden-term"));
+  /* Hidden, the row stays, stepped back, and its button says so. */
+  hidden.add("es:acuerdo");
+  button = buttonOf();
+  assert.strictEqual(button.getAttribute("aria-label"), de.showTerm);
+  assert.strictEqual(button.getAttribute("aria-pressed"), "true");
+  assert.ok(button.closest(".row").classList.contains("hidden-term"));
+  button.click();
+  assert.strictEqual(said[1][2], false);
+  /* Without a word memory there is no such button, and never in the reader's own language. */
+  assert.deepStrictEqual(iconsOf(sectionNamed(draw(state()), de.terms).rows[0]), ["search"]);
+  const own = { ...tools, reader: "es" };
+  assert.ok(!sectionNamed(draw(state(), SETTINGS, { tools: own }), de.terms).rows[0].querySelector("button[data-icon='hide']"));
+});
+
+test("on a phone a row shows its card beside three dots, the rest in their menu, saying it aloud first", () => {
+  globalThis.TRIGLOSA_SYSTEM = "ios";
+  try {
+    const cards = [];
+    const searched = [];
+    const hidden = new Set();
+    const spoken = [];
+    const tools = { ...TOOLS, speak: (words) => spoken.push(words), canSpeak: () => true, card: (card) => cards.push(card), cardFor: () => true,
+      search: async (term) => searched.push(term),
+      words: { hidden: (language, term) => hidden.has(`${language}:${term}`), hide: () => {}, carded: () => false } };
+    const state = (over = {}) => reading({ words: [{ text: "acuerdo", meaning: "Abkommen", note: "Vertragsrecht.", spot: "acuerdo" }], ...over });
+    const rowOf = () => sectionNamed(draw(state(), SETTINGS, { tools, onMore: () => {}, onExample: () => {} }), de.terms).rows[0];
+    let row = rowOf();
+    assert.ok(row.classList.contains("with-menu"));
+    assert.deepStrictEqual(iconsOf(row), ["card", "ellipsis"]);
+    const dots = row.querySelector("[data-icon='ellipsis']");
+    assert.strictEqual(dots.getAttribute("aria-label"), de.rowMenu);
+    dots.click();
+    const menu = document.body.querySelector(".row-menu");
+    assert.ok(menu, "the menu opens");
+    assert.strictEqual(menu.querySelector(".row-menu-title").textContent, "acuerdo");
+    assert.deepStrictEqual([...menu.querySelectorAll(".row-menu-item")].map((item) => item.dataset.icon),
+      ["speak", "more", "example", "search", "hide"], "saying it, the model, the browser, the eye");
+    assert.strictEqual(menu.querySelector(".row-menu-item").firstElementChild.tagName.toLowerCase(), "svg", "the symbol before the word");
+    menu.querySelector("[data-icon='speak']").click();
+    menu.querySelector("[data-icon='speak']").click();
+    assert.deepStrictEqual(spoken, ["acuerdo", "acuerdo"]);
+    assert.ok(menu.isConnected, "saying it aloud leaves the menu open, to say it again");
+    menu.querySelector("[data-icon='search']").click();
+    assert.deepStrictEqual(searched, ["acuerdo"], "an entry does what its button did");
+    assert.ok(!document.body.querySelector(".row-menu"), "and closes the menu");
+    /* A press anywhere else closes it, as a question mark's card; the
+       dots pressed again too. */
+    dots.click();
+    document.body.dispatchEvent(new document.defaultView.Event("pointerdown", { bubbles: true }));
+    assert.ok(!document.body.querySelector(".row-menu"));
+    assert.strictEqual(dots.getAttribute("aria-expanded"), "false");
+    dots.click();
+    dots.dispatchEvent(new document.defaultView.Event("pointerdown", { bubbles: true }));
+    assert.ok(document.body.querySelector(".row-menu"), "a press on the dots is theirs");
+    dots.click();
+    assert.ok(!document.body.querySelector(".row-menu"));
+    /* Hidden, the pressed eye stands in the card's place, the card in the menu. */
+    hidden.add("es:acuerdo");
+    row = rowOf();
+    assert.deepStrictEqual(iconsOf(row), ["hide", "ellipsis"]);
+    assert.strictEqual(row.querySelector("[data-icon='hide']").getAttribute("aria-pressed"), "true");
+    row.querySelector("[data-icon='ellipsis']").click();
+    document.body.querySelector(".row-menu [data-icon='card']").click();
+    assert.strictEqual(cards.length, 1);
+    /* On a computer nothing changes. */
+    globalThis.TRIGLOSA_SYSTEM = "mac";
+    assert.deepStrictEqual(iconsOf(rowOf()), ["speak", "more", "example", "search", "card", "hide"]);
+  } finally {
+    delete globalThis.TRIGLOSA_SYSTEM;
+  }
+});
+
+test("on a phone an example being written stands greyed in the menu", () => {
+  globalThis.TRIGLOSA_SYSTEM = "ios";
+  try {
+    const word = { text: "acuerdo", meaning: "Abkommen", note: "Vertragsrecht.", spot: "acuerdo" };
+    const drawn = draw(reading({ words: [word], more: { "words:0": { exampleStatus: "working" } } }), SETTINGS,
+      { tools: TOOLS, onMore: () => {}, onExample: () => {} });
+    const row = sectionNamed(drawn, de.terms).rows[0];
+    row.querySelector("[data-icon='ellipsis']").click();
+    const entry = document.body.querySelector(".row-menu [data-icon='example']");
+    assert.ok(entry.disabled);
+    assert.strictEqual(entry.textContent, de.exampleWorking);
+    closeRowMenu();
+  } finally {
+    delete globalThis.TRIGLOSA_SYSTEM;
+  }
+});
+
+test("on a phone an open menu stays open when the reading is drawn anew, with what changed", async () => {
+  globalThis.TRIGLOSA_SYSTEM = "ios";
+  try {
+    const word = { text: "acuerdo", meaning: "Abkommen", note: "Vertragsrecht.", spot: "acuerdo" };
+    const drawnFor = (more) => {
+      const drawn = draw(reading({ words: [word], more }), SETTINGS, { tools: TOOLS, onMore: () => {}, onExample: () => {} });
+      document.body.append(drawn.sheet);
+      return drawn;
+    };
+    const first = drawnFor({});
+    sectionNamed(first, de.terms).rows[0].querySelector("[data-icon='ellipsis']").click();
+    assert.ok(!document.body.querySelector(".row-menu [data-icon='example']").disabled);
+    const second = drawnFor({ "words:0": { exampleStatus: "working" } });
+    first.sheet.remove();
+    await Promise.resolve();
+    const menus = document.body.querySelectorAll(".row-menu");
+    assert.strictEqual(menus.length, 1);
+    assert.ok(menus[0].querySelector("[data-icon='example']").disabled, "the new entries");
+    assert.strictEqual(sectionNamed(second, de.terms).rows[0].querySelector("[data-icon='ellipsis']").getAttribute("aria-expanded"), "true");
+    closeRowMenu();
+    second.sheet.remove();
+  } finally {
+    delete globalThis.TRIGLOSA_SYSTEM;
+  }
+});
+
+test("on a phone a dictionary entry keeps its buttons beside its word, with no menu", () => {
+  globalThis.TRIGLOSA_SYSTEM = "ios";
+  try {
+    const tools = { ...TOOLS, speak: () => {}, canSpeak: () => true, card: () => {}, cardFor: () => true };
+    const drawn = draw(reading({ short: true, panels: [
+      { code: "es", name: "Spanisch", status: "ready", text: "acuerdo" },
+      { code: "de", name: "Deutsch", status: "alternatives", alternatives: [{ text: "Abkommen" }] },
+    ], verbs: null, words: null }), SETTINGS, { tools });
+    const line = drawn.sheet.querySelector(".box.rows.entries .row");
+    assert.ok(line && !line.classList.contains("with-menu"));
+    assert.ok(!line.querySelector("[data-icon='ellipsis']"));
+  } finally {
+    delete globalThis.TRIGLOSA_SYSTEM;
+  }
+});
+
+test("a word whose card is being learned shows it on its card button", () => {
+  const asked = [];
+  const tools = { ...TOOLS, card: () => {}, cardFor: () => true, words: {
+    hidden: () => false,
+    hide: () => {},
+    carded: (language, words) => { asked.push([language, words]); return words.includes("acuerdo"); },
+  } };
+  const state = reading({ words: [
+    { text: "acuerdo", meaning: "Abkommen", note: "Vertragsrecht.", spot: "acuerdo" },
+    { text: "tribunales", meaning: "Gericht", note: "Justiz.", spot: "tribunales", headword: "tribunal" },
+  ] });
+  const rows = sectionNamed(draw(state, SETTINGS, { tools }), de.terms).rows;
+  const [carded, plain] = rows.map((row) => row.querySelector("button[data-icon='card'], button[data-icon='vocabulary']"));
+  assert.strictEqual(carded.getAttribute("aria-pressed"), "true");
+  assert.strictEqual(carded.dataset.icon, "vocabulary", "kept, the card lies in the stack (author 2026-11-23)");
+  assert.strictEqual(plain.dataset.icon, "card");
+  assert.strictEqual(carded.getAttribute("aria-label"), de.openInVocabulary);
+  assert.strictEqual(plain.getAttribute("aria-pressed"), null);
+  assert.strictEqual(plain.getAttribute("aria-label"), de.card);
+  assert.deepStrictEqual(asked[0], ["es", ["acuerdo", undefined, undefined]]);
+  /* A form never met asks by its headword too (author 2026-11-19). */
+  assert.deepStrictEqual(asked[1], ["es", ["tribunales", undefined, "tribunal"]]);
+});
+
+test("the card button's press looks for the card by the words its look was asked about", () => {
+  const pressed = [];
+  const tools = { ...TOOLS, card: (card, by) => pressed.push(by), cardFor: () => true, words: {
+    hidden: () => false, hide: () => {}, carded: (language, words) => words.includes("tribunal"),
+  } };
+  const state = reading({ words: [{ text: "tribunales", meaning: "Gericht", note: "Justiz.", spot: "tribunales", headword: "tribunal" }] });
+  const row = sectionNamed(draw(state, SETTINGS, { tools }), de.terms).rows[0];
+  row.querySelector("button[data-icon='vocabulary']").click();
+  assert.deepStrictEqual(pressed, [{ language: "es", words: ["tribunales", undefined, "tribunal"] }]);
+});
+
+test("the card button asks with the class the reading named (author 2026-12-06)", () => {
+  const asked = [];
+  const pressed = [];
+  const tools = { ...TOOLS, card: (card, by) => pressed.push(by), cardFor: () => true, words: {
+    hidden: () => false, hide: () => {}, carded: (language, words, kind) => { asked.push(kind); return false; },
+  } };
+  const state = reading({ words: [{ text: "medio", meaning: "Mittel", note: "Weg.", spot: "medio",
+                                    wordClass: { kind: "noun", number: "singular", gender: "masculine" } }] });
+  const row = sectionNamed(draw(state, SETTINGS, { tools }), de.terms).rows[0];
+  row.querySelector("button[data-icon='card']").click();
+  assert.deepStrictEqual(asked, ["noun"]);
+  assert.strictEqual(pressed[0].kind, "noun");
+});
+
+test("a hidden term with its card kept has only its eye pressed (author 2026-11-23)", () => {
+  const tools = { ...TOOLS, card: () => {}, cardFor: () => true, words: {
+    hidden: () => true, hide: () => {}, carded: () => true } };
+  const state = reading({ words: [{ text: "acuerdo", meaning: "Abkommen", note: "Vertragsrecht.", spot: "acuerdo" }] });
+  const row = sectionNamed(draw(state, SETTINGS, { tools }), de.terms).rows[0];
+  assert.strictEqual(row.querySelector("button[data-icon='hide']").getAttribute("aria-pressed"), "true");
+  const card = row.querySelector("button[data-icon='vocabulary']");
+  assert.strictEqual(card.getAttribute("aria-label"), de.openInVocabulary);
+  assert.strictEqual(card.getAttribute("aria-pressed"), null);
+});
+
+test("a row's examples go onto its card", async () => {
+  const { withRowExamples } = await import("../../src/ui/reading-view.js");
+  const card = withRowExamples({ term: "a" }, { examples: [{ kind: "x", sentence: "One.", translation: "Eins." }] });
+  assert.deepStrictEqual(card.examples, [{ text: "One.", translation: "Eins." }]);
+  assert.deepStrictEqual(withRowExamples({ term: "a" }, null), { term: "a" });
+});
+
+test("a term that is no verb shows no base form, but its card and hiding start there", () => {
+  const made = [];
+  const hidden = [];
+  const tools = { ...TOOLS, card: (card) => made.push(card), cardFor: () => true, words: {
+    hidden: () => false,
+    hide: (language, word) => hidden.push(word),
+    carded: () => false,
+  } };
+  const state = reading({ words: [
+    { text: "sucias", meaning: "schmutzig", note: "Nicht sauber.", spot: "sucias", headword: "sucio" },
+    { text: "la casa", meaning: "Haus", note: "Gebäude.", spot: "la casa", headword: "casa" },
+    { text: "corrieron", meaning: "rennen, laufen", note: "Schnell gehen.", spot: "corrieron",
+      verb: { infinitive: "correr", form: "corrieron" } },
+  ] });
+  const rows = sectionNamed(draw(state, SETTINGS, { tools }), de.terms).rows;
+  assert.strictEqual(rows[0].querySelector(".base"), null, "only a verb shows its base form");
+  assert.strictEqual(rows[1].querySelector(".base"), null);
+  rows[0].querySelector("button[data-icon='card']").click();
+  assert.deepStrictEqual([made[0].term, made[0].seen, made[0].base], ["sucio", "sucias", "sucio"]);
+  rows[0].querySelector("button[data-icon='hide']").click();
+  assert.deepStrictEqual(hidden[0], { word: "sucio", seen: "sucias", meaning: "schmutzig", base: "sucio", verb: false });
+  /* A verb's row says it is one: its meanings, infinitives, are kept whole. */
+  rows[2].querySelector("button[data-icon='hide']").click();
+  assert.deepStrictEqual(hidden[1], { word: "correr", seen: "corrieron", meaning: "rennen, laufen", base: "correr", verb: true });
+});
+
+/* ---- the upper box opens for writing where it is clicked beside its text ---- */
+
+function drawnForWriting() {
+  const sheet = document.createElement("div");
+  document.body.append(sheet);
+  let opened = 0;
+  renderReading(sheet, reading(), {
+    settings: SETTINGS,
+    tools: TOOLS,
+    edit: { editing: false, draft: "", onDraft() {}, onEdit() { opened += 1; }, onTranslate() {} },
+    onPick() {},
+  });
+  const box = sheet.querySelector('.words[data-panel="0"]');
+  return { sheet, box, opened: () => opened };
+}
+
+test("the original has no pencil: a click beside its text opens it, a word keeps its lookup", () => {
+  /* author 2026-11-25: the field is clicked into, as every field is. */
+  const { sheet, box, opened } = drawnForWriting();
+  try {
+    assert.strictEqual(sheet.querySelector('[data-icon="edit"]'), null);
+    assert.ok(box.classList.contains("writes-on-blank"));
+    const click = (target) => {
+      target.dispatchEvent(new dom.window.MouseEvent("mousedown", { bubbles: true, button: 0, clientX: 500, clientY: 500 }));
+      target.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, button: 0, clientX: 500, clientY: 500 }));
+    };
+    click(box.querySelector(".w"));
+    assert.strictEqual(opened(), 0, "a word is looked up, not written in");
+    click(box);
+    assert.strictEqual(opened(), 1);
+    /* Pressed on a word and let go beside the text: a drag, no click. */
+    box.querySelector(".w").dispatchEvent(new dom.window.MouseEvent("mousedown", { bubbles: true, button: 0, clientX: 500, clientY: 500 }));
+    box.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, button: 0, clientX: 500, clientY: 500 }));
+    assert.strictEqual(opened(), 1);
+  } finally {
+    sheet.remove();
+  }
+});
+
+test("on a phone a tap beside the text of the upper box keeps its click, which opens it; a word tapped does not", () => {
+  /* The click, as a button's: a field focused from the touch's own end
+     left the keyboard down now and then (author 2026-11-25). */
+  globalThis.TRIGLOSA_SYSTEM = "ios";
+  const { sheet, box, opened } = drawnForWriting();
+  try {
+    const tap = (target) => {
+      const start = new dom.window.Event("touchstart", { bubbles: true, cancelable: true });
+      Object.defineProperty(start, "touches", { value: [{ clientX: 500, clientY: 500, target }] });
+      target.dispatchEvent(start);
+      const end = new dom.window.Event("touchend", { bubbles: true, cancelable: true });
+      Object.defineProperty(end, "touches", { value: [] });
+      target.dispatchEvent(end);
+      if (end.defaultPrevented) return;
+      target.dispatchEvent(new dom.window.MouseEvent("mousedown", { bubbles: true, button: 0, clientX: 500, clientY: 500 }));
+      target.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, button: 0, clientX: 500, clientY: 500 }));
+    };
+    tap(box.querySelector(".w"));
+    assert.strictEqual(opened(), 0, "a word is marked");
+    tap(box);
+    assert.strictEqual(opened(), 1);
+  } finally {
+    delete globalThis.TRIGLOSA_SYSTEM;
+    sheet.remove();
+  }
+});
+
+test("a looked-up word being written keeps the room of the buttons it has while read, so its text wraps the same", () => {
+  const field = (state) => {
+    const sheet = document.createElement("div");
+    renderReading(sheet, state, {
+      settings: SETTINGS,
+      tools: TOOLS,
+      edit: { editing: true, draft: state.panels[0].text, onDraft() {}, onEdit() {}, onTranslate() {} },
+      onPick() {},
+    });
+    return sheet.querySelector("#draft").closest(".frame");
+  };
+  assert.ok(field(reading({ short: true })).classList.contains("room-for-more"), "a word has its card button besides copy");
+  assert.ok(!field(reading()).classList.contains("room-for-more"), "a text has only the copy button");
 });

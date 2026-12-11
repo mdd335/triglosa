@@ -124,7 +124,8 @@ for (const code of ["de", "en"]) {
     assert.strictEqual(help.nextElementSibling.textContent, `${text.modelQuestion} ${text.modelWays}`, "then the question the ways answer");
     assert.ok(!help.open, "shut until opened");
     assert.deepStrictEqual([...help.querySelectorAll(".hint")].map((node) => node.textContent.endsWith(text.setupChatbot)),
-      [false, true], "the chatbot in a paragraph of its own, after the README");
+      [false, false, true], "the chatbot in a paragraph of its own, after the README");
+    assert.strictEqual(help.querySelector(".hint").textContent, text.setupKinds, "first the kinds of model and what each is good at");
     assert.strictEqual(help.querySelector("button").textContent, text.setupPromptCopy, "the prompt inside the fold");
   });
 

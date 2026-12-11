@@ -241,3 +241,25 @@ export function inAnotherLanguage(text, verdicts, { target, languages }) {
   return (languages || []).some((code) => code !== target
     && strangers.every((word) => knows(of(word)[code], code, word)));
 }
+
+/* Whether a card's word or meaning is plainly written in another language
+   than its side's (author 2026-11-19): asked of the dictionaries alone,
+   never of a model, and said only where they are sure — the side's own
+   language does not know it, and exactly one other of the languages
+   concerned knows every word of it (`wordLanguage`). A word known in
+   both, or a dictionary missing, says nothing: rather too seldom than too
+   often. `{ side, language, swap }`: which side ("word", "meaning", or
+   "both" where the two stand swapped), the language it looks like, and
+   whether swapping the two would mend it. Null where nothing is wrong. */
+export function cardSlip({ term = "", meaning = "", termLanguage, meaningLanguage, languages = [] }, verdicts) {
+  if (!termLanguage || !meaningLanguage || termLanguage === meaningLanguage) return null;
+  const others = [...new Set([termLanguage, meaningLanguage, ...languages])];
+  const of = (text, source) => (spellingWords(text).length ? wordLanguage(text, verdicts, { source, languages: others }) || "" : "");
+  const word = of(term, termLanguage);
+  const said = of(meaning, meaningLanguage);
+  if (word === meaningLanguage && said === termLanguage) return { side: "both", language: word, swap: true };
+  if (word === meaningLanguage) return { side: "word", language: word, swap: !spellingWords(meaning).length };
+  if (said === termLanguage) return { side: "meaning", language: said, swap: !spellingWords(term).length };
+  if (word) return { side: "word", language: word, swap: false };
+  return null;
+}

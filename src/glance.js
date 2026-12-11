@@ -5,30 +5,111 @@
    reading asks for has come back — see run.js — and looked up on hover
    without asking anything. Pure: no DOM and no model. */
 
-import { isWordChar, toSentences } from "./text.js";
+import { isWordChar } from "./text.js";
+import { sentencesOf } from "./sentence.js";
 
-/* Where each sentence stands in both texts. Pairs only where both have the
-   same number of sentences, which is what makes pairing them by place safe;
-   otherwise the two texts are one pair, and the question is asked about the
-   whole of them. */
-export function glancePairs(text, translation) {
-  const within = (whole, pieces) => {
-    const out = [];
-    let from = 0;
-    for (const piece of pieces) {
-      const at = whole.indexOf(piece, from);
-      if (at === -1) return null;
-      out.push({ start: at, end: at + piece.length });
-      from = at + piece.length;
-    }
-    return out;
-  };
-  const source = within(text, toSentences(text));
-  const target = within(translation, toSentences(translation));
-  if (source && target && source.length && source.length === target.length) {
-    return source.map((range, i) => ({ ...range, to: target[i] }));
+/* Where each sentence stands in a text, or null where a piece cannot be found
+   back in it. */
+function sentenceRanges(whole) {
+  const out = [];
+  let from = 0;
+  for (const piece of sentencesOf(whole)) {
+    const at = whole.indexOf(piece, from);
+    if (at === -1) return null;
+    out.push({ start: at, end: at + piece.length });
+    from = at + piece.length;
   }
-  return [{ start: 0, end: text.length, to: { start: 0, end: translation.length } }];
+  return out;
+}
+
+/* Which sentences of a text and of its translation belong together, as the
+   indices on both sides where a group ends (the last one each side's
+   count). A translation often cuts in other places than the text it came
+   from — a semicolon that became a full stop, a sentence split in two — so the two sides are paired by length, the way a sentence
+   aligner pairs them (Gale and Church): one with one, one with two, two
+   with one, two with two, one with three, three with one, each weighed by
+   how likely it is and by how far its lengths stray from the texts'
+   overall ratio. Characters rather than words, so that a script without
+   spaces is measured alike; the ratio between the two texts takes care of
+   the difference between scripts. Null where nothing fits (one side with
+   more than three times the other's sentences). */
+const SHAPES = [[1, 1, 0.89], [1, 2, 0.089], [2, 1, 0.089], [2, 2, 0.011], [1, 3, 0.005], [3, 1, 0.005]];
+const SPREAD = 6.8;
+
+function groupCuts(sourceLengths, targetLengths) {
+  const n = sourceLengths.length;
+  const m = targetLengths.length;
+  const ratio = targetLengths.reduce((a, b) => a + b, 0) / Math.max(1, sourceLengths.reduce((a, b) => a + b, 0));
+  /* The chance of a standard normal value at least this far out on either
+     side (Abramowitz and Stegun 26.2.17). */
+  const tail = (z) => {
+    const t = 1 / (1 + 0.2316419 * z);
+    const p = t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+    return 2 * Math.exp(-z * z / 2) / Math.sqrt(2 * Math.PI) * p;
+  };
+  const sum = (lengths, from, count) => lengths.slice(from, from + count).reduce((a, b) => a + b, 0);
+  const cost = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(Infinity));
+  const back = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(null));
+  cost[0][0] = 0;
+  for (let i = 0; i <= n; i++) {
+    for (let j = 0; j <= m; j++) {
+      if (cost[i][j] === Infinity) continue;
+      for (const [x, y, prior] of SHAPES) {
+        if (i + x > n || j + y > m) continue;
+        const a = sum(sourceLengths, i, x);
+        const b = sum(targetLengths, j, y);
+        const mean = (a + b / ratio) / 2;
+        const z = Math.abs((b - a * ratio) / Math.sqrt(Math.max(1, mean) * SPREAD * ratio));
+        const step = -Math.log(prior) - Math.log(Math.max(1e-12, tail(z)));
+        if (cost[i][j] + step < cost[i + x][j + y]) {
+          cost[i + x][j + y] = cost[i][j] + step;
+          back[i + x][j + y] = [i, j];
+        }
+      }
+    }
+  }
+  if (cost[n][m] === Infinity) return null;
+  const cuts = [];
+  for (let at = [n, m]; at[0] > 0; at = back[at[0]][at[1]]) cuts.unshift(at);
+  return cuts;
+}
+
+/* Where each group of sentences stands in the original and in each of its
+   translations: `to` in the first, `second` in the second. Every
+   translation is grouped with the original on its own, and the groups kept
+   are those all of them agree on — a sentence the one translation joined
+   to the next is joined in the other too, so no translation is left out.
+   Where nothing can be paired, the texts are one group, and the question is
+   asked about the whole of them. */
+export function glanceGroups(text, translations) {
+  const whole = [{ start: 0, end: text.length, to: { start: 0, end: translations[0].length },
+    ...(translations.length > 1 ? { second: { start: 0, end: translations[1].length } } : {}) }];
+  const source = sentenceRanges(text);
+  const targets = translations.map(sentenceRanges);
+  if (!source?.length || targets.some((ranges) => !ranges?.length)) return whole;
+  const length = (range) => range.end - range.start;
+  const cutsOf = targets.map((ranges) => groupCuts(source.map(length), ranges.map(length)));
+  if (cutsOf.some((cuts) => !cuts)) return whole;
+  /* The ends in the text that every translation also ends a group at. */
+  const ends = cutsOf.map((cuts) => new Map(cuts.map(([i, j]) => [i, j])));
+  const kept = cutsOf[0].map(([i]) => i).filter((i) => ends.every((map) => map.has(i)));
+  let from = 0;
+  const fromTarget = translations.map(() => 0);
+  return kept.map((upTo) => {
+    const [to, second] = targets.map((ranges, index) => {
+      const range = { start: ranges[fromTarget[index]].start, end: ranges[ends[index].get(upTo) - 1].end };
+      fromTarget[index] = ends[index].get(upTo);
+      return range;
+    });
+    const group = { start: source[from].start, end: source[upTo - 1].end, to, ...(second ? { second } : {}) };
+    from = upTo;
+    return group;
+  });
+}
+
+/* Where each group of sentences stands in both texts: see glanceGroups. */
+export function glancePairs(text, translation) {
+  return glanceGroups(text, [translation]);
 }
 
 /* The units of one answer moved from sentence positions to text positions.

@@ -17,7 +17,7 @@ export function fragmentsForPanel(state, index) {
      word says nothing a line under none would not (author 2026-11-05), as
      a lookup's term that names the looked-up words is not marked either.
      Left out, it keeps its place in the list and its row its colour. */
-  const whole = (word) => !state.short && !!state.text && namesTheLookup(word.text, state.text, state.panels?.[0]?.code);
+  const whole = (word) => wholeText(state, word);
 
   if (index === 0) {
     /* A lookup's term is marked only where it differs from the words
@@ -42,6 +42,12 @@ export function fragmentsForPanel(state, index) {
       verbs: state.verbAlign?.near?.[column] || [],
     },
   };
+}
+
+/* A longer text's term that is the whole text: marked nowhere, its row's
+   word included (author 2026-11-25), as a lookup's that names the words. */
+export function wholeText(state, word) {
+  return !state.short && !!state.text && namesTheLookup(word.text, state.text, state.panels?.[0]?.code);
 }
 
 /* Is a lookup's term more, or less, than the looked-up words? Then it has

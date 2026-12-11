@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert";
-import { POINTER_SENTENCE_MAX, SENTENCE_MAX, runsTogether, selectionSpan, sentenceAfter, sentenceAround, sentenceSpan, sentenceUnder, sentencesOf } from "../../src/sentence.js";
+import { readFileSync } from "node:fs";
+import { MOST_CHARACTERS, WHOLE_SENTENCE_MAX, SENTENCE_MAX, beginningOf, selectionSpan, sentenceAfter, sentenceAround, sentenceSpan, sentencesOf } from "../../src/sentence.js";
 
 const cut = (text, word, at = text.indexOf(word)) => {
   const found = sentenceAround(text, word, at);
@@ -76,30 +77,19 @@ test("a dash standing alone ends a clause", () => {
   assert.strictEqual(cut(text, "b3").split(" ")[0], "b0");
 });
 
-test("the sentence under the pointer is the whole sentence, up to its own bound", () => {
+test("a sentence read as a text of its own is whole, up to its own bound", () => {
   const text = "Vorher. " + Array.from({ length: 45 }, (_, i) => `W${i}`).join(" ") + ", und das war alles. Danach.";
   const at = text.indexOf("W20");
-  const span = sentenceSpan(text, at, 3, POINTER_SENTENCE_MAX);
+  const span = sentenceSpan(text, at, 3, WHOLE_SENTENCE_MAX);
   assert.strictEqual(text.slice(span.start, span.end).split(" ").length, 49);
   assert.ok(text.slice(span.start, span.end).startsWith("W0 "));
   assert.ok(text.slice(span.start, span.end).endsWith("alles."));
 });
 
-test("the sentence under the pointer says where it stands in the text around the word", () => {
-  const around = { text: "Der Hafen lag still. Die Möwen kreisten, und niemand wusste Bescheid. Dann kam Wind.", at: 25 };
-  const found = sentenceUnder(around, 5);
-  assert.strictEqual(found.text, "Die Möwen kreisten, und niemand wusste Bescheid.");
-  assert.strictEqual(around.text.slice(found.start, found.end), found.text);
-  assert.strictEqual(sentenceUnder(null, 3), null);
-});
-
-test("a sentence of two words is whole, under the pointer and around a looked-up word", () => {
+test("a sentence of two words is whole around a looked-up word", () => {
   const text = "The measure passed by the narrowest possible margin. Nobody celebrated.";
   for (const word of ["Nobody", "celebrated"]) {
     const at = text.lastIndexOf(word);
-    const under = sentenceUnder({ text, at }, word.length);
-    assert.strictEqual(under.text, "Nobody celebrated.", `under the pointer on ${word}`);
-    assert.strictEqual(text.slice(under.start, under.end), "Nobody celebrated.");
     const around = sentenceAround(text, word, at);
     assert.strictEqual(around.text, "Nobody celebrated.", `along with ${word}`);
     assert.strictEqual(around.text.slice(around.start, around.end), word);
@@ -111,10 +101,10 @@ test("a line broken inside a word ends nothing, and the word is joined with its 
   const found = sentenceAround(text, "zur", text.indexOf("zur"));
   assert.strictEqual(found.text, "Wer dann mit dem Fahr-rad zur Arbeit fährt, muss warten.");
   assert.strictEqual(found.text.slice(found.start, found.end), "zur");
-  const under = sentenceUnder({ text, at: text.indexOf("Arbeit") }, 6);
-  assert.strictEqual(under.text, "Wer dann mit dem Fahr-rad zur Arbeit fährt, muss warten.");
-  assert.strictEqual(under.start, 0);
-  assert.strictEqual(under.end, text.indexOf(" Danach"), "its place is where it stands in the text read");
+  const next = sentenceAfter({ text: `Vorher. ${text}`, cut: false }, 7);
+  assert.strictEqual(next.text, "Wer dann mit dem Fahr-rad zur Arbeit fährt, muss warten.");
+  assert.strictEqual(next.start, 8);
+  assert.strictEqual(next.end, 8 + text.indexOf(" Danach"), "its place is where it stands in the text read");
   assert.strictEqual(cut("Nord- und Südkorea\nDie Grenze ist dicht.", "Grenze"), "Die Grenze ist dicht.",
     "a hyphen before a space is no broken word");
 });
@@ -170,17 +160,15 @@ test("a unit the shell took out of the text keeps its place and is dropped from 
   const text = "Antes. Hay un parámetro nuevo, rho (⁠ρ⁠⁠). La de la izquierda tiene el mínimo en ⁠x=1⁠⁠ y la otra no.";
   assert.strictEqual(cut(text, "parámetro"), "Hay un parámetro nuevo, rho (ρ).");
   assert.strictEqual(cut(text, "otra"), "La de la izquierda tiene el mínimo en x=1 y la otra no.");
-  const at = text.indexOf("otra");
-  const under = sentenceUnder({ text, at }, 4);
-  assert.strictEqual(under.text, "La de la izquierda tiene el mínimo en x=1 y la otra no.");
-  assert.strictEqual(text.slice(under.start, under.end).replaceAll("⁠", ""), under.text);
+  const next = sentenceAfter({ text, cut: false }, text.indexOf(" La de"));
+  assert.strictEqual(next.text, "La de la izquierda tiene el mínimo en x=1 y la otra no.");
+  assert.strictEqual(text.slice(next.start, next.end).replaceAll("⁠", ""), next.text);
 });
 
 test("the sentence after one is the next whole one, one at a time", () => {
   const text = "Der Hafen lag still. Die Möwen kreisten über den Kais.[3] Dann kam der Wind.";
   const around = { text, at: 4, cut: false };
-  const first = sentenceUnder(around, 5);
-  const second = sentenceAfter(around, first.end);
+  const second = sentenceAfter(around, "Der Hafen lag still.".length);
   assert.strictEqual(second.text, "Die Möwen kreisten über den Kais.[3]");
   assert.strictEqual(text.slice(second.start, second.end), second.text);
   const third = sentenceAfter(around, second.end);
@@ -256,7 +244,7 @@ test("a word a PDF broke with a space after its hyphen is joined, a suspended hy
   /* The word looked up keeps its place in the joined sentence. */
   const found = sentenceAround("It obtains re- sults on eleven tasks.", "eleven", 21);
   assert.strictEqual(found.text.slice(found.start, found.end), "eleven");
-  assert.strictEqual(sentenceUnder({ text: "BERT is designed to pre- train deep models. Next.", at: 0 }, 4).text, "BERT is designed to pre-train deep models.");
+  assert.strictEqual(whole("BERT is designed to pre- train deep models. Next.", "BERT"), "BERT is designed to pre-train deep models.");
 });
 
 test("a paragraph's end is one however the program writes it", () => {
@@ -278,33 +266,12 @@ test("a quotation mark after a stop and a space opens the next sentence", () => 
 test("a list's mark in front of a line stays behind", () => {
   const list = "Orden del día:\n• Aprobación del acta anterior\n- Ruegos y preguntas";
   assert.strictEqual(sentenceAround(list, "acta", 20).text, "Aprobación del acta anterior");
-  assert.strictEqual(sentenceUnder({ text: list, at: list.indexOf("Ruegos") }, 6).text, "Ruegos y preguntas");
+  assert.strictEqual(sentenceAround(list, "Ruegos", list.indexOf("Ruegos")).text, "Ruegos y preguntas");
   assert.strictEqual(sentenceAfter({ text: list, cut: false }, list.indexOf("\n")).text, "Aprobación del acta anterior");
   /* A dash inside a sentence is the sentence's own. */
   assert.strictEqual(sentenceAround("Er kam – wie immer – zu spät.", "immer", 10).text, "Er kam – wie immer – zu spät.");
 });
 
-test("two blocks given as one text are told, an ordinary sentence is not", () => {
-  assert.strictEqual(runsTogether("It was thirteen.Un système hallucinant"), true);
-  assert.strictEqual(runsTogether("It was thirteen. Un système hallucinant"), false);
-  assert.strictEqual(runsTogether("See example.com or U.S.A. today"), false);
-
-  /* A search result in Chrome: its name, address and text as one. */
-  const result = "Data Basecamphttps://databasecamp.de › ki › lstmDas Ziel des LSTMs ist es, die Lücke zu füllen.";
-  assert.strictEqual(runsTogether(result), true);
-  assert.strictEqual(runsTogether("Data Basecamphttps://databasecamp.de › ki"), true, "an address glued to a name");
-  assert.strictEqual(runsTogether("databasecamp.de › ki › lstmDas Ziel ist es"), true, "a sentence glued to the line before");
-  assert.strictEqual(runsTogether("the last pageThe end came"), true);
-  /* A name with a capital inside starts no function word; an address after
-     a space is the sentence's own. */
-  for (const own of ["Er lernt JavaScript und PowerPoint.", "Sie schreibt auf WhatsApp oder YouTube.",
-    "Das neue iPhone ist da.", "Siehe https://example.org für mehr.", "Ein Treffen bei McDonald's."]) {
-    assert.strictEqual(runsTogether(own), false, own);
-  }
-});
-
-/* A paragraph cut into sentences for its check: a stop that shortens a word
-   cuts nothing. */
 test("a paragraph is cut into its sentences, not at its abbreviations", () => {
   assert.deepStrictEqual(sentencesOf("Er ist in Art. 107 Abs. 2 GG verankert. Seit 2020 gilt ein neues System. Die §§ 395 ff. StPO regeln das. Bayern zahlt am 3. Oktober."), [
     "Er ist in Art. 107 Abs. 2 GG verankert.",
@@ -314,4 +281,43 @@ test("a paragraph is cut into its sentences, not at its abbreviations", () => {
   ]);
   assert.deepStrictEqual(sentencesOf("它很大。它很老！"), ["它很大。", "它很老！"]);
   assert.deepStrictEqual(sentencesOf(""), []);
+});
+
+test("a text within the limit is read whole", () => {
+  assert.deepStrictEqual(beginningOf("Ein kurzer Satz. Noch einer."), { text: "Ein kurzer Satz. Noch einer.", cut: false });
+  const edge = "a".repeat(MOST_CHARACTERS);
+  assert.strictEqual(beginningOf(edge).cut, false);
+});
+
+test("a longer text is cut at a sentence end, by shape and never inside a sentence", () => {
+  const sentence = "Der Hafen lag still und die Möwen kreisten über den leeren Kais. ";
+  const text = sentence.repeat(Math.ceil(MOST_CHARACTERS / sentence.length) + 40);
+  const { text: first, cut } = beginningOf(text);
+  assert.strictEqual(cut, true);
+  assert.ok(first.length <= MOST_CHARACTERS && first.length > MOST_CHARACTERS - sentence.length);
+  assert.ok(first.endsWith("Kais."));
+  assert.ok(text.startsWith(first));
+});
+
+test("a stop that shortens a word is no place to cut", () => {
+  const text = `${"a".repeat(MOST_CHARACTERS - 30)} Er sprach mit Dr. Meier über Fig. 3 und mehr Text danach, der lang weitergeht.`;
+  const { text: first } = beginningOf(text);
+  assert.ok(!first.endsWith("Dr."));
+  assert.ok(!first.endsWith("Fig."));
+});
+
+test("a text with no sentence end is cut at a space, or at the limit where there is none", () => {
+  const words = "wort ".repeat(MOST_CHARACTERS / 4);
+  const { text: first, cut } = beginningOf(words);
+  assert.ok(cut && first.endsWith("wort") && first.length <= MOST_CHARACTERS);
+  const solid = beginningOf("字".repeat(MOST_CHARACTERS * 2));
+  assert.strictEqual(solid.text.length, MOST_CHARACTERS);
+  const pairs = beginningOf("😀".repeat(MOST_CHARACTERS));
+  assert.ok(pairs.cut && pairs.text.length % 2 === 0 && !/[\ud800-\udbff]$/.test(pairs.text));
+});
+
+test("the iPhone's share extension hands over one character more than the limit, so the app can say it cut", () => {
+  const swift = readFileSync(new URL("../../src-tauri/ios/Share/ShareViewController.swift", import.meta.url), "utf8");
+  assert.strictEqual(Number(swift.match(/mostCharacters = (\d+)/)[1]), MOST_CHARACTERS);
+  assert.match(swift, /prefix\(mostCharacters \+ 1\)/);
 });

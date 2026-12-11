@@ -23,7 +23,11 @@ mod dictionary;
 #[cfg(desktop)]
 mod highlight;
 #[cfg(desktop)]
+mod kept;
+#[cfg(desktop)]
 mod keyboard;
+#[cfg(desktop)]
+mod login;
 #[cfg(desktop)]
 mod ocr;
 #[cfg(desktop)]
@@ -33,6 +37,8 @@ mod pieces;
 #[cfg(desktop)]
 mod screen;
 mod spelling;
+#[cfg(desktop)]
+mod sync;
 #[cfg(desktop)]
 mod update;
 

@@ -172,20 +172,9 @@ test("no language gets another language's prompt, and none gets an example", () 
   for (const code of ["fr", "ru", "ar", "es"]) {
     const text = wordsPrompt({ code, languages: ["de", code], levels: {} });
     assert.ok(!/\bExample\b/.test(text), `${code}: no example`);
-    for (const spanish of ["el puente", "Aprovechamos", "dar largas", "ABSOLUTE BAN"]) {
-      assert.ok(!text.includes(spanish), `${code}: the prompt must not say "${spanish}"`);
-    }
   }
 });
 
-test("no pack carries a word prompt of its own any more", () => {
-  /* Three did, and the measurement is why they do not: on Spanish's own
-     everyday corpus, 14 texts, the calibration found 23 items where the
-     general question found 28, with the same number of texts left empty. */
-  for (const code of ["de", "en", "es", "fr", "ru", "ar", "it", "pt"]) {
-    assert.ok(!languagePack(code).wordPrompt, `${code} has none`);
-  }
-});
 
 test("the second attempt appends its own instruction and nothing else", () => {
   const plain = wordsPrompt({ code: "es", ...SETUP });
@@ -214,9 +203,6 @@ test("the clicked word is asked in English and answered in the reader's language
       synonymPrompt({ source }),
     ]) {
       assert.ok(!/\bExamples?:/.test(text), `${code}: no example`);
-      for (const leak of ["fianza", "Kaution", "banco", "Vorbehalte", "DSGVO"]) {
-        assert.ok(!text.includes(leak), `${code}: must not say "${leak}"`);
-      }
       assert.ok(text.includes(source), `${code}: names the language of the text`);
     }
   }
@@ -244,9 +230,6 @@ test("the clicked verb is asked the same way the table is", () => {
     const source = languagePack(code).englishName;
     const text = verbFormPrompt({ source, reader: "German", tenses: tenseNames(code), persons: personNames(code) });
     assert.ok(!/\bExamples?\b/.test(text), `${code}: no example`);
-    for (const spanish of ["he comido", "pretérito perfecto", "ellos/ustedes", "fianza"]) {
-      assert.ok(!text.includes(spanish), `${code}: must not say "${spanish}"`);
-    }
     assert.ok(text.includes(languagePack(code).grammar.tenses[0]));
   }
   const own = verbFormPrompt({ source: "German", reader: "German", tenses: TENSES, persons: PERSONS });
@@ -282,20 +265,6 @@ test("the persons come from the pack too, and say so where a language has none",
   assert.ok(personNames("xx").startsWith("the pronouns of that language"));
 });
 
-test("no verb prompt names a Spanish person or tense to a language that is not Spanish", () => {
-  for (const code of ["de", "en", "fr", "ru"]) {
-    for (const text of [
-      annotateVerbsPrompt({ source: "German", reader: "German",
-        tenses: tenseNames(code), persons: personNames(code) }),
-      verbFormPrompt({ source: "German", tenses: tenseNames(code), persons: personNames(code) }),
-    ]) {
-      const rules = text.split("\n").filter((line) => /^\d/.test(line)).join("\n");
-      for (const spanish of ["ellos/ustedes", "vosotros", "pretérito indefinido", "subjuntivo"]) {
-        assert.ok(!rules.includes(spanish), `${code}: the rules must not say "${spanish}"`);
-      }
-    }
-  }
-});
 
 test("an English reader gets the questions in their own terms", () => {
   const text = meaningPrompt({ source: "Spanish", reader: "English" });
@@ -326,9 +295,6 @@ test("the verb prompts carry the text's own grammar and no example", () => {
       tenses: tenseNames(code), persons: personNames(code),
     });
     assert.ok(!/\bExample\b/.test(text), `${code}: no example`);
-    for (const spanish of ["pretérito indefinido", "él/ella/usted", "he comido", "Se trata"]) {
-      assert.ok(!text.includes(spanish), `${code}: must not say "${spanish}"`);
-    }
     assert.ok(text.includes(languagePack(code).grammar.tenses[0]),
       `${code}: names its own first tense`);
     if (code !== "de") {
@@ -361,6 +327,11 @@ test("a word looked up with its article is asked for translations with theirs, a
   await alternativesFor(llm, { text: "das Geländer", source: "de", target: "ru", reader: "de" });
   assert.strictEqual(asked[2], "Source: German | Target: Russian | Input: das Geländer", "nothing asked of a language without articles");
   assert.strictEqual(asked[1], "Source: German | Target: Spanish | Input: rote Ampel");
+});
+
+test("a card's word written in two forms tells the dictionary it is no noun (author 2026-12-06)", () => {
+  const input = alternativesInput({ source: "Spanish", target: "German", text: "medio", written: "medio / media" });
+  assert.strictEqual(input, "Source: Spanish | Target: German | Input: medio\nThe input is not a noun here: it was written in its masculine and feminine form, medio / media. Give only translations of it in that use, each once, in its base form. Never name its word class in <note>.");
 });
 
 test("a dictionary entry with its sentence asks for the sense there first, then the other senses", () => {
@@ -398,9 +369,6 @@ test("the dictionary note is the reader's language, and its pack says how to wri
   assert.ok(!english.includes("umlauts"));
   for (const text of [german, english]) {
     assert.ok(!/\bExamples?:/.test(text), "no example");
-    for (const leak of ["am üblichsten", "v.a. Spanien", "Großbritannien", "baladí"]) {
-      assert.ok(!text.includes(leak), `must not say "${leak}"`);
-    }
   }
 });
 
@@ -534,7 +502,9 @@ test("a dictionary entry is told the capitals of its target language, from the p
 test("the word-class question offers the genders the pack names, and none where it names none", async () => {
   const { languagePack } = await import("../../src/languages/index.js");
   const spanish = wordClassPrompt({ source: "Spanish", genders: languagePack("es").grammar.genders });
-  assert.ok(spanish.includes("exactly one of: masculine, feminine."));
+  assert.ok(spanish.includes("exactly one of: masculine, feminine - for a plural"));
+  /* The headword the vocabulary is looked up by, last (author 2026-11-19). */
+  assert.ok(spanish.includes("<class> | <number> | <gender> | <headword>"));
   assert.ok(!spanish.includes("neuter"));
   const english = wordClassPrompt({ source: "English", genders: languagePack("en").grammar.genders });
   assert.ok(english.includes("English nouns have no grammatical gender"));

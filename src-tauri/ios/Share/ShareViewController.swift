@@ -23,7 +23,10 @@ import UniformTypeIdentifiers
 
 @objc(ShareViewController)
 final class ShareViewController: UIViewController {
-    /* Long enough for a page of text; an address of this length still opens. */
+    /* Long enough for a page of text; an address of this length still opens.
+       The app reads at most this many (`MOST_CHARACTERS` in sentence.js) and
+       says so when it is given more: one character more than that goes
+       along, so that it can tell the text was cut here. */
     private let mostCharacters = 20000
     /* A picture's lines carry their boxes, a few characters more a line. */
     private let mostLineCharacters = 40000
@@ -61,7 +64,7 @@ final class ShareViewController: UIViewController {
         Task { @MainActor in
             let text = await sharedText()
             if !text.isEmpty {
-                if let address = address("text", String(text.prefix(mostCharacters))) { open(address) }
+                if let address = address("text", String(text.prefix(mostCharacters + 1))) { open(address) }
             } else if let lines = await sharedPictureLines(), let address = address("lines", lines) {
                 open(address)
             }

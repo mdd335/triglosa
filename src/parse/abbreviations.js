@@ -68,6 +68,19 @@ export function initialsMatch(abbreviation, expansion) {
   return false;
 }
 
+/* A second opinion against a "NONE" from a weaker model: one word in
+   capitals whose meaning spells out its letters ("FDA" beside "Food and Drug
+   Administration") stays an abbreviation. Not where the meaning carries the
+   word itself, as a name's does ("LUNA", "Restaurant Luna"). */
+export function spellsOut(term, meaning) {
+  const word = String(term || "").trim();
+  if (!looksLikeAbbreviation(word) || /\s/.test(word)) return false;
+  const expansion = expansionPart(meaning);
+  const own = normalized(word).replace(/s$/, "");
+  if (!expansion || expansion.split(/[^\p{L}\p{N}]+/u).some((w) => normalized(w).startsWith(own))) return false;
+  return expansion.split(/[\s-]+/).length > 1 && initialsMatch(word, expansion);
+}
+
 const normalized = (x) =>
   stripDiacritics(String(x)).toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
@@ -109,17 +122,35 @@ export function normalizeAbbreviation(meaning, abbreviation) {
   return `${expansion} – ${rest}`;
 }
 
+const firstLine = (raw) =>
+  String(raw || "")
+    .split("\n")
+    .map((line) => stripQuotes(line))
+    .filter(Boolean)[0] || "";
+
+/* The model's word that the term is no abbreviation at all: a name, an
+   ordinary word or a slogan that is merely written in capitals. Capitals are
+   only why the question was asked; the model knows better than the shape
+   (LAC FLORES, a café, came out as "could stand for: name of a café").
+   The local model also says it as "NONE | NONE", or by giving the term
+   itself as the words behind its letters ("MAMIE | Oma"): letters that stand
+   for themselves stand for nothing. */
+export function deniesAbbreviation(raw, abbreviation = "") {
+  const first = stripQuotes(firstLine(raw).split("|")[0].split(/\s[–—-]\s/)[0]).trim();
+  if (/^none[.!]?$/i.test(first)) return true;
+  return Boolean(abbreviation) && normalized(first) !== "" && normalized(first) === normalized(abbreviation);
+}
+
 /* The answer to the abbreviation question. A bare dash means "cannot be
    placed", and that is a good answer — then what the meaning call delivered
-   stands. */
+   stands. NONE says it is no abbreviation, and leaves nothing either. */
 export function parseAbbreviation(raw, abbreviation) {
-  const line = String(raw || "")
-    .split("\n")
-    .map(stripQuotes)
-    .filter(Boolean)[0];
-  if (!line || /^[-–—]+$/.test(line.trim())) return "";
+  const line = firstLine(raw);
+  if (!line || /^[-–—]+$/.test(line.trim()) || deniesAbbreviation(line)) return "";
   const fields = line.split("|").map((x) => stripQuotes(x).trim());
-  const expansion = fields[0] || "";
+  /* "Reinforcement Learning from Visual Rewards -": the pipe left out, the
+     empty translation's dash still there. */
+  const expansion = (fields[0] || "").replace(/\s+[-–—]$/, "");
   const translated = (fields[1] || "").replace(/^[-–—]+$/, "").trim();
   if (!expansion || /^[-–—]+$/.test(expansion)) return "";
   return normalizeAbbreviation(translated ? `${expansion} – ${translated}` : expansion, abbreviation);
@@ -171,10 +202,6 @@ export function abbreviationParts(meaning, text, abbreviation, lang) {
     translation,
     text: (caveat ? `${caveat}: ` : "") + expansion + (translation ? ` – ${translation}` : ""),
   };
-}
-
-export function asGuess(meaning, text, abbreviation, lang) {
-  return abbreviationParts(meaning, text, abbreviation, lang).text;
 }
 
 /* A phrase is a term of art or an expression; it practically never has a

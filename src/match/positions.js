@@ -19,15 +19,6 @@ import {
 } from "../text.js";
 import { contentWordCount, isFunctionWord } from "../vocabulary.js";
 
-/* First occurrence at word boundaries, as a range. The same rule as
-   highlighting, it just returns the position instead of colouring. */
-export function rangeOf(fullText, fragment) {
-  const f = String(fragment || "").trim();
-  if (!fullText || !f || f === "-") return null;
-  const at = wordIndexOf(String(fullText).toLowerCase(), f.toLowerCase());
-  return at === -1 ? null : { start: at, end: at + f.length };
-}
-
 /* A Hangul block is a syllable of two or three letters, and a Korean word
    of two blocks is as long as a Latin one of six. Counted as three letters
    wherever a length is a bar. */

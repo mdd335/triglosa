@@ -6,10 +6,71 @@ use std::ffi::{c_char, c_void, CStr};
 
 use tauri::Emitter;
 
-use crate::{align, diagnostics, identify, keychain, model, settings, spelling};
+use tauri::Manager;
+
+use crate::{align, diagnostics, identify, journal, keychain, model, settings, spelling};
 
 #[link(name = "UIKit", kind = "framework")]
 extern "C" {}
+
+extern "C" {
+    static _dispatch_main_q: c_void;
+    fn dispatch_async_f(
+        queue: *const c_void,
+        context: *mut c_void,
+        work: extern "C" fn(*mut c_void),
+    );
+}
+
+/* Whether the main thread, which answers every touch, is held up: a thread
+of its own asks it every two seconds to do nothing, and notes in the journal
+when it has not done so after five seconds of the app running, and when it
+was free again — the trace an app that "reacts to nothing" leaves (author
+2026-12-06, after hangs on the first opening of a morning). Time the app
+spent frozen in the background is not counted: a step of the watch that took
+far longer than asked for is such time. */
+static ANSWERED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+extern "C" fn main_answers(asked: *mut c_void) {
+    ANSWERED.fetch_max(asked as u64, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn watch_main_thread() {
+    use std::time::{Duration, Instant};
+    const STEP: Duration = Duration::from_millis(500);
+    const HELD: Duration = Duration::from_secs(5);
+    let _ = std::thread::Builder::new()
+        .name("main thread watch".into())
+        .spawn(|| {
+            let mut asked: u64 = 0;
+            loop {
+                asked += 1;
+                unsafe { dispatch_async_f(&_dispatch_main_q, asked as *mut c_void, main_answers) };
+                let mut running = Duration::ZERO;
+                let mut said = false;
+                let mut last = Instant::now();
+                while ANSWERED.load(std::sync::atomic::Ordering::SeqCst) < asked {
+                    std::thread::sleep(STEP);
+                    let step = last.elapsed();
+                    last = Instant::now();
+                    if step < STEP * 3 {
+                        running += step;
+                    }
+                    if running >= HELD && !said {
+                        journal::note("main thread held up for 5 s");
+                        said = true;
+                    }
+                }
+                if said {
+                    journal::note(&format!(
+                        "main thread free again after {} s",
+                        running.as_secs()
+                    ));
+                }
+                std::thread::sleep(STEP * 4);
+            }
+        });
+}
 
 #[link(name = "objc")]
 extern "C" {
@@ -292,6 +353,7 @@ extern "C" fn scene_connecting(
 ) {
     unsafe {
         keep_addresses(options);
+        tell_reminders(options);
         let original: extern "C" fn(
             *mut c_void,
             *const c_void,
@@ -301,6 +363,24 @@ extern "C" fn scene_connecting(
         ) = std::mem::transmute(CONNECTING.load(std::sync::atomic::Ordering::SeqCst));
         original(delegate, name, scene, session, options);
     }
+}
+
+/* The vocabulary's reminders (ios/Reminders.swift) told of the scene
+connecting: from then on they hear a reminder tapped while the app runs,
+and one tapped to start it is among the options. */
+unsafe fn tell_reminders(options: *mut c_void) {
+    let class = objc_getClass(c"TriglosaReminders".as_ptr());
+    if class.is_null() {
+        return;
+    }
+    let send = objc_msgSend as *const ();
+    let connecting: extern "C" fn(*mut c_void, *const c_void, *mut c_void) =
+        std::mem::transmute(send);
+    connecting(
+        class,
+        sel_registerName(c"sceneConnecting:".as_ptr()),
+        options,
+    );
 }
 
 /* The addresses among a connecting scene's options, kept as `Opened` keeps
@@ -372,6 +452,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             settings::read_settings,
             settings::write_settings,
+            settings::read_state,
+            settings::write_state,
             keychain::read_api_key,
             keychain::write_api_key,
             model::model_request,
@@ -388,7 +470,27 @@ pub fn run() {
             take_opened,
             align::aligner_ready,
             align::align_words,
+            journal::note_journal,
         ])
+        .setup(|app| {
+            if let Ok(folder) = app.path().app_log_dir() {
+                journal::open(folder);
+            }
+            journal::note(&format!(
+                "started {} on ios {}",
+                app.package_info().version,
+                std::env::consts::ARCH
+            ));
+            watch_main_thread();
+            Ok(())
+        })
+        /* iOS may end the page's own process while the app waits in the
+        background; the page is loaded again, as the library would, and the
+        journal says so. */
+        .on_web_content_process_terminate(|webview| {
+            journal::note("the page's process ended; the page is loaded again");
+            let _ = webview.reload();
+        })
         .build(tauri::generate_context!())
         .expect("the app could not be built");
     /* The library's delegates exist once the app is built, and no scene
@@ -399,6 +501,15 @@ pub fn run() {
     app.run(|app, event| match event {
         tauri::RunEvent::Opened { urls } => {
             for url in urls {
+                /* What the address asks for, never what it carries. */
+                let asks: String = url
+                    .host_str()
+                    .unwrap_or("")
+                    .chars()
+                    .filter(char::is_ascii_alphabetic)
+                    .take(12)
+                    .collect();
+                journal::note(&format!("opened by an address ({asks})"));
                 /* Anki's way back is only heard; an address that
                 brings a text is kept for the page to take. */
                 if !url.as_str().starts_with("triglosa://anki/") {

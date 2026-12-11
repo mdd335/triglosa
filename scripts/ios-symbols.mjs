@@ -1,10 +1,11 @@
 /* The Control Center's symbols (author 2026-11-06): Triglosa's own, filled
    and in two tones as the system's own controls are, or in one where the
    control draws only one. Open Triglosa is the app's mark, a book with lines
-   of text on its pages as on the app's icon; the others are the book (a
-   reading) or the app's card (a card), each with a badge at the bottom
+   of text on its pages as on the app's icon; the others are the
+   translation's three rows as the app's bar has them (a reading, author
+   2026-11-25) or the app's card (a card), each with a badge at the bottom
    right — a plus for something new, the app's clipboard for what was
-   copied — and a photograph's text the book in the four corners of the
+   copied — and a photograph's text the rows in the four corners of the
    system's own scanning symbols (author 2026-11-13).
 
    A template holds filled shapes only, so the strokes are outlined, and the
@@ -40,11 +41,9 @@ const SIDE = 12;
 
 /* The menu bar's mark, an open book, as it stands in its own file, put on
    the square: its outline filled, its spine a gap, lines of text of several
-   lengths on each page as the app's icon has them. Alone the book is bright
-   and its lines in the lighter tone; under a badge, as the system's own
-   badged symbols are, the book is the lighter and its lines bright, and the
-   right page's lines stop short of the badge. */
-function book({ badged = false, fit = 0.8 } = {}) {
+   lengths on each page as the app's icon has them: the book bright, its
+   lines in the lighter tone. */
+function book({ fit = 0.8 } = {}) {
   const svg = readFileSync(join(root, "src-tauri/icons/tray.svg"), "utf8");
   const outline = svg.match(/<path d="([^"]*Z)"/)[1];
   const place = (x, y) => [8 + (x - 12) * fit, 8 + (y - 12) * fit];
@@ -53,9 +52,7 @@ function book({ badged = false, fit = 0.8 } = {}) {
   const top = (x) => 5.3 + (x - 5.69) / 4.5;
   /* Left-aligned as text is, the longest in the middle of its page. */
   const left = [[4.7, 9.5, 3.4], [4.7, 8.9, 6.1], [4.7, 7.7, 8.8]];
-  const right = badged
-    ? [[14.5, 18.7, 3.4], [14.5, 18.1, 6.1], [14.5, 16.3, 8.8]]
-    : [[14.5, 18.7, 3.4], [14.5, 19.3, 6.1], [14.5, 17.5, 8.8]];
+  const right = [[14.5, 18.7, 3.4], [14.5, 19.3, 6.1], [14.5, 17.5, 8.8]];
   const lines = [
     ...left.map(([from, to, below]) => `M${from} ${top(from) + below}L${to} ${top(to) + below}`),
     ...right.map(([from, to, below]) => `M${from} ${top(24 - from) + below}L${to} ${top(24 - to) + below}`),
@@ -69,10 +66,20 @@ function book({ badged = false, fit = 0.8 } = {}) {
   ];
 }
 const BOOK_ALONE = [{}, { secondary: true, hiddenAlone: true }];
-const BOOK_BADGED = [{ secondary: true }, { hiddenAlone: true }];
-const BOOK_BADGE = { x: 15.3, y: 12.8, r: 4.6 };
 /* The badge's layer, outside the margins (template). */
 const BADGE = { badge: true };
+
+/* A translation as the app's bar draws it (icons.js, `reading`): three
+   rows, a chain down from the first on the left to the last on the right
+   (author 2026-11-25), one tone, in the card's line. */
+const ROWS = '<path d="M2.9 1.4H13.1a1.4 1.4 0 0 1 0 2.8H8.4Q7.8 4.2 7.54 4.74L6.72 6.44Q6.5 6.9 6.28 6.44L5.46 4.74Q5.2 4.2 4.6 4.2H2.9a1.4 1.4 0 0 1 0-2.8z"/>'
+  + '<path d="M8.9 6.6H13.1a1.4 1.4 0 0 1 0 2.8H11.4Q10.8 9.4 10.54 9.94L9.72 11.64Q9.5 12.1 9.28 11.64L8.46 9.94Q8.2 9.4 7.6 9.4H2.9a1.4 1.4 0 0 1 0-2.8H4.1"/>'
+  + '<path d="M11.9 11.8H13.1a1.4 1.4 0 0 1 0 2.8H2.9a1.4 1.4 0 0 1 0-2.8H7.1"/>';
+function rows({ fit = 0.9, width = 1.15 } = {}) {
+  const place = (x, y) => [8 + (x - 8) * fit, 8 + (y - 8) * fit];
+  return [{ layer: 0, op: "stroke", width, svg: ROWS, place }];
+}
+const ROWS_BADGE = { x: 15.2, y: 13.6, r: 4.6 };
 
 /* A flashcard as the app draws one: its outline, and a line across the
    middle between front and back, both one tone. Filled, or with the line
@@ -90,12 +97,12 @@ const CARD_BADGE = { x: 15.4, y: 13.6, r: 4.6 };
 /* The four corners of a frame round what is to be read, as the system's
    own scanning symbols (text, a code) have them, in the lighter tone
    (author 2026-11-13): the book is what is read. */
-function corners() {
+function corners(layer = 2) {
   const [low, high, arm, r] = [1, 15, 3.5, 1.8];
   const corner = (x, y, dx, dy) =>
     `M${x} ${y + dy * arm}V${y + dy * r}Q${x} ${y} ${x + dx * r} ${y}H${x + dx * arm}`;
   return [{
-    layer: 2, op: "stroke", width: 1.15,
+    layer, op: "stroke", width: 1.15,
     svg: `<path d="${corner(low, low, 1, 1)}${corner(high, low, -1, 1)}${corner(low, high, 1, -1)}${corner(high, high, -1, -1)}"/>`,
   }];
 }
@@ -128,11 +135,11 @@ function badge(at, layer, mark) {
    on the book a reading, on the card a card. */
 export const SYMBOLS = [
   { name: "triglosa.open", layers: BOOK_ALONE, steps: () => book() },
-  { name: "triglosa.read.clipboard", layers: [...BOOK_BADGED, BADGE], steps: () => [...book({ badged: true }), ...badge(BOOK_BADGE, 2, "clipboard")] },
-  { name: "triglosa.read.new", layers: [...BOOK_BADGED, BADGE], steps: () => [...book({ badged: true }), ...badge(BOOK_BADGE, 2, "plus")] },
+  { name: "triglosa.read.clipboard", layers: [{ secondary: true }, BADGE], steps: () => [...rows(), ...badge(ROWS_BADGE, 1, "clipboard")] },
+  { name: "triglosa.read.new", layers: [{ secondary: true }, BADGE], steps: () => [...rows(), ...badge(ROWS_BADGE, 1, "plus")] },
   { name: "triglosa.card.clipboard", layers: [{ secondary: true }, BADGE], steps: () => [...card(), ...badge(CARD_BADGE, 1, "clipboard")] },
   { name: "triglosa.card.new", layers: [{ secondary: true }, BADGE], steps: () => [...card(), ...badge(CARD_BADGE, 1, "plus")] },
-  { name: "triglosa.read.photo", layers: [...BOOK_ALONE, { secondary: true }], steps: () => [...book({ fit: 0.56 }), ...corners()] },
+  { name: "triglosa.read.photo", layers: [{}, { secondary: true }], steps: () => [...rows({ fit: 0.62, width: 0.7 }), ...corners(1)] },
 ];
 
 /* ---- An SVG drawing as moves, lines and curves ---- */
@@ -371,10 +378,10 @@ function template(name, layers, { layers: paths, box, boxes }) {
 const CATALOG = `${JSON.stringify({ info: { author: "xcode", version: 1 } }, null, 2)}\n`;
 
 /* The share menu's two actions draw their icons as the controls draw their
-   shapes, in one tone and without a badge (author 2026-11-06): the book
-   reads what was shared, the card makes a card of it. */
+   shapes, in one tone and without a badge (author 2026-11-06): the rows
+   read what was shared, the card makes a card of it. */
 const SHARE_ICONS = {
-  ShareRead: { layers: BOOK_ALONE, steps: () => book() },
+  ShareRead: { layers: [{}], steps: () => rows() },
   ShareCard: { layers: [{}], steps: () => card() },
 };
 

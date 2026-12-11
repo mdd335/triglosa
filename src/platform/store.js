@@ -10,6 +10,7 @@
    the app. */
 
 import { normalizeSettings } from "../settings.js";
+import { stampedSettings } from "../sync.js";
 import { insideApp, shell, systemLanguages } from "./env.js";
 
 const BROWSER_KEY = "triglosa.settings";
@@ -17,6 +18,19 @@ const BROWSER_KEY = "triglosa.settings";
 async function readRaw() {
   if (!insideApp()) return localStorage.getItem(BROWSER_KEY) || "";
   return shell("read_settings");
+}
+
+/* A read that fails for a moment — another window's write, a virus scanner
+   holding the file — is tried again before the file is taken for lost. */
+async function readSteadily() {
+  for (let tries = 0; ; tries += 1) {
+    try {
+      return await readRaw();
+    } catch (error) {
+      if (tries >= 2) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
 }
 
 async function writeRaw(contents) {
@@ -27,8 +41,8 @@ async function writeRaw(contents) {
 export async function loadSettings() {
   let stored = null;
   try {
-    const raw = await readRaw();
-    if (raw) stored = JSON.parse(raw);
+    const raw = await readSteadily();
+    if (raw) stored = JSON.parse(raw.replace(/^\uFEFF/, ""));
   } catch {
     /* Unreadable settings mean the defaults, not a broken window. */
   }
@@ -37,8 +51,17 @@ export async function loadSettings() {
   return normalizeSettings(stored, stored ? {} : { systemLanguages: await systemLanguages() });
 }
 
+/* A shared setting the reader changed is stamped with the moment, which is
+   how another device knows it is newer (sync.js). */
 export async function saveSettings(settings) {
-  const clean = normalizeSettings(settings);
+  let before = null;
+  try {
+    const raw = await readSteadily();
+    if (raw) before = normalizeSettings(JSON.parse(raw));
+  } catch {
+    /* Nothing to compare with: nothing is stamped. */
+  }
+  const clean = normalizeSettings(stampedSettings(before, normalizeSettings(settings)));
   await writeRaw(JSON.stringify(clean, null, 2) + "\n");
   return clean;
 }

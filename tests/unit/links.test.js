@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert";
-import { fragmentsAcross, rangesAcross } from "../../src/match/links.js";
+import { fragmentsAcross, placeMarked, rangesAcross } from "../../src/match/links.js";
 
 /* Two sentences in three panels, linked the way an aligner links them: the
    words carrying meaning, by their numbers within each sentence. */
@@ -145,4 +145,18 @@ test("a passage keeps the comma it has: two runs either side of it are one", () 
     [[0, 0], [1, 1], [1, 2], [3, 3], [2, 4], [4, 7], [5, 5], [6, 6]],
     [0, 1, 1, 3, 2, 5, 6, 4], ["es", "en"]);
   assert.deepStrictEqual(placed(s, "Aunque nadie lo esperaba, ganó el equipo"), ["Although no one expected it, the team won"]);
+});
+
+test("a word picked before the links existed gets its places once they are there", () => {
+  const panels = TEXTS.map((text) => ({ text }));
+  const pick = { panel: 0, ...range(TEXTS[0], "vecinos") };
+  const marked = { text: "vecinos", ranges: { 1: null, 2: null } };
+  const early = { panels, selection: pick, marked };
+  assert.strictEqual(placeMarked(early), marked, "no links yet: nothing to place");
+  const placed = placeMarked({ ...early, links: LINKS });
+  assert.deepStrictEqual(placed.ranges[1], [range(TEXTS[1], "Anwohner")]);
+  assert.strictEqual(placed.assignedBy, "aligner");
+  const already = { ...marked, ranges: { 1: [range(TEXTS[1], "Anwohner")], 2: null } };
+  assert.strictEqual(placeMarked({ ...early, marked: already, links: LINKS }), already);
+  assert.strictEqual(placeMarked({ panels, links: LINKS, selection: pick, marked: null }), null);
 });

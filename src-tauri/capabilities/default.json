@@ -1,16 +1,18 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the windows are allowed to reach outside the process. All are named \u2014 the reading, the settings, the first steps and every flashcard each have a window of their own (card-1, card-2, …), so has the frame over each screen (screen-0, screen-1, …) and a note said without the reading window, and one left out here gets no shell at all: no commands, no events, no requests.",
-  "windows": ["main", "main-*", "settings", "welcome", "card-*", "screen-*", "note"],
+  "description": "What the windows are allowed to reach outside the process. All are named \u2014 the reading, the settings, the vocabulary, the first steps and every flashcard each have a window of their own (card-1, card-2, …), so has the frame over each screen (screen-0, screen-1, …) and a note said without the reading window, and one left out here gets no shell at all: no commands, no events, no requests.",
+  "windows": ["main", "main-*", "settings", "learn", "welcome", "card-*", "screen-*", "note"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",
     "core:window:allow-set-size",
+    "core:window:allow-set-title",
     "core:window:allow-inner-size",
     "core:window:allow-outer-size",
     "core:window:allow-scale-factor",
     "core:webview:allow-set-webview-background-color",
+    "core:app:allow-set-app-theme",
     {
       "identifier": "http:default",
       "allow": [
@@ -23,7 +25,7 @@
     },
     {
       "identifier": "opener:allow-open-url",
-      "allow": [{ "url": "https://*" }, { "url": "https://*.*" }, { "url": "https://*.*.*" }]
+      "allow": [{ "url": "https://*" }, { "url": "https://*.*" }, { "url": "https://*.*.*" }, { "url": "mailto:triglosa@posteo.de" }, { "url": "ms-windows-store://review/?ProductId=9MZFPHCD9TSM" }]
     }
   ]
 }

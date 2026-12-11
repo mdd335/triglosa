@@ -81,7 +81,9 @@ export function modelSetup({ text, settings, onChange, link }) {
   help.open = helpOpen;
   help.addEventListener("toggle", () => { helpOpen = help.open; });
   const inside = element("div", "setup-prompt");
-  inside.append(more, chatbot, copy);
+  /* First what kinds of model there are, what each is good at, and the
+     one thing every model must allow — worded for the system. */
+  inside.append(element("p", "hint", text.setupKinds), more, chatbot, copy);
   help.append(element("summary", null, text.setupHelp), inside);
   /* The question the two ways answer, between the help and the ways. */
   const question = element("p", "hint group-hint setup-question", `${text.modelQuestion} ${text.modelWays}`);

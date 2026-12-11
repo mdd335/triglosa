@@ -21,6 +21,9 @@ const AUXILIARIES =
   "es son era eran esta estan estoy estaba estaban estuvo hay soy eres somos fue fueron "
   + "sera seran sea sean he has ha hemos habeis han habia habias habian habra habran "
   + "haya hayan hubo hubiera hubiese voy vas va vamos van iba iban "
+  + "habiamos habiais habre habras habremos habreis habria habrias habriamos habriais habrian "
+  + "hayas hayamos hayais hubieras hubieramos hubierais hubieran "
+  + "hubieses hubiesemos hubieseis hubiesen hube hubiste hubimos hubisteis hubieron "
   + "puede pueden podia podian debe deben debia";
 
 /* Everyday vocabulary a learner already knows. Technical terms deliberately
@@ -227,10 +230,12 @@ export default {
     tenses: [
       "presente", "pretérito indefinido", "pretérito imperfecto", "futuro simple",
       "condicional", "subjuntivo presente", "subjuntivo imperfecto", "imperativo",
-      "pretérito perfecto", "pretérito pluscuamperfecto", "futuro perifrástico",
+      "pretérito perfecto", "pretérito pluscuamperfecto", "futuro compuesto",
+      "condicional compuesto", "subjuntivo perfecto", "subjuntivo pluscuamperfecto",
+      "futuro perifrástico",
       "infinitivo", "gerundio", "participio",
     ],
-    /* The forms among them that carry no person. */
+    /* The forms among them that carry no person, the infinitive first. */
     nonFinite: ["infinitivo", "gerundio", "participio"],
     genders: ["masculine", "feminine"],
   },

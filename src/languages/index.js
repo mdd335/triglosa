@@ -308,6 +308,57 @@ export function citationForm(code, infinitive) {
   return marker && bare ? `${marker} ${bare}` : bare;
 }
 
+/* A base form written as the word it came from was: with the particle
+   where that opened with it, as it came otherwise. "to bail" is the verb,
+   "bail" mostly the noun (run 144). */
+export function markedAsGiven(code, given, base) {
+  const found = String(base || "").trim();
+  const said = String(given || "").trim();
+  return found && bareInfinitive(code, said) !== said ? citationForm(code, found) : found;
+}
+
+/* A card's meanings written alike: where one of them opens with the
+   particle its language writes before a verb, the card is about a verb and
+   every meaning without an article gets the particle too ("squander; to
+   waste" was one card, author 2026-11-30). `besides` are meanings the card
+   had and let go as the same as one it kept: "to waste" brought beside the
+   entry's "waste" still says the card is the verb. */
+export function particledAlike(code, texts, besides = []) {
+  if (!languagePack(code).infinitiveMarker) return texts;
+  const marked = (text) => bareInfinitive(code, text) !== String(text || "").trim();
+  if (![...texts, ...besides].some(marked)) return texts;
+  return texts.map((text) => (!String(text || "").trim() || marked(text) || withoutArticle(code, text) !== String(text).trim() ? text : citationForm(code, text)));
+}
+
+/* A card's word written with a small word in front of its base form keeps
+   it where the base form came back as the rest alone: "sich ausruhen" is
+   the verb a German dictionary lists, and the cloud model wrote "ausruhen"
+   six times of six (run 145). An article is no such word: "die Lehrerin"
+   is "Lehrer". */
+export function leadAsGiven(code, given, base) {
+  const found = String(base || "").trim();
+  const words = String(given || "").trim().split(/\s+/);
+  if (words.length < 2 || !found) return found;
+  const fold = (text) => stripDiacritics(text).toLowerCase();
+  const lead = fold(words[0]);
+  if (fold(words.slice(1).join(" ")) !== fold(found)) return found;
+  if (!wordSet(code, "functionWords").has(lead) || wordSet(code, "articles").has(lead)) return found;
+  return `${words[0].toLowerCase()} ${found}`;
+}
+
+/* A base form that is the given word itself, a capital at its start the
+   only difference, keeps the small letter it was given with, in a
+   language that writes its nouns small: "prueba" came back "Prueba" from
+   one cloud model (author 2026-12-06), and nothing in the word asked for
+   it. A language that capitalises its nouns takes the model's case. */
+export function caseAsGiven(code, given, base) {
+  const found = String(base || "").trim();
+  const said = String(given || "").trim();
+  if (!found || !said || languagePack(code).capitalisesNouns) return found;
+  const small = found[0].toLowerCase() + found.slice(1);
+  return small !== found && small === said ? said : found;
+}
+
 export function bareInfinitive(code, infinitive) {
   const text = String(infinitive || "").trim();
   const marker = languagePack(code).infinitiveMarker;

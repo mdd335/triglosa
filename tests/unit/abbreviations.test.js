@@ -2,17 +2,19 @@ import test from "node:test";
 import assert from "node:assert";
 import {
   abbreviationParts,
-  asGuess,
+  deniesAbbreviation,
   expansionPart,
   initialsMatch,
   looksLikeAbbreviation,
   normalizeAbbreviation,
   parseAbbreviation,
+  spellsOut,
   withoutSecondMeaning,
 } from "../../src/parse/abbreviations.js";
+import { resolveAbbreviations } from "../../src/ask.js";
 
 /* A reader who gets explanations in German. */
-const guess = (meaning, text, abbr) => asGuess(meaning, text, abbr, "de");
+const guess = (meaning, text, abbr) => abbreviationParts(meaning, text, abbr, "de").text;
 
 test("an expansion standing in the text carries no caveat", () => {
   const t = "The Large Language Model was distilled into a student.";
@@ -191,36 +193,36 @@ test("an evidenced expansion carries no caveat and no empty translation", () => 
 
 test("an English reader gets the same decision in their own words", () => {
   assert.strictEqual(
-    asGuess("Impuesto sobre el Valor Añadido", "El precio incluye IVA.", "IVA", "en"),
+    abbreviationParts("Impuesto sobre el Valor Añadido", "El precio incluye IVA.", "IVA", "en").text,
     "probably: Impuesto sobre el Valor Añadido",
   );
   assert.strictEqual(
-    asGuess("value added tax", "El precio incluye IVA.", "IVA", "en"),
+    abbreviationParts("value added tax", "El precio incluye IVA.", "IVA", "en").text,
     "could stand for: value added tax",
   );
   /* And the model's English hedge is stripped just like the German one. */
   assert.strictEqual(
-    asGuess("could stand for: Impuesto sobre el Valor Añadido", "Firmó el IVA.", "IVA", "en"),
+    abbreviationParts("could stand for: Impuesto sobre el Valor Añadido", "Firmó el IVA.", "IVA", "en").text,
     "probably: Impuesto sobre el Valor Añadido",
   );
 });
 
 test("every first language strips its own hedges, Cyrillic too", () => {
   assert.strictEqual(
-    asGuess("вероятно: Impuesto sobre el Valor Añadido", "Firmó el IVA.", "IVA", "ru"),
+    abbreviationParts("вероятно: Impuesto sobre el Valor Añadido", "Firmó el IVA.", "IVA", "ru").text,
     "вероятно: Impuesto sobre el Valor Añadido",
   );
   assert.strictEqual(
-    asGuess("Может означать: value added tax", "El precio incluye IVA.", "IVA", "ru"),
+    abbreviationParts("Может означать: value added tax", "El precio incluye IVA.", "IVA", "ru").text,
     "может означать: value added tax",
   );
   assert.strictEqual(
-    asGuess("peut-être : taxe sur la valeur ajoutée", "El precio incluye IVA.", "IVA", "fr"),
+    abbreviationParts("peut-être : taxe sur la valeur ajoutée", "El precio incluye IVA.", "IVA", "fr").text,
     "pourrait signifier: taxe sur la valeur ajoutée",
   );
   /* A hedge is a word of its own, not the start of one. */
   assert.strictEqual(
-    asGuess("Probablementeism Valor", "El precio incluye IVA.", "IVA", "es").endsWith("Probablementeism Valor"),
+    abbreviationParts("Probablementeism Valor", "El precio incluye IVA.", "IVA", "es").text.endsWith("Probablementeism Valor"),
     true,
   );
 });
@@ -234,4 +236,62 @@ test("a phrase keeps only its first equivalent", () => {
   );
   /* A single word may genuinely have two. */
   assert.strictEqual(withoutSecondMeaning("Kaution, Pfand", "fianza"), "Kaution, Pfand");
+});
+
+/* Capitals only decide that the question is asked; the model says whether
+   the term is an abbreviation. */
+test("the model's NONE, in every shape it comes in, says no abbreviation", () => {
+  assert.ok(deniesAbbreviation("NONE"));
+  assert.ok(deniesAbbreviation("None."));
+  assert.ok(deniesAbbreviation("NONE | NONE"));
+  /* The term itself as the words behind its letters. */
+  assert.ok(deniesAbbreviation("MAMIE | Oma", "MAMIE"));
+  assert.ok(deniesAbbreviation("Ojo | Achtung", "OJO"));
+  assert.ok(deniesAbbreviation("ЛАДА - LADA", "ЛАДА"));
+  assert.ok(!deniesAbbreviation("-"));
+  assert.ok(!deniesAbbreviation("Food and Drug Administration | -", "FDA"));
+  assert.ok(!deniesAbbreviation("Nonetheless Organisation | -", "NO"));
+  assert.strictEqual(parseAbbreviation("NONE", "LAC FLORES"), "");
+});
+
+test("a dash left behind the expansion is dropped", () => {
+  assert.strictEqual(
+    parseAbbreviation("Reinforcement Learning from Visual Rewards -", "RLVR"),
+    "Reinforcement Learning from Visual Rewards",
+  );
+});
+
+test("a meaning that spells out the letters keeps an abbreviation the model denied", () => {
+  assert.ok(spellsOut("FDA", "Food and Drug Administration"));
+  assert.ok(!spellsOut("LUNA", "Restaurant Luna"));
+  assert.ok(!spellsOut("LAC FLORES", "Name eines Lokals"));
+  assert.ok(!spellsOut("OPEN", "geöffnet"));
+});
+
+const answering = (answer) => ({ chat: async () => answer });
+
+test("a term the model calls no abbreviation is an ordinary term", async () => {
+  const word = { text: "LAC FLORES", meaning: "Name eines Lokals" };
+  await resolveAbbreviations(answering("NONE"), {
+    list: [word], text: "Hoy desayunamos en LAC FLORES.", source: "es", reader: "de",
+  });
+  assert.strictEqual(word.abbreviation, undefined);
+  assert.strictEqual(word.meaning, "Name eines Lokals");
+});
+
+test("an abbreviation the model cannot place keeps its caveat", async () => {
+  const word = { text: "XKQ", meaning: "Name eines Lokals" };
+  await resolveAbbreviations(answering("-"), {
+    list: [word], text: "Wir waren im XKQ.", source: "de", reader: "de",
+  });
+  assert.strictEqual(word.abbreviation.caveat, "könnte stehen für");
+});
+
+test("an abbreviation written out stands after the arrow", async () => {
+  const word = { text: "IVA", meaning: "Mehrwertsteuer" };
+  await resolveAbbreviations(answering("Impuesto sobre el Valor Añadido | Mehrwertsteuer"), {
+    list: [word], text: "El precio incluye el IVA.", source: "es", reader: "de",
+  });
+  assert.strictEqual(word.abbreviation.expansion, "Impuesto sobre el Valor Añadido");
+  assert.strictEqual(word.abbreviation.caveat, "vermutlich");
 });

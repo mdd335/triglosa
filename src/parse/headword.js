@@ -2,7 +2,7 @@
 
    The answer may add a definite article of the word's own language — which
    the pack lists — and, in a language that capitalises its nouns, the word's
-   first capital; and for a person or an animal the other gender's form, with
+   first capital; and for a person the other gender's form, with
    its article, where the two begin alike. Everywhere else the word keeps the letters it was
    asked with and the article is written small: a small model answers
    "La caja" and "Pagar" as though each began a sentence. Anything else is a model
@@ -66,7 +66,13 @@ function headwordOf(raw, word, code) {
   /* The other form of a pair is the model's own word: in the asked one's
      case where the language writes its nouns small. */
   const other = (given) => (capitals || asked !== asked.toLowerCase() ? given : given.toLowerCase());
-  if (fold(line) === fold(asked)) return spelled(line);
+  /* Asked with its article already, the article is written small all the
+     same: "Die Häuser" came back as it was asked. */
+  if (fold(line) === fold(asked)) {
+    const same = spelled(line);
+    const lead = articled(same, code);
+    return lead && !lead.rest.startsWith("/") ? written(lead, lead.rest.trim()) : same;
+  }
 
   const first = articled(line, code);
   if (!first) return asked;

@@ -60,8 +60,11 @@ if (!existsSync(xcode)) stop(`Xcode is not at ${xcode}. Install it, or name its 
 const runtime = await onnxRuntimeFor(simulator ? "simulator" : "device", xcode);
 const tools = mkdtempSync(join(tmpdir(), "triglosa-ios-"));
 /* A phone the team has not seen yet is registered with it on the way, or
-   there is no profile to sign for. */
-const EXTRA = { xcodebuild: " -allowProvisioningDeviceRegistration", xcrun: "" };
+   there is no profile to sign for; and a capability the app newly asks
+   for (iCloud's folder, for syncing) is added to the app's identifier and
+   its profile made anew — by the developer account signed in to Xcode's
+   settings (Accounts). */
+const EXTRA = { xcodebuild: " -allowProvisioningDeviceRegistration -allowProvisioningUpdates", xcrun: "" };
 for (const tool of ["xcodebuild", "xcrun"]) {
   const file = join(tools, tool);
   writeFileSync(file, `#!/bin/sh\nDEVELOPER_DIR="${xcode}" ORT_LIB_LOCATION="${runtime}" exec /usr/bin/${tool} "$@"${EXTRA[tool]}\n`);
@@ -285,7 +288,7 @@ function shareExtension() {
   }));
   yml = withTarget(yml, "triglosa_ShareCard", shareTarget({
     name: "triglosa_ShareCard", folder: "ShareCard", sources: ["Share/ShareViewController.swift", "ShareCard"],
-    title: "Make a flashcard with Triglosa", opens: "card",
+    title: "Create a flashcard with Triglosa", opens: "card",
     product: "TriglosaShareCard", identifier: "de.mdd335.triglosa.sharecard", version, build: buildNumber,
     /* An action: in the list under the apps, where it can be found, not a
        second Triglosa at the far end of their row. */
@@ -320,6 +323,20 @@ function shareExtension() {
   if (!/\n {8}TARGETED_DEVICE_FAMILY:/.test(yml)) {
     yml = yml.replace(/(\n {2}triglosa_iOS:\n[\s\S]*?\n {4}settings:\n {6}base:\n)/, '$1        TARGETED_DEVICE_FAMILY: "1"\n');
   }
+  /* The app's own folder in iCloud Drive, where the devices sync
+     (ios/Sync.swift): written into the app's entitlements, which XcodeGen
+     makes from these lines. */
+  if (!yml.includes("com.apple.developer.ubiquity-container-identifiers")) {
+    yml = yml.replace(/(\n {4}entitlements:\n {6}path: triglosa_iOS\/triglosa_iOS\.entitlements\n)/, `$1${[
+      "      properties:",
+      "        com.apple.developer.icloud-container-identifiers: [iCloud.de.mdd335.triglosa]",
+      "        com.apple.developer.icloud-services: [CloudDocuments]",
+      "        com.apple.developer.ubiquity-container-identifiers: [iCloud.de.mdd335.triglosa]",
+    ].join("\n")}\n`);
+  }
+  /* Upright only (author 2026-11-19): the page is drawn for a phone held
+     upright, and turned it would lose half its height to the bar. */
+  yml = yml.replace(/(\n {8}UISupportedInterfaceOrientations:\n)(?: {10}- .*\n)+/, "$1          - UIInterfaceOrientationPortrait\n");
   if (yml !== readFileSync(spec, "utf8")) {
     writeFileSync(spec, yml);
     changed = true;

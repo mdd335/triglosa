@@ -99,22 +99,43 @@ function isClitic(text, form) {
    and the pack knows which words are auxiliaries. */
 const MAX_JOINED_WORDS = 3;
 
+/* Each form at its own place in the text first: the model lists "habría |
+   habría | preparado | ido" for "no habría preparado … me habría ido", and
+   read in its order the participles came after the second auxiliary and
+   were never joined. A form the text holds twice takes its next free
+   place. */
+function placed(forms, text) {
+  const taken = new Set();
+  return forms.map((form, i) => {
+    let start = -1;
+    for (let from = 0; !form.includes("+");) {
+      const at = wordIndexOf(text.slice(from), form);
+      if (at === -1) break;
+      if (!taken.has(from + at)) {
+        start = from + at;
+        break;
+      }
+      from += at + form.length;
+    }
+    if (start !== -1) taken.add(start);
+    return { form, start, i };
+  }).sort((a, b) => (a.start === -1) - (b.start === -1) || a.start - b.start || a.i - b.i);
+}
+
 function joinAdjacent(forms, text, code) {
   const auxiliaries = wordSet(code, "auxiliaries");
+  /* An elided pronoun or negation is part of its word: "s'était", "n'avait". */
   const isAuxiliary = (form) => String(form || "")
     .split(/\s+/)
-    .some((word) => auxiliaries.has(stripDiacritics(word).toLowerCase()));
+    .some((word) => auxiliaries.has(stripDiacritics(word.split(/['’]/).pop()).toLowerCase()));
   const out = [];
-  let from = 0;
   let last = null;
-  for (const form of forms) {
-    const at = form.includes("+") ? -1 : wordIndexOf(text.slice(from), form);
-    if (at === -1) {
+  for (const { form, start } of placed(forms, text)) {
+    if (start === -1) {
       out.push(form);
       last = null;
       continue;
     }
-    const start = from + at;
     const words = (s) => s.split(/\s+/).length;
     if (last && !/\S/.test(text.slice(last.end, start))
         && words(last.form) + words(form) <= MAX_JOINED_WORDS
@@ -126,7 +147,6 @@ function joinAdjacent(forms, text, code) {
       last = { form, start, end: start + form.length };
       out.push(form);
     }
-    from = start + form.length;
   }
   return out;
 }
@@ -218,8 +238,12 @@ export function isNonFinite(tense, code) {
    come back as two rows with the same base form, and the reader then read the
    same verb twice. Where both halves stand in one sentence in that order they
    become one form written with a plus, the notation the marking reads;
-   otherwise the second is the same verb somewhere else and goes. */
-export function mergeSameVerb(rows, text) {
+   otherwise the second is the same verb somewhere else and goes.
+
+   Halves only where one of them carries no person: two forms that both do
+   are two verbs of their own. "hayas … habrás", both "haber · tú", were
+   written as one row "hayas + habrás" (author 2026-11-25). */
+export function mergeSameVerb(rows, text, code) {
   const out = [];
   for (const row of rows || []) {
     const same = out.find((kept) => kept.infinitive === row.infinitive);
@@ -227,6 +251,8 @@ export function mergeSameVerb(rows, text) {
       out.push({ ...row });
       continue;
     }
+    const finite = (verb) => !!verb.person && !isNonFinite(verb.tense, code);
+    if (finite(same) && finite(row)) continue;
     const joined = formInText(text, `${same.form.replace(/\s*\+\s*/g, " ")} ${row.form.replace(/\s*\+\s*/g, " ")}`);
     if (joined.includes("+")) {
       same.form = joined;
@@ -270,7 +296,9 @@ export function selectVerbForms(forms, count, code) {
    The prompt forbids verbs already, but verb detection occasionally takes an
    adjective for a verb — then the same spot in the text would stand in both
    lists, and the verb colour would win the highlighting. */
-export function withoutVerbs(words, verbs) {
+export function withoutVerbs(words, verbs, code = "") {
+  const auxiliaries = wordSet(code, "auxiliaries");
+  const compound = (form) => form.includes(" ") && form.split(/\s+/).some((word) => auxiliaries.has(word.split(/['’]/).pop()));
   const forms = (verbs || [])
     .map((v) => stripDiacritics(String(v.form || "")).toLowerCase().trim())
     .filter(Boolean);
@@ -284,6 +312,17 @@ export function withoutVerbs(words, verbs) {
     const single = !t.includes(" ");
     return !forms.some((f) => {
       if (f === t) return true;
+      /* A compound tense and nothing but its pronouns in front: "me habría
+         ido" against "habría ido" is the verb, hard by its form alone, and
+         belongs in its table (author 2026-11-25). A pack's function words
+         leave out the object pronouns of two letters — me, te, mi, ti —
+         which stand alike in several languages. Only in front and only of
+         a compound form: a particle after a verb ("bailing on") or a word
+         around a single one ("dar uma de", "ci becchiamo") makes an
+         expression, which stays a term. */
+      if (!single && code && compound(f) && t.endsWith(` ${f}`)
+          && t.slice(0, -f.length).trim().split(/\s+/)
+            .every((word) => isFunctionWord(word, [code]) || [...word.replace(/[^\p{L}]/gu, "")].length <= 2)) return true;
       /* A single word sitting inside a multipart verb form: "exigido"
          against "habia exigido" — same word, so it goes.
          A multipart expression STAYS, even when a verb form occurs in it:
@@ -301,6 +340,20 @@ export function withoutVerbs(words, verbs) {
    chose. Decided here rather than asked for: it is a list, and a list does
    not have to be trusted to follow an instruction. Below B1 they stay, because
    there they are still what is being learned. */
+/* No row for an infinitive standing alone. The verb section teaches person
+   and tense, and an infinitive has neither: its row only repeats the base
+   form every other row already shows, and a hard verb in it belongs to the
+   terms. A compound form built with one keeps its own tense and stays. The
+   infinitive is the first of the pack's forms without a person; where the
+   tense is missing, the person field saying "infinitive" decides
+   (author 2026-12-01). */
+export function withoutInfinitives(verbs, code) {
+  const name = languagePack(code).grammar?.nonFinite?.[0];
+  return verbs.filter((verb) => verb.tense
+    ? !name || fold(verb.tense) !== fold(name)
+    : fold(verb.person) !== "infinitive");
+}
+
 export function withoutBasicVerbs(verbs, code, { level, own } = {}) {
   if (!own && /^A/i.test(level || "B1")) return verbs;
   const basic = wordSet(code, "basicVerbs");

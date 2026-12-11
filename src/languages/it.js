@@ -35,9 +35,10 @@ export default {
     tenses: [
       "presente", "passato prossimo", "imperfetto", "passato remoto",
       "trapassato prossimo", "futuro semplice", "condizionale", "congiuntivo presente",
-      "congiuntivo imperfetto", "imperativo", "infinito", "gerundio", "participio",
+      "congiuntivo imperfetto", "futuro anteriore", "condizionale passato",
+      "congiuntivo passato", "congiuntivo trapassato", "imperativo", "infinito", "gerundio", "participio",
     ],
-    /* The forms among them that carry no person. */
+    /* The forms among them that carry no person, the infinitive first. */
     nonFinite: ["infinito", "gerundio", "participio"],
     genders: ["masculine", "feminine"],
   },
@@ -57,7 +58,11 @@ export default {
      only right spot to highlight. */
   auxiliaries:
     "sono sei siamo siete era erano fu furono sara saranno sia siano essere stato stata "
-    + "ho hai ha abbiamo avete hanno aveva avevano avra avrebbe "
+    + "ho hai ha abbiamo avete hanno avevo avevi aveva avevamo avevate avevano "
+    + "avro avrai avra avremo avrete avranno avrei avresti avrebbe avremmo avreste avrebbero "
+    + "abbia abbiate abbiano avessi avesse avessimo aveste avessero "
+    + "ero eri eravamo eravate saro sarai saremo sarete sarei saresti sarebbe saremmo sareste sarebbero "
+    + "siate fossi fosse fossimo foste fossero "
     + "sto stai sta stanno puo possono posso deve devono devo",
   /* The verbs a learner meets in the first weeks, in the form a dictionary
      lists them. A verb row whose base form stands here is left out for a

@@ -5,6 +5,7 @@ import AppKit
 import Foundation
 import CoreGraphics
 import ApplicationServices
+import ScreenCaptureKit
 
 let keys: [String: CGKeyCode] = [
   "a":0,"s":1,"d":2,"f":3,"h":4,"g":5,"z":6,"x":7,"c":8,"v":9,"b":11,"q":12,"w":13,"e":14,"r":15,
@@ -20,6 +21,85 @@ func mouse(_ type: CGEventType, _ x: Double, _ y: Double, _ button: CGMouseButto
   let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: x, y: y), mouseButton: button)
   e?.setIntegerValueField(.mouseEventClickState, value: clicks)
   post(e)
+}
+
+/* The pointer carried to a point the way a hand carries it, for recordings:
+   along a slight arc, fast in the middle and slow at both ends, about sixty
+   steps a second, a held button dragged along. */
+func glide(_ x: Double, _ y: Double, _ ms: Double, dragging: Bool = false, bendAtMost: Double = 0.12) {
+  let from = CGEvent(source: nil)?.location ?? .zero
+  let dx = x - from.x, dy = y - from.y
+  let length = (dx * dx + dy * dy).squareRoot()
+  let bend = Double.random(in: -bendAtMost...bendAtMost) * length
+  let cx = from.x + dx / 2 - dy / max(length, 1) * bend
+  let cy = from.y + dy / 2 + dx / max(length, 1) * bend
+  let steps = max(2, Int(ms / 16))
+  for i in 1...steps {
+    let t = Double(i) / Double(steps)
+    let e = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
+    let px = (1 - e) * (1 - e) * from.x + 2 * (1 - e) * e * cx + e * e * x
+    let py = (1 - e) * (1 - e) * from.y + 2 * (1 - e) * e * cy + e * e * y
+    let event = CGEvent(mouseEventSource: nil, mouseType: dragging ? .leftMouseDragged : .mouseMoved,
+                        mouseCursorPosition: CGPoint(x: px, y: py), mouseButton: .left)
+    event?.post(tap: .cghidEventTap)
+    usleep(16000)
+  }
+}
+
+/* A part of the screen recorded to a movie, pointer included, for the
+   README's demonstrations: `screencapture -v` records nothing in the VM. */
+final class Finished: NSObject, SCRecordingOutputDelegate {
+  let done = DispatchSemaphore(value: 0)
+  func recordingOutputDidFinishRecording(_ recordingOutput: SCRecordingOutput) { done.signal() }
+  func recordingOutput(_ recordingOutput: SCRecordingOutput, didFailWithError error: Error) {
+    print("recording failed: \(error)"); done.signal()
+  }
+}
+
+func record(_ x: Double, _ y: Double, _ w: Double, _ h: Double, _ seconds: Double, _ path: String) {
+  let started = DispatchSemaphore(value: 0)
+  let finished = Finished()
+  var stream: SCStream?
+  Task {
+    do {
+      let content = try await SCShareableContent.current
+      guard let display = content.displays.first else { print("no display"); exit(1) }
+      let config = SCStreamConfiguration()
+      config.sourceRect = CGRect(x: x, y: y, width: w, height: h)
+      let scale = Double(NSScreen.main?.backingScaleFactor ?? 1)
+      config.width = Int(w * scale)
+      config.height = Int(h * scale)
+      config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+      config.showsCursor = true
+      config.ignoreShadowsDisplay = true
+      let made = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: config, delegate: nil)
+      let output = SCRecordingOutputConfiguration()
+      output.outputURL = URL(fileURLWithPath: path)
+      output.outputFileType = .mov
+      try made.addRecordingOutput(SCRecordingOutput(configuration: output, delegate: finished))
+      try await made.startCapture()
+      stream = made
+    } catch { print("recording failed: \(error)"); exit(1) }
+    started.signal()
+  }
+  started.wait()
+  usleep(useconds_t(seconds * 1_000_000))
+  let stopped = DispatchSemaphore(value: 0)
+  Task { try? await stream?.stopCapture(); stopped.signal() }
+  stopped.wait()
+  _ = finished.done.wait(timeout: .now() + 10)
+}
+
+/* Typed at a person's pace, a little uneven. */
+func typeSlowly(_ text: String, _ perSecond: Double) {
+  for ch in text.utf16 {
+    var c = ch
+    let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)
+    down?.keyboardSetUnicodeString(stringLength: 1, unicodeString: &c); down?.post(tap: .cghidEventTap)
+    let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false)
+    up?.keyboardSetUnicodeString(stringLength: 1, unicodeString: &c); up?.post(tap: .cghidEventTap)
+    usleep(useconds_t(1_000_000 / perSecond * Double.random(in: 0.6...1.5)))
+  }
 }
 
 func combo(_ spec: String) {
@@ -49,6 +129,19 @@ func root(_ app: NSRunningApplication) -> AXUIElement {
   return element
 }
 
+/* The pointer glided onto the middle of a program's button called what a
+label says, wherever the window's content has moved it. */
+func glideTo(_ program: String, _ label: String, _ ms: Double) {
+  let button = findButton(program, label)
+  var at: CFTypeRef?, size: CFTypeRef?
+  var point = CGPoint.zero, extent = CGSize.zero
+  AXUIElementCopyAttributeValue(button, kAXPositionAttribute as CFString, &at)
+  AXUIElementCopyAttributeValue(button, kAXSizeAttribute as CFString, &size)
+  AXValueGetValue(at as! AXValue, .cgPoint, &point)
+  AXValueGetValue(size as! AXValue, .cgSize, &extent)
+  glide(point.x + extent.width / 2, point.y + extent.height / 2, ms, bendAtMost: 0.12)
+}
+
 /* Every element of a program's windows, as far down as a web page goes. */
 func elements(_ element: AXUIElement, _ depth: Int = 0) -> [AXUIElement] {
   var value: CFTypeRef?
@@ -64,8 +157,9 @@ func text(_ element: AXUIElement, _ attribute: String) -> String {
   return value as? String ?? ""
 }
 
-/* The button of a program called what a label says, pressed. */
-func press(_ program: String, _ label: String) {
+/* A program's button called what a label says; asked a few times, as a
+web page's elements come late. */
+func findButton(_ program: String, _ label: String) -> AXUIElement {
   guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: program).first else { print("no \(program)"); exit(1) }
   var found: AXUIElement? = nil
   for _ in 1...10 where found == nil {
@@ -74,6 +168,31 @@ func press(_ program: String, _ label: String) {
     }
   }
   guard let button = found else { print("no button \(label)"); exit(1) }
+  return button
+}
+
+/* A program's window whose title holds a text, moved so its top left
+stands at x, y (points), and made as wide as width where that is not 0. */
+func place(_ program: String, _ x: Double, _ y: Double, _ width: Double, _ title: String) {
+  guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: program).first else { print("no \(program)"); exit(1) }
+  var value: CFTypeRef?
+  AXUIElementCopyAttributeValue(root(app), kAXWindowsAttribute as CFString, &value)
+  guard let window = (value as? [AXUIElement] ?? []).first(where: { text($0, kAXTitleAttribute).contains(title) }) else { print("no window \(title)"); exit(1) }
+  var point = CGPoint(x: x, y: y)
+  if width > 0 {
+    var size: CFTypeRef?
+    var extent = CGSize.zero
+    AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &size)
+    AXValueGetValue(size as! AXValue, .cgSize, &extent)
+    extent.width = width
+    AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &extent)!)
+  }
+  print(AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &point)!) == .success ? "placed" : "not placed")
+}
+
+/* The button of a program called what a label says, pressed. */
+func press(_ program: String, _ label: String) {
+  let button = findButton(program, label)
   print(AXUIElementPerformAction(button, kAXPressAction as CFString) == .success ? "pressed" : "not pressed")
 }
 
@@ -152,6 +271,10 @@ if !args.isEmpty {
     mouse(.leftMouseDown, n(1), n(2))
     for i in 1...10 { let t = Double(i) / 10; mouse(.leftMouseDragged, n(1) + (n(3) - n(1)) * t, n(2) + (n(4) - n(2)) * t) }
     mouse(.leftMouseUp, n(3), n(4))
+  case "glide": glide(n(1), n(2), args.count > 3 ? n(3) : 700, bendAtMost: args.count > 4 ? n(4) : 0.12)
+  case "glidedrag": glide(n(1), n(2), args.count > 3 ? n(3) : 900, dragging: true)
+  case "record": record(n(1), n(2), n(3), n(4), n(5), args[6])
+  case "slowtype": typeSlowly(args[2...].joined(separator: " "), n(1))
   case "down": mouse(.mouseMoved, n(1), n(2)); mouse(.leftMouseDown, n(1), n(2))
   case "up": mouse(.leftMouseUp, n(1), n(2))
   case "key": combo(args[1])
@@ -161,7 +284,9 @@ if !args.isEmpty {
   case "windows": windows()
   case "value": value(args[1])
   case "list": list(args[1])
+  case "place": place(args[1], n(2), n(3), n(4), args[5...].joined(separator: " "))
   case "press": press(args[1], args[2...].joined(separator: " "))
+  case "glideto": glideTo(args[1], args[3...].joined(separator: " "), n(2))
   case "where": let p = CGEvent(source: nil)?.location ?? .zero; print(p.x, p.y)
   case "trusted": print(CGPreflightPostEventAccess(), CGPreflightScreenCaptureAccess())
   case "ask": print(CGRequestPostEventAccess(), CGRequestScreenCaptureAccess())

@@ -41,6 +41,16 @@ export function keptReading(history, text, settings, sentence = "", choice = nul
     && entry.key === key && !entry.state?.fault) || null;
 }
 
+/* A run's next piece with what the reader did to the reading meanwhile: the
+   word picked, its answer, the trail of synonyms stepped through and the
+   place in it, the sections folded and the longer explanations. The run
+   knows nothing of them, and a redraw must not take them away. */
+export function carriedState(state, before, folded) {
+  return { ...state, selection: before?.selection, marked: before?.marked,
+    markedStatus: before?.markedStatus, markedTrail: before?.markedTrail,
+    markedPlace: before?.markedPlace, folded: before?.folded ?? folded, more: before?.more };
+}
+
 /* A reading that will not change any more: its run has ended and no section
    is still being asked for. Only such a reading can be carried into another
    page — the run filling it in stays behind in the old one. */
@@ -50,18 +60,36 @@ export function settled(entry) {
   return !Object.values(state.status || {}).some((value) => value === "working" || value === "linking");
 }
 
+/* A section still on "later" whose run is gone: the gate it waited on lives
+   only in the page that was taken down (a handed-over reading), so opening
+   the section opens nothing and it would say "searching" for ever. */
+const SECTION_STATUS = { terms: "words", verbs: "verbs" };
+export function orphanedLater(entry, key) {
+  const status = SECTION_STATUS[key];
+  return !!status && entry?.state?.status?.[status] === "later" && !entry.gates?.[key];
+}
+
 /* What a page that is taken down leaves for the one built in its place (the
    shell's rebuild_reading_window): the settled readings, which of them was
    on screen, and the selection a reading still being worked out came from,
-   to be read once more. Anything that does not survive JSON is left out with
-   its reading. */
+   to be read once more. A set (the folded sections) travels as a list and
+   is a set again at the other end; a gate a run waits on does not travel.
+   Anything else that does not survive JSON is left out with its reading. */
+const SET = "$set";
+const packed = (key, value) => {
+  if (key === "gates") return undefined;
+  return value instanceof Set ? { [SET]: [...value] } : value;
+};
+const unpacked = (_key, value) =>
+  (value && typeof value === "object" && Array.isArray(value[SET]) ? new Set(value[SET]) : value);
+
 export function handOver(history, place, pending = null) {
   const shown = history[place] || null;
   const readings = [];
   for (const entry of history) {
     if (!settled(entry)) continue;
     try {
-      readings.push(JSON.parse(JSON.stringify(entry)));
+      readings.push(JSON.parse(JSON.stringify(entry, packed)));
     } catch {
       continue;
     }
@@ -76,7 +104,7 @@ export function handOver(history, place, pending = null) {
 export function takeOver(handed) {
   let parsed;
   try {
-    parsed = JSON.parse(handed);
+    parsed = JSON.parse(handed, unpacked);
   } catch {
     parsed = null;
   }

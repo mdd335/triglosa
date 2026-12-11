@@ -91,6 +91,19 @@ export function creditLine(text, parts) {
     .join(" · ");
 }
 
+/* The ways a word is learned, as a choice names them: both ways, one way
+   by the two languages' names (`learned`, `own`), and, where the choice
+   has it (`off`), not at all — the card's and the settings' learning rules,
+   not a word's own page. */
+export function directionChoices(text, learned, own, { off = false } = {}) {
+  return [
+    { value: "both", label: text.directionBoth },
+    { value: "recognize", label: text.directionOnly(learned, own) },
+    { value: "produce", label: text.directionOnly(own, learned) },
+    ...(off ? [{ value: "off", label: text.directionOff }] : []),
+  ];
+}
+
 /* The failures whose bracket carries the service's own words besides the
    HTTP number — see labels/detail.js. */
 const WITH_DETAIL = new Set(["refused", "notFound", "status", "server"]);
@@ -104,4 +117,13 @@ export function faultText(code, fault) {
   const entry = text.faults[kind] || text.faults.unknown;
   const detail = WITH_DETAIL.has(kind) ? String((fault && fault.detail) || "").trim() : "";
   return typeof entry === "function" ? entry({ ...fault, shown: detail }) : entry;
+}
+
+/* Why an answer was written without thinking after all (llm.js `onPlain`),
+   in the words of the line that says so — under a story, under a card's
+   notes, under a longer explanation. */
+export function plainWhy(text, why) {
+  return why?.kind === "refused" && why.status
+    ? `${why.status}${why.detail ? `: ${why.detail}` : ""}`
+    : text.practicePlainWhy[why?.kind] || text.practicePlainWhy.refused;
 }

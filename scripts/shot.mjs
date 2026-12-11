@@ -15,12 +15,15 @@
      node scripts/shot.mjs out.png "text to read"      type it and translate
      node scripts/shot.mjs out.png "" "<js>"           then run something
 
-   TRIGLOSA_SETTINGS seeds the settings, TRIGLOSA_KEY a model key, TRIGLOSA_WAIT
+   TRIGLOSA_SETTINGS seeds the settings (the first steps shut and the
+   counting answered no unless it says otherwise), TRIGLOSA_MEMORY the word memory,
+   TRIGLOSA_KEY a model key, TRIGLOSA_WAIT
    the pause after Translate — a model endpoint needs much longer than the
    device. TRIGLOSA_SCHEME is "light" or "dark", for the scheme the checker is
-   not in. TRIGLOSA_PAGE is "settings", "card" or "welcome" — each is a window of its own
+   not in. TRIGLOSA_PAGE is "settings", "card" or "learn" — each is a window of its own
    in the app and a page of its own here. A card page outside the app finds no
    card to draw, so pass one in the third argument with renderCard.
+   TRIGLOSA_SIZE is the window's "width,height", for a narrow window.
    TRIGLOSA_SYSTEM is "windows" or "ios", for the page as another system
    draws it; "ios" also makes the browser a phone: its width, touch and no
    pointer to hover with.
@@ -55,7 +58,7 @@ const browser = spawn(CHROME, [
   "--remote-debugging-port=9222",
   /* The settings window opens wider than the others: its pages stand
      beside their list. */
-  `--window-size=${process.env.TRIGLOSA_SYSTEM === "ios" ? "393,852" : process.env.TRIGLOSA_PAGE === "settings" ? "840,640" : "748,770"}`,
+  `--window-size=${process.env.TRIGLOSA_SYSTEM === "ios" ? "393,852" : process.env.TRIGLOSA_PAGE === "settings" ? "780,640" : process.env.TRIGLOSA_PAGE === "learn" ? "560,680" : "748,770"}`,
   "about:blank",
 ], { stdio: "ignore" });
 
@@ -121,8 +124,14 @@ if (process.env.TRIGLOSA_SYSTEM) {
     source: `globalThis.TRIGLOSA_SYSTEM = ${JSON.stringify(process.env.TRIGLOSA_SYSTEM)};`,
   });
 }
+if (process.env.TRIGLOSA_SIZE) {
+  const [width, height] = process.env.TRIGLOSA_SIZE.split(",").map(Number);
+  await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
+}
 if (process.env.TRIGLOSA_SYSTEM === "ios") {
-  await send("Emulation.setDeviceMetricsOverride", { width: 393, height: 852, deviceScaleFactor: 3, mobile: true });
+  /* A phone 393 × 852 unless TRIGLOSA_SIZE names another. */
+  const [width, height] = (process.env.TRIGLOSA_SIZE || "393,852").split(",").map(Number);
+  await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 3, mobile: true });
   await send("Emulation.setTouchEmulationEnabled", { enabled: true });
 }
 /* Settings live in the browser's storage outside the app, and this browser
@@ -130,8 +139,14 @@ if (process.env.TRIGLOSA_SYSTEM === "ios") {
    The key is seeded the same way and for the same reason: outside the app
    there is no system key store, and the settings window looks different with
    one stored than without. */
+/* The first steps stay shut, the counting answered no, unless the seeded
+   settings say otherwise: they open at every start, and a photograph meant
+   for another page caught them. */
+const settings = { welcome: false, stats: false, ...JSON.parse(process.env.TRIGLOSA_SETTINGS || "{}") };
 const seeds = [
-  ["triglosa.settings", process.env.TRIGLOSA_SETTINGS],
+  ["triglosa.settings", JSON.stringify(settings)],
+  /* The word memory, as its file would hold it. */
+  ["triglosa.memory", process.env.TRIGLOSA_MEMORY],
   /* Each way to a model keeps a key of its own (keyAccount in setup.js). */
   ["triglosa.model-online", process.env.TRIGLOSA_KEY],
   ["triglosa.model-own", process.env.TRIGLOSA_KEY],
@@ -145,7 +160,7 @@ if (seeds.length) {
   });
 }
 
-const PAGES = { settings: "settings.html", card: "card.html", welcome: "welcome.html" };
+const PAGES = { settings: "settings.html", card: "card.html", learn: "learn.html" };
 const page = PAGES[process.env.TRIGLOSA_PAGE] || "";
 await send("Page.navigate", { url: `http://localhost:1420/${page}` });
 await sleep(1200);

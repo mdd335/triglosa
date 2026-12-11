@@ -156,7 +156,15 @@ export function verbFormPrompt({ source, reader, tenses, persons }) {
    window, so no language can leak into it and anything off the list is
    thrown away: nothing at all is a better answer than a wrong one, and the
    rules say so. The genders come from the pack; a language without any is
-   never asked for one. */
+   never asked for one.
+
+   The headword is what the reader's vocabulary is looked up by (memory.js):
+   a form met for the first time still finds the word kept under its
+   dictionary form (author 2026-11-19). A person keeps the gender the text
+   gives it — the reading never makes a man of a woman (author 2026-11-19);
+   a card holds both forms, which is how one finds the other.
+   Asked here, beside the class, and not in the meaning prompt, whose base
+   form is kept as given for anything but a verb. */
 export const WORD_CLASSES = [
   "noun", "proper noun", "adjective", "adverb", "pronoun", "preposition",
   "conjunction", "article", "numeral", "interjection", "verb",
@@ -169,15 +177,44 @@ export function wordClassPrompt({ source, genders = [], inText = true }) {
       : `A reader asked about ONE ${source} word on its own, possibly together with its article. Name its word class.`,
     "",
     "HARD RULES:",
-    "1. Reply with EXACTLY ONE line, exactly: <class> | <number> | <gender>",
+    "1. Reply with EXACTLY ONE line, exactly: <class> | <number> | <gender> | <headword>",
     `2. <class> = exactly one of: ${WORD_CLASSES.join(", ")}.${inText ? " Judge the word as it is used in THIS text." : ""}`,
     "3. <number> = singular or plural, only for a noun, a pronoun or an adjective whose form shows it. Otherwise a single hyphen.",
     genders.length
-      ? `4. <gender> = only for a noun: its grammatical gender, exactly one of: ${genders.join(", ")}. Otherwise a single hyphen.`
+      ? `4. <gender> = only for a noun: its grammatical gender, exactly one of: ${genders.join(", ")} - for a plural, the gender of its singular. Otherwise a single hyphen.`
       : `4. <gender> = a single hyphen. ${source} nouns have no grammatical gender.`,
     "5. An article in front of the word, or a preposition or article written onto it, belongs to it: judge the word itself.",
+    `5a. <headword> = the word as a ${source} dictionary lists it: a noun in the singular, an adjective in its basic form, a verb in its infinitive, without an article. A noun naming a person keeps the gender of the form given: its singular. Keep the accents and the spelling of the word; where it is already in that form, repeat it.`,
     "6. If the term is several words that are not one word with its article, or if you are not sure, reply with a single hyphen and nothing else. A wrong answer is far worse than none.",
-    "7. Only the English names listed above. The angle brackets mark the fields. No quotation marks, no extra text, no second line.",
+    `7. <class>, <number> and <gender> only in the English names listed above; <headword> in ${source}. The angle brackets mark the fields. No quotation marks, no extra text, no second line.`,
+  ].join("\n");
+}
+
+/* The base form of what the word class question does not take: a term or a
+   picked phrase of two words or more, and a card's word as the reader wrote
+   it (author 2026-11-19) — the form a dictionary lists it under, which the
+   vocabulary compares (memory.js). A fixed expression stays whole ("estar
+   de vuelta", never "estar"); words that only stand side by side come back
+   as they are given; a card's word written in several forms ("sucio, sucia",
+   "der/die Lehrer/in") its first, written out. In a text a person keeps
+   its gender, as in the class question (5a above); a card's word is the
+   masculine, from which the headword question writes both forms. */
+export function baseFormPrompt({ source, inText = true }) {
+  return [
+    inText
+      ? `A reader picked a ${source} word or phrase out of a text. Write the headword a ${source} dictionary lists it under.`
+      : `A reader wrote a ${source} word or phrase on a flashcard. Write the headword a ${source} dictionary lists it under.`,
+    "",
+    "HARD RULES:",
+    "1. Reply with EXACTLY ONE line: the headword alone.",
+    inText
+      ? "2. One word: a noun in the singular, an adjective in its basic form, a verb in its infinitive. A noun naming a person keeps the gender of the form given: its singular."
+      : "2. One word: a noun in the singular, an adjective in its basic form, a verb in its infinitive. A noun naming a person by a role, a job or a relation that has a masculine and a feminine form: ALWAYS the masculine singular, also when the word given is the feminine form. An animal: the general word a dictionary lists it under, in one form, whichever form was given.",
+    `3. A fixed expression - one a ${source} dictionary lists as an entry of its own: the whole expression in its dictionary form, its verb in the infinitive, a reflexive pronoun as the dictionary writes it, a subject or a pronoun that belongs to this one sentence left out or replaced the way the dictionary lists the expression. Never one word of it alone.`,
+    "4. Words that only stand side by side, no fixed expression: repeat them exactly as given - but a noun with an adjective or a noun describing it goes into the singular, every word kept.",
+    ...(inText ? [] : ["5. Written in more than one form - separated by a comma, a semicolon or a slash, or with an ending in brackets or after a slash: the first form, written out whole as rule 2 says."]),
+    `${inText ? 5 : 6}. No article in front of it, and no particle a dictionary puts in front of a verb. Keep the accents and the spelling; where it is already in that form, repeat it.`,
+    `${inText ? 6 : 7}. If you are not sure, repeat the words exactly as given. No quotation marks, no explanation, no second line.`,
   ].join("\n");
 }
 
@@ -194,7 +231,7 @@ export function abbreviationPrompt({ source, reader }) {
       ? "3. <translation>: a single hyphen. The expansion is already in the reader's language."
       : `3. <translation>: the ${reader} rendering of <expansion>. If <expansion> is a name nobody translates, write a single hyphen there.`,
     "4. If you cannot place the letters, reply with a single hyphen and nothing else. A confidently wrong expansion is the worst possible answer, far worse than none.",
-    "5. If the word is no abbreviation at all, the same: a single hyphen and nothing else.",
+    "5. If the word is no abbreviation at all - a name, an ordinary word or a phrase that is merely written in capitals - reply with the single word NONE.",
     "6. Never repeat the abbreviation itself, never explain what the thing is, never add a second line.",
     "7. The angle brackets mark the fields. Do not write them.",
   ].join("\n");
@@ -265,44 +302,38 @@ export function personNames(code) {
 
    In the reader's own language the paragraph is about the thing, not the
    word: register, situations and the words nearest to it told a native
-   reader what they knew, and an example sentence showed them a word they
-   use (run 80). No example comes with it there; the button for one stays.
-   The rules are numbered as they stand, so a learner's question reads as
-   it always did. */
-export function explainMorePrompt({ source, reader, level, inText = true, spelling, hasExamples = false }) {
+   reader what they knew (run 80). It brings no example sentence, in any
+   language (author 2026-11-22, run 115): examples are written by one
+   question alone, on their button.
+
+   Asked with thinking, the model follows every rule to the letter: told to
+   compare with the closest words yet to write nothing but the term in the
+   language learnt, it wrote "the similar word" and named none; told to
+   continue the note, it opened on "but". So a learner's paragraph names
+   the word it compares with, compares only where a learner would confuse
+   the two, and stands on its own (run 150). */
+export function explainMorePrompt({ source, reader, level, inText = true, spelling }) {
   const own = source === reader;
   const rules = [
     `Write ONE paragraph of 40 to 70 words in ${reader}, on a single line. No heading, no list, no markdown.`,
     own
       ? "Explain what the TERM refers to, the way a knowledgeable person answers when asked about it. For a name - a place, a person, an event, an institution - or a thing or idea of a particular field: the facts and background worth knowing - what it is, where and when, how it works, why it matters. For an ordinary verb, adjective or noun: what it means and involves in general, never the people, places or events of the text. The main facts before details: a figure, a date or a rule only where it is well known. Not the word: never its register, the situations it is used in or how it differs from similar words - the reader knows the language."
-      : "Explain the TERM itself, the way a knowledgeable person explains a word when asked: what it means, the idea or picture behind it, in which situations and registers it is used, and how it differs from the words closest to it.",
-    ...(own
-      ? ["Write the paragraph and nothing else: no example sentence."]
-      : [
-        "Then end the paragraph and write ONE example sentence, on a NEW line starting with the word EXAMPLE, in this shape and nothing else. Write a second such line only where the term has a second use so different that one sentence cannot show it:\n" +
-          `EXAMPLE: <kind> | <a short natural ${source} sentence> | <its ${reader} translation>`,
-        `<kind> is ONE word in ${reader} - two only where one will not do - saying what kind of use the sentence shows: the register, the situation or which sense of the term it is. Leave it empty for an ordinary use of the term, and keep the two separators.`,
-        hasExamples
-          /* Only where there are any: a rule about examples already shown is a
-             clause that costs a small model something and answers nothing in the
-             ordinary case, where the reader has asked for no sentence yet. */
-          ? "Every sentence is new - never the sentence from the text, and never one of the sentences already shown to the reader or a variation of one - and short: at most 9 words."
-          : "Every sentence is new - never the sentence from the text - and short: at most 9 words.",
-      ]),
-    "The paragraph is read straight after the short note, as its continuation: add what the note leaves out. Never restate what the note or the meaning already says, not even in other words, and do not open by defining the term again.",
+      : "Explain the TERM itself, the way a knowledgeable person explains a word when asked: what it means, the idea or picture behind it, in which situations and registers it is used, and, only where a learner would easily confuse it with another word, how the two differ, that word named.",
+    "Write the paragraph and nothing else: no example sentence.",
+    "The paragraph is read straight after the short note and adds what the note leaves out, in a paragraph that stands on its own and never mentions the note. Never restate what the note or the meaning already says, not even in other words, and do not open by defining the term again.",
     own
       ? "Write for an adult reader of the language."
-      : "Match the level: plain words for a beginner, nuance for an advanced reader, and sentences a reader at that level can read.",
+      : "Match the level: plain words for a beginner, nuance for an advanced reader. Either way, natural sentences that read easily, and every word you refer to named.",
     inText
       ? "The reader has the text in front of them: never retell it, never say what the term means in it, never write \"in your sentence\" or \"here\"."
       : "There is no text: never write \"here\" and never invent a context for the word.",
     "Never make the part of speech or the grammatical form the explanation.",
     own
       ? "If you do not know the term, say so in one sentence and invent nothing. State only facts you are sure of; leave out the rest."
-      : "If you do not know the term, say so in one sentence, write no example and invent nothing.",
+      : "If you do not know the term, say so in one sentence and invent nothing.",
     own
       ? `Everything is written in ${reader}.`
-      : `Everything is written in ${reader}, apart from the term itself and the ${source} example sentences.`,
+      : `Everything is written in ${reader}, apart from the term itself and the word it is compared with.`,
   ];
   return [
     inText
@@ -318,125 +349,60 @@ export function explainMorePrompt({ source, reader, level, inText = true, spelli
   ].join("\n");
 }
 
-/* One more example sentence, on a button of its own under the longer
-   explanation. A reader who asks for another one has read the ones already
-   there, so the only useful answer is one that is unlike them, and the ones
-   already shown therefore go into the question; the level decides both the
-   words and how long the sentence may be.
+/* One more example sentence: the one question that writes an example
+   anywhere in the app — a card as it is made, a card's plus, the reading
+   window's button. Asked plainly and never checked (author 2026-11-29,
+   run 139): written this short, the cloud model wrote no wrong sentence in
+   87, against a check that set right ones aside and took twice as long.
 
-   Unlike them in how the sentence is built, and not only in what it shows:
-   asked for "another situation, another register, or another sense", both
-   models kept the frame and swapped the nouns ("That song is emblematic of
-   the nineties") and reached for "colloquial" again and again, not being
-   shown the kinds already used. Told the kinds and the frame, and asked with
-   a higher temperature, rows with two alike sentences went from 11 of 21 to
-   4 on the cloud model. A verb comes as its base form and may take any tense
-   or person: given the form from the text, every sentence stood in that one. */
+   One meaning per sentence, chosen by the caller (`exampleMeaning`): told
+   all of a word's meanings and asked to show another than the examples
+   there, the cloud model wrote the second sentence in the same sense half
+   the time; given one, nearly never. The examples already there go with the
+   question, and the sentence differs from them in how it is built — told
+   only "another situation", both models kept the frame and swapped the
+   nouns (run 114). A slightly raised temperature for the same reason; at
+   0.8 a sentence now and then broke agreement ("La cocina es acogedor").
+   The translation natural, the meaning's word in it only where it reads so:
+   told the meaning alone, the models bent the translation toward it ("Wie
+   viel Verzögerung hat der Zug?", run 140), as a card's sentence is
+   translated (cardSentencePrompt). */
 export function exampleSentencePrompt({ source, reader, level, spelling }) {
   const own = source === reader;
   return [
-    `A reader is learning about ONE ${source} word or phrase and asked for one more example sentence.`,
     own
-      ? `${source} is the reader's own language.`
-      : `The reader's own language is ${reader}; they are learning ${source} at level ${level}.`,
+      ? `A reader is reading ${source}, their own language. Write one example sentence for a ${source} word, in the meaning given.`
+      : `A reader whose own language is ${reader} is learning ${source} at level ${level}. Write one example sentence for a ${source} word, in the meaning given.`,
     "",
-    "RULES:",
-    "1. Answer with ONE line and nothing else, in this shape:",
+    "- The word itself stands in it, in the form the sentence needs, in the meaning given and never in another sense.",
     own
-      ? `EXAMPLE: <kind> | <the ${source} sentence> |`
-      : `EXAMPLE: <kind> | <the ${source} sentence> | <its ${reader} translation>`,
-    `2. <kind> is ONE word in ${reader} - two only where one will not do - saying what kind of use the sentence shows: the register, the situation or which sense of the term it is. Leave it empty for an ordinary use of the term, and keep the two separators.`,
-    "3. The sentence holds the TERM itself, in whatever form the sentence needs. A verb may stand in any tense, person or mood, and a different one is a good way to differ.",
-    "4. It differs from every example already shown in what it shows - another situation or another sense of the term - AND in how it is built: the term in another role or place in the sentence, another construction, other opening words. The same sentence frame with other words filled in is the same example.",
-    "4a. The kind must be true of the sentence. Never a kind already shown unless the sentence really is of that kind, and never an ordinary sentence labelled colloquial or formal to make it look different.",
-    own
-      ? "5. A natural sentence an adult reader of the language would meet."
-      : "5. Match the level: words and sentence shapes a reader at that level can read.",
-    own
-      ? `5a. The sentence is written in ${source}.`
-      /* The one rule this question never carried, and the only one it was
-         seen to break: asked for a sentence unlike the ones already shown,
-         the model wrote a German one under an English term and copied it into
-         the translation field, so the row showed the same sentence twice. A
-         term that is a name looks the same in both languages and is where it
-         happens, which is why the rule says so. Measured over 15 answers per
-         model: the cloud model 12 of 15 without it, 14 with it, the local
-         model 15. Its position is not what decides — at the head of the list
-         it is no better — but naming the name case is. */
-      : `5a. The sentence itself is written in ${source}, never in ${reader} - also where the term is a name written the same way in both. ${reader} appears only in the translation, and the translation never repeats the sentence.`,
-    "6. At most 9 words. No heading, no list, no markdown, no explanation.",
-    ...(spelling ? [spelling] : []),
+      ? "- A native speaker would say it so; at most 10 words."
+      : "- A native speaker would say it so. Words and sentence shapes a reader at that level can read; at most 10 words.",
+    "- It is unlike every example already there in how it is built, not only in its words: the word in another form or another place in the sentence, another tense or person, a question or a request where they are statements. The same frame with other words filled in is the same sentence.",
+    "- Where the word very often goes with a particular word or preposition, the sentence shows it.",
+    ...(own ? [] : [`- The translation is natural ${reader}, as a native speaker would say it. Where it reads naturally, it renders the word with the meaning given.`]),
+    ...(spelling ? ["", spelling] : []),
+    "",
+    "Answer in exactly this shape, plain text, nothing else:",
+    `EXAMPLE: <the sentence in ${source}>`,
+    ...(own ? [] : [`TRANSLATION: <its translation into ${reader}>`]),
   ].join("\n");
 }
 
-function kindsShown(examples) {
-  const kinds = [...new Set(examples.map((one) => one.kind).filter(Boolean))];
-  return kinds.length ? [`Kinds already shown: ${kinds.join(", ")}`] : [];
-}
-
-export function exampleSentenceInput({ source, term, meaning, note, examples = [] }) {
+export function exampleSentenceInput({ source, term, meaning, examples = [] }) {
   return [
-    `Term (${source}): ${term}`,
-    `Short note already shown: ${[meaning, note].filter(Boolean).join(" - ") || "-"}`,
+    `Word (${source}): ${term}`,
+    ...(meaning ? [`Meaning: ${meaning}`] : []),
     examples.length
-      ? `Examples already shown:\n${examples.map((one) => `- ${one.sentence}`).join("\n")}`
-      : "No example has been shown yet.",
-    /* The kinds on a line of their own, not in front of each sentence: written
-       there, the local model copied the shape and dropped the separator. */
-    ...kindsShown(examples),
+      ? `Examples already there:\n${examples.map((one) => `- ${one.sentence}`).join("\n")}`
+      : "No example yet.",
   ].join("\n");
 }
 
-export function explainMoreInput({ source, term, text, meaning, note, inText = true, examples = [] }) {
+export function explainMoreInput({ source, term, text, meaning, note, inText = true }) {
   return [
     inText ? `Text (${source}): ${text}` : null,
     `Term: ${term}`,
     `Short note already shown: ${[meaning, note].filter(Boolean).join(" - ") || "-"}`,
-    examples.length
-      ? `Example sentences already shown:\n${examples.map((one) => `- ${one.sentence}`).join("\n")}`
-      : null,
   ].filter(Boolean).join("\n");
-}
-
-/* The longer explanation, checked line by line before it is shown. In the
-   reader's own language it is about the thing and holds facts, and the cloud
-   model got about one answer in twelve wrong (run 80); for a learner it is
-   about the word — a sense, a register, a construction, where the word comes
-   from — and an example sentence is a claim about the word too. A card's
-   notes are checked the same way (run 74). Each line is judged alone, and
-   only one called TRUE stands. */
-export function checkFactsPrompt({ source, reader = source }) {
-  if (source !== reader) {
-    return [
-      `You check a short explanation of a ${source} word, written in ${reader} for a learner of ${source} whose own language is ${reader}, and the ${source} example sentences that come with it.`,
-      "",
-      "Explanations like this are often partly invented: a sense the word does not have, a region, a construction or preposition it is said to take, an origin, a word it is said to differ from, a sentence no native speaker would say. Judge every numbered line on its own:",
-      `TRUE if every detail in it is right, as a ${source} dictionary and native speakers would confirm - a remark on tone or register where native speakers would broadly agree with it, an example where a native speaker would say it so and it uses the word in a sense it has; FALSE if any detail is wrong; UNSURE if you cannot confirm every detail.`,
-      "",
-      "Answer with one line per numbered line and nothing else: its number, then TRUE, FALSE or UNSURE.",
-    ].join("\n");
-  }
-  return [
-    `You check a short explanation of a ${source} term, written for a reader whose own language is ${source}.`,
-    "",
-    "Explanations like this are often partly invented: a date, a number, a place, a name, who is in charge, a rule, a cause, a part said to belong to it. Judge every sentence on its own:",
-    "TRUE if every detail in it is right, as a good reference work would confirm; FALSE if any detail is wrong; UNSURE if you cannot confirm every detail.",
-    "",
-    "Answer with one line per sentence and nothing else: its number, then TRUE, FALSE or UNSURE.",
-  ].join("\n");
-}
-
-/* The text the term stands in, the term, and the lines to judge, numbered:
-   the paragraph's sentences, then each example with its translation. */
-export function checkFactsInput({ source, term, text, sentences, examples = [] }) {
-  return [
-    ...(text ? [`Text (${source}): ${text}`] : []),
-    `Term: ${term}`,
-    "",
-    "Explanation:",
-    ...sentences.map((sentence, index) => `${index + 1}. ${sentence}`),
-    ...(examples.length ? ["", "Examples:"] : []),
-    ...examples.map((one, index) =>
-      `${sentences.length + index + 1}. ${one.sentence}${one.translation ? ` (${one.translation})` : ""}`),
-  ].join("\n");
 }

@@ -146,10 +146,20 @@ test("without an endpoint a refused pair stays the device's own gap", async () =
   /* The device names the language and will not translate the pair, and there
      is nothing to take over: the language downloads are exactly what is
      missing here, so this is the one case that keeps "missing". */
-  const device = { ...noDevice, detect: async () => "ru" };
+  const device = { ...noDevice, detect: async () => "ru", pairStatus: async () => "supported" };
   const { state } = await run({ settings: SETTINGS, translation: device, llm: null });
   for (const panel of state.panels.slice(1)) {
     assert.strictEqual(panel.status, "missing");
+  }
+});
+
+test("without an endpoint a pack that is there, or a pair Apple did not answer about, is no missing pack", async () => {
+  /* Author 2026-11-30: the phone said the packs were missing while the
+     settings showed them loaded. */
+  for (const pair of ["installed", ""]) {
+    const device = { ...noDevice, detect: async () => "ru", pairStatus: async () => pair };
+    const { state } = await run({ settings: SETTINGS, translation: device, llm: null });
+    for (const panel of state.panels.slice(1)) assert.strictEqual(panel.status, "no-answer", pair || "unknown");
   }
 });
 
@@ -315,6 +325,12 @@ test("a helper that is not there is not a language pack that is missing", async 
   }
 });
 
+test("an iPhone too old for Apple's translation is told apart from one that does not answer", async () => {
+  const old = { ...noDevice, running: async () => false, tooOld: () => true, detect: async () => "ru" };
+  const { state } = await run({ settings: SETTINGS, translation: old, llm: null });
+  for (const panel of state.panels.slice(1)) assert.strictEqual(panel.status, "old-system");
+});
+
 test("a panel that came to nothing says why, where the reason is known", async () => {
   /* "Nothing answers at this address" is worth more to the reader than "no
      answer came back", and by this point the seam has classified it. */
@@ -449,7 +465,7 @@ const TWO_TRANSLATED = {
 };
 
 /* A third panel whose translation does not come apart into as many sentences
-   as the original: it is left out rather than paired by guesswork. */
+   as the original: the sentences are paired in groups both agree on. */
 const ONE_SENTENCE_ENGLISH = {
   ...TWO_TRANSLATED,
   translate: async (from, to) => (to === "de" ? "Er kam nach Hause. Die Katze schlief." : "He came home and the cat slept."),
@@ -672,7 +688,7 @@ test("the hover's alignment is not asked where it has nothing to say", async () 
   assert.deepStrictEqual([short.state.glance, short.asked], [null, 0], "a single word");
 });
 
-test("a third panel that cannot be paired sentence by sentence is left out", async () => {
+test("a third panel that joins two sentences is aligned too, the reader's panel joined alike", async () => {
   const words = aligner();
   const state = await runText(TWO_SENTENCES, {
     settings: { ...SETTINGS, show: QUIET },
@@ -681,8 +697,10 @@ test("a third panel that cannot be paired sentence by sentence is left out", asy
     aligner: words,
     onChange: () => {},
   });
-  assert.deepStrictEqual(state.glance.panels, [1]);
-  assert.strictEqual(words.asked[0].length, 2, "each sentence against the reader's panel alone");
+  assert.deepStrictEqual(state.glance.panels, [1, 2]);
+  assert.strictEqual(words.asked[0].length, 3, "one group: against both panels, and the third against the reader's");
+  assert.deepStrictEqual(words.asked[0].map((pair) => pair.target),
+    ["Er kam nach Hause. Die Katze schlief.", "He came home and the cat slept.", "Er kam nach Hause. Die Katze schlief."]);
   assert.ok(state.glance.sentences.every((sentence) => sentence.units.length));
 });
 
@@ -822,7 +840,8 @@ test("a dictionary entry is one question per panel, with the sentence where ther
     sentence,
     onChange: () => {},
   });
-  const entries = llm.asked.filter((call) => !isTermQuestion(call));
+  /* The word's base form, for the vocabulary, is a question of its own. */
+  const entries = llm.asked.filter((call) => !isTermQuestion(call) && !call.system.includes("Name its word class"));
   assert.strictEqual(entries.length, 2, "no definition in front: one question per panel");
   assert.ok(entries.every((call) => call.user.includes("The input stands in this sentence: Je cherche une prise")));
   assert.deepStrictEqual(state.sentence, sentence);
@@ -887,6 +906,26 @@ test("in its sentence the term may reach past the looked-up word, never beside i
   const beside = lookupModel("delante de todos | vor allen | in aller Öffentlichkeit");
   assert.deepStrictEqual((await lookUp("pata", beside, { sentence })).words, [],
     "a phrase next to the word is the sentence's, not the word's");
+});
+
+test("a looked-up word's base form is named for the vocabulary, by its term where that is the word, else asked", async () => {
+  /* No term below the entry: the base form is asked as a term's is. */
+  const asked = [];
+  const classing = { asked, async chat(call) {
+    asked.push(call);
+    if (isTermQuestion(call)) return "NONE";
+    if (call.system.includes("Name its word class")) return "noun | plural | masculine | oso";
+    return "Bären | Bär";
+  } };
+  const state = await lookUp("los osos", classing);
+  assert.strictEqual(state.lookupBase, "oso");
+
+  /* The term below is the looked-up word: its base form serves, nothing more is asked. */
+  const term = lookupModel("zascandil | Wichtigtuer | jemand");
+  const kept = await lookUp("zascandil", term);
+  assert.strictEqual(kept.words[0].text, "zascandil");
+  const classQuestions = term.asked.filter((call) => call.system.includes("Name its word class")).length;
+  assert.ok(classQuestions <= 1, "the term's own class question, none for the button");
 });
 
 test("a dictionary entry asks for no term where terms are off or there is no model", async () => {
@@ -1238,4 +1277,17 @@ test("verbs and terms folded away are asked for once they are opened, and the re
     onChange: () => {},
   });
   assert.ok(short.length > 2, "asked as ever");
+});
+
+test("a translation the model could not finish is marked, and never stands as whole", async () => {
+  const llm = {
+    async chat({ maxTokens, onCut }) {
+      if (maxTokens <= 12) return "Niederländisch";
+      onCut?.();
+      return "übersetzt bis zur Hälfte";
+    },
+  };
+  const { state } = await run({ settings: SETTINGS, translation: noDevice, llm });
+  assert.ok(state.panels.slice(1).every((panel) => panel.cut === true));
+  assert.ok(!state.panels[0].cut);
 });

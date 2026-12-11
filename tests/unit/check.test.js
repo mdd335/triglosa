@@ -45,11 +45,12 @@ test("a question to the model the page on a translation does not list is found",
   assert.deepEqual(staleRequests("| Q1 | x |\n| Q2 | y |\n", ["detectPrompt", "translatePrompt", "headwordPrompt"], requests), []);
 });
 
-test("every prompt has its place on the page on a translation", async () => {
+test("every prompt has its place on the pages on a translation and on the learning", async () => {
   const { staleRequests, promptNames } = await import("../../scripts/check.mjs");
   const { readFileSync } = await import("node:fs");
-  const page = readFileSync(new URL("../../docs/behind-a-translation.md", import.meta.url), "utf8");
-  assert.deepEqual(staleRequests(page, promptNames()), []);
+  const pages = ["behind-a-translation.md", "behind-the-learning.md"]
+    .map((name) => readFileSync(new URL(`../../docs/${name}`, import.meta.url), "utf8")).join("\n");
+  assert.deepEqual(staleRequests(pages, promptNames()), []);
 });
 
 test("the README holds the headings the app links to", async () => {

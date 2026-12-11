@@ -1,16 +1,20 @@
 # What happens behind a translation
 
 Who is asked what, from the moment a text arrives until the sheet is
-complete — and who answers instead where the first one cannot.
+complete — and who answers instead where the first one cannot. Sections 1 to
+5 follow a reading with an AI model set up; [section 6](#6--without-an-ai-model)
+gathers what the app does without one. The questions asked for flashcards,
+the vocabulary and practice sentences are on a page of their own,
+[behind-the-learning.md](behind-the-learning.md).
 
 Three kinds of helper do the work, and every box below names its own:
 
 | | Who | Where it runs |
 |---|---|---|
-| **Q1 … Q20** | the **AI model** set up in the settings | wherever its endpoint is — the only requests that leave the app |
+| **Q1 … Q17** | the **AI model** set up in the settings | wherever its endpoint is — the only requests that leave the app |
 | **Triglosa** | two small models that come with the app: the language identifier and the word aligner | on this machine |
 | **Apple** | the system's recognizer, translation, tagger and dictionary | on this machine, Mac and iPhone |
-| **System** | the spelling checker of macOS or Windows | on this machine |
+| **System** | the spelling checker of Windows, macOS or iOS | on this machine |
 
 Every request to the AI model has a number. The [table at the end](#every-request-to-the-ai-model)
 lists them all.
@@ -19,7 +23,7 @@ lists them all.
 
 ```mermaid
 flowchart TD
-  IN["A text arrives"] --> SAME{"Same text as one of the last five?"}
+  IN["A text arrives"] --> SAME{"Same text as one of the last kept (five unless set otherwise)?"}
   SAME -->|yes| KEPT["Shown again, nothing asked"]
   SAME -->|no| LANG["1 · Name the language"]
   LANG --> LEN{"More than three words?"}
@@ -79,15 +83,16 @@ flowchart TD
   its own panel and level; its verbs are not asked. A word or two named as
   some other language outside the app's eight is read as that language where
   it is written in its script.
-- Not named and no AI model: the panels say so, and nothing else happens.
 
 ## 2 · Translating
 
 One translation per panel. A setting decides who goes first; the other steps
 in wherever the first comes back empty, and the panel's heading says so.
 The AI model translates both panels side by side, Apple one after the other.
-Where both come back empty and Apple lacked a pack it could download, the
-panel names that pack rather than only saying no answer came.
+Apple, refusing a text at once, is asked once more a moment later. Where
+both come back empty and Apple says a pack it could download is missing,
+the panel names that pack; otherwise it says no answer came and offers to
+try again.
 
 ```mermaid
 flowchart TD
@@ -103,7 +108,7 @@ flowchart TD
   AP1 -->|answers| OK
   AP1 -->|empty| HAS{"AI model set up?"}
   HAS -->|yes| Q2B["Q2 · AI model translates"]
-  HAS -->|no| MISS(["Language pack missing, or Apple's translation unavailable"])
+  HAS -->|no| MISS(["Language pack missing where Apple says so, Apple's translation unavailable, or no answer received"])
   Q2B -->|answers| OKF
   Q2B -->|empty| NA
 
@@ -111,8 +116,8 @@ flowchart TD
   class Q2A,Q2B model
 ```
 
-Without an AI model the run ends here — except for the hover, which the word
-aligner works out by itself (next section).
+Without an AI model the run ends here, but for the hover
+([section 6](#6--without-an-ai-model)).
 
 ## 3 · Below the translations
 
@@ -127,13 +132,15 @@ flowchart TD
   START --> TR["Translations (section 2)"]
 
   Q3 --> Q4["Q4 · Write out each abbreviation"]
-  Q3 --> Q5["Q5 · Word class of each single word"]
+  Q3 --> Q5["Q5 · Word class and headword of each single word"]
+  Q3 --> Q17["Q17 · Headword of each phrase"]
   Q6 --> Q7["Q7 · Explain the hardest verbs"]
 
   TR --> AL["Triglosa · word aligner"]
 
   Q4 --> MT(["Terms marked in the translations"])
   Q5 --> MT
+  Q17 --> MT
   AL --> MT
   Q7 --> MV(["Verbs marked in the translations"])
   AL --> MV
@@ -142,12 +149,16 @@ flowchart TD
 
   classDef model stroke:#18daf1,stroke-width:3px
   classDef own stroke-dasharray:6 4
-  class Q3,Q4,Q5,Q6,Q7 model
+  class Q3,Q4,Q5,Q17,Q6,Q7 model
   class AL own
 ```
 
 - Terms or verbs switched off in the settings are neither asked nor drawn;
   folded away as a reading starts, they are asked for once opened.
+- Words the reader hid from the terms, or that left them by themselves once
+  learned, are named after the text where it holds them, and Q3 is told to
+  leave them out; a term among them that comes back all the same is dropped.
+  A text holding none of them is asked as before.
 - The aligner places every term and verb form, of one word or several: its
   links, and beside them the words of the translation that nothing outside
   the entry is linked to and that hold on to a word inside it most — "too"
@@ -174,44 +185,44 @@ flowchart TD
   S -->|yes| LS["Language named from the sentence (section 1)"]
   S -->|no| LW["Language named from the words (section 1)"]
   LS --> WL["System · spelling checker: the words' own language, where the sentence's does not know them and one other of the reader's does"]
-  WL -->|"a dictionary missing"| Q21["Q21 · The words' language in their sentence"]
-  Q21 --> Q11
-  WL --> Q11
-  LW --> Q11["Q11 · Dictionary entry, upper panel"]
+  WL -->|"a dictionary missing"| Q16["Q16 · The words' language in their sentence"]
+  Q16 --> Q8
+  WL --> Q8
+  LW --> Q8["Q8 · Dictionary entry, upper panel"]
   WL --> SP
   LW --> SP["System · spelling checker"]
-  SP -->|"no dictionary of the languages concerned knows a word"| Q20["Q20 · The word meant, or OK"]
-  Q20 -->|"before the entries"| Q11
-  SP -->|"…and no AI model"| OFFER(["Offered: Did you mean …?"])
-  Q20 -->|"a correction"| MEANT(["Shown corrected; asked on about the word meant"])
-  Q11 --> Q11B["Q11 · Dictionary entry, lower panel"]
-  Q11 -->|"its lines, where in the reader's language"| Q3S["Q3 · Find the one term"]
-  Q11 --> WR["System · spelling checker: a line in another language than the panel's is left out"]
-  Q11B --> WR
+  SP -->|"no dictionary of the languages concerned knows a word"| Q15["Q15 · The word meant, or OK"]
+  Q15 -->|"before the entries"| Q8
+  Q15 -->|"a correction"| MEANT(["Shown corrected; asked on about the word meant"])
+  Q8 --> Q8B["Q8 · Dictionary entry, lower panel"]
+  Q8 -->|"its lines, where in the reader's language"| Q3S["Q3 · Find the one term"]
+  Q8 --> WR["System · spelling checker: a line in another language than the panel's is left out"]
+  Q8B --> WR
 
-  WR -->|"empty, or no AI model"| APS["Apple · plain translation"]
+  WR -->|"empty, or every line left out"| APS["Apple · plain translation"]
   APS -->|empty| NAS(["No answer received, or language pack missing"])
-  APS -->|"no AI model"| TAG["Apple · tagger: a verb's base form, checked by the System · spelling checker"]
-  TAG --> DIC["Apple · dictionary: does one hold the words?"]
-  DIC --> DROW(["The words' row: base form, meaning from the reader's panel or the base form's translation, Apple's dictionary in place of an explanation"])
 
   Q3S --> Q45["Q4 · Q5: abbreviation, word class"]
   Q3S --> VB{"With its sentence, in the same language?"}
   VB -->|yes| Q6S["Q6 · Find the sentence's verb forms"]
-  VB -->|no| Q12["Q12 · Is it a verb form?"]
+  VB -->|no| Q9["Q9 · Is it a verb form?"]
   Q6S -->|"a form holds the word"| Q7S["Q7 · Explain that one verb"]
-  Q12 -->|"it is one"| Q7S
+  Q9 -->|"it is one"| Q7S
   Q7S -->|"Q5 names no class but verb or adjective"| ROW(["The term drawn as a verb"])
   Q45 -->|"a noun or the like"| KEEP(["The term as it came, with its class"])
+  Q3S -->|"no term that is the looked-up words"| QB["Q5 · Q17: the looked-up words' headword, for the vocabulary"]
 
   classDef model stroke:#18daf1,stroke-width:3px
-  class Q11,Q11B,Q3S,Q45,Q6S,Q12,Q7S,Q20,Q21 model
+  class Q8,Q8B,Q3S,Q45,QB,Q6S,Q9,Q7S,Q15,Q16 model
 ```
 
 The lower panel's entry and the term are asked side by side, after the upper
 panel's entry has arrived. Where that entry is in the reader's language, the
-term's question is given its lines, and the term explains one of them. A word that may be misspelled is asked about
-(Q20) first, and every entry and the term are then asked about the word
+term's question is given its lines, and the term explains one of them. Where no
+term is the looked-up words themselves, their headword is asked after it (Q5,
+or Q17 for several words), so that the card button can tell a word kept in
+another form. A word that may be misspelled is asked about
+(Q15) first, and every entry and the term are then asked about the word
 meant; the reader can have the word looked up as typed. Where the spelling
 checker is slow to answer, the upper panel's entry goes ahead as typed and
 the rest waits a second at most for the word meant. Words the language
@@ -221,19 +232,11 @@ their sentence's — a Spanish word in an English sentence — are looked up in
 their own where the spelling checker knows them in it and not in the
 sentence's — where a dictionary that would tell is missing (Windows has
 one only for a language added to the system), the AI model is asked which
-(Q21); the entries still get the sentence, the term does not. A line of an
+(Q16); the entries still get the sentence, the term does not. A line of an
 entry that the panel's spelling checker does not know and another
 language's does — "ehrlich" in a Spanish entry — is left out; where every
 line goes, Apple translates. Nothing is placed in the translations and no hover
 is worked out: the panels hold lists, not sentences.
-
-Without an AI model the words' row stands all the same, from what the machine
-says: a single word's base form where Apple's tagger calls it a verb in its
-sentence and alone, with no particle after it there, and the spelling checker
-knows the base form; its meaning from the reader's panel, a verb's Apple's
-translation of its base form; and in place of an
-explanation a button to Apple's dictionary, where one the reader has holds
-the words. Nothing rates or explains them.
 
 ## 5 · On request
 
@@ -243,44 +246,47 @@ Nothing here is asked until the reader clicks.
 flowchart LR
   PICK["Words picked in a panel"] --> LONG{"More than six words?"}
 
-  LONG -->|"yes: a passage"| Q15P["Q15 · Translate the pick whole"]
+  LONG -->|"yes: a passage"| Q11P["Q11 · Translate the pick whole"]
 
-  LONG -->|no| Q13["Q13 · Meaning and note"]
-  LONG -->|no| Q12["Q12 · Person and tense"]
-  LONG -->|no| Q5["Q5 · Word class (a single word)"]
+  LONG -->|no| Q10["Q10 · Meaning and note"]
+  LONG -->|no| Q9["Q9 · Person and tense"]
+  LONG -->|no| Q5["Q5 · Word class and headword (a single word)"]
+  LONG -->|no| Q17["Q17 · Headword (several words)"]
   LONG -->|no| Q4["Q4 · Write out an abbreviation"]
-  LONG -->|no| Q15["Q15 · Translate the pick whole (several words)"]
-  PICK -->|"no AI model, or it failed"| BARE["Triglosa · aligner, Apple · tagger, dictionary and translation"]
+  LONG -->|no| Q11["Q11 · Translate the pick whole (several words)"]
   PICK --> SPA(["Triglosa · aligner marks it in the other panels"])
 
-  Q13 --> Q16["Q16 · Synonyms (up to two words)"]
-  Q12 --> Q16
-  Q16 --> SYN["A synonym clicked"]
-  SYN --> AGAIN["Q13 · Q12 · Q5 · Q16 about the synonym"]
+  Q10 --> Q12["Q12 · Synonyms (up to two words)"]
+  Q9 --> Q12
+  Q10 --> Q10B["Q10 · Meaning and note of the base form (a verb form)"]
+  Q9 --> Q10B
+  Q12 --> SYN["A synonym clicked"]
+  SYN --> AGAIN["Q10 · Q9 · Q5 · Q12 about the synonym"]
 
   classDef model stroke:#18daf1,stroke-width:3px
-  class Q15P,Q13,Q12,Q5,Q4,Q15,Q16,AGAIN model
+  class Q11P,Q10,Q10B,Q9,Q5,Q17,Q4,Q11,Q12,AGAIN model
 ```
 
 And on every row — a term, a verb, a picked word — two buttons:
 
 ```mermaid
 flowchart LR
-  ROWS["A row's buttons"] --> Q18["Q18 · A longer explanation"]
-  Q18 --> Q22["Q22 · its sentences and examples checked"]
-  ROWS --> Q19["Q19 · One more example (four at most)"]
+  ROWS["A row's buttons"] --> Q13["Q13 · A longer explanation"]
+  ROWS --> Q14["Q14 · One more example (three at most)"]
 
   classDef model stroke:#18daf1,stroke-width:3px
-  class Q18,Q22,Q19 model
+  class Q13,Q14 model
 ```
 
 The questions about a picked word go out together; only the synonyms wait,
-for the base form the meaning's answer brings. Without an AI model, or where
-it fails, a picked word is answered as far as the machine goes: its places by
-the aligner, its meaning from the reader's panel and Apple's translation, a
-verb's base form by Apple's tagger as in short mode, and Apple's dictionary
-in place of an explanation where one holds it. A synonym already looked up,
-and a step back along the synonyms, asks nothing again.
+for the base form the meaning's answer brings, and where that base form is
+another word than the one picked, the meaning is asked once more about it,
+beside the synonyms: its meanings are the base form's, not the form's.
+Where the AI model fails, a picked word is answered as without one
+([section 6](#6--without-an-ai-model)). A word picked again in the
+same text, a synonym already looked up and a step back along the synonyms ask
+nothing again: the last thirty answers are kept, with a longer explanation
+and examples asked for since, in every window until the app quits.
 
 ### Another language, chosen in a heading
 
@@ -296,7 +302,7 @@ they stay as they were; only the new panel is asked for.
 
 ```mermaid
 flowchart LR
-  CH["Another language for a translation"] --> NEW["Q2 · AI model translates (Q11 in short mode), or Apple"]
+  CH["Another language for a translation"] --> NEW["Q2 · AI model translates (Q8 in short mode), or Apple"]
   NEW --> AL["Triglosa · the word aligner places the terms and verbs again"]
   AL --> HOV(["The hover again"])
 
@@ -304,31 +310,74 @@ flowchart LR
   class NEW model
 ```
 
+## 6 · Without an AI model
+
+With no AI model set up — or on the iPhone, before the reader has allowed a
+text to go to one — the machine answers as far as it can, and nothing rates
+or explains. Where a model is set up but fails, the same steps stand in for a
+translation (section 2), a dictionary entry and a picked word.
+
+```mermaid
+flowchart TD
+  NO["No AI model"] --> LANG{"Language named? (section 1, without Q1)"}
+  LANG -->|"no"| NONE(["The panels say so, and nothing else happens"])
+  LANG -->|yes| LEN{"More than three words?"}
+
+  LEN -->|yes| TR["Apple · translation, one panel after the other"]
+  TR --> HOV["Triglosa · word aligner: the hover"]
+
+  LEN -->|no| SP["System · spelling checker: a word no dictionary knows"]
+  SP --> OFFER(["Offered: Did you mean …?"])
+  LEN -->|no| APS["Apple · plain translation per panel"]
+  APS --> TAG["Apple · tagger: a verb's base form, checked by the System · spelling checker"]
+  TAG --> DIC["Apple · dictionary: does one hold the words?"]
+  DIC --> ROW(["The words' row"])
+
+  HOV --> PICK["A word picked"]
+  PICK --> BARE(["Its row, built as in short mode"])
+
+  classDef own stroke-dasharray:6 4
+  class HOV own
+```
+
+- **Translation**: Apple's, on the Mac and the iPhone; Windows has none, so
+  there the panels say what is missing. Terms and verbs are not drawn.
+- **The words' row** in short mode, and a picked word's: a single word's base
+  form where Apple's tagger calls it a verb in its sentence and alone, with
+  no particle after it there, and the spelling checker knows the base form;
+  its meaning from the reader's panel, a verb's from Apple's translation of
+  its base form; the base form the vocabulary finds the words by from the
+  tagger; and in place of an explanation a button to Apple's dictionary,
+  where one the reader has holds the words. A picked word is also marked by
+  the aligner in the other panels.
+- **A typo** is only offered, never put right by itself: the spelling
+  checker's own word, where it is close to the one typed.
+
 ## Every request to the AI model
 
 | | Asks for | When | How many | Who answers otherwise |
 |---|---|---|---|---|
 | Q1 | the language of the text (its first 600 characters); up to three words, checked against the reader's languages one by one | function words, identifier and Apple's recognizer were all unsure — or one of them is sure of a language the app does not offer and the other names another, or the identifier is sure a word or three is in a language the reader does not read; on the Mac and iPhone a word or three also only where the dictionaries did not settle it | 1 | what the identifier was sure of, else Apple's best guess; else the language stays unnamed |
-| Q2 | the translation of the whole text | the AI model goes first, or Apple came back empty | 1 per panel; 1 for a translation put into another language | Apple's translation (Mac) |
-| Q3 | the difficult terms, up to three, each with a meaning and a note | terms switched on; in short mode held to one term | 1; once more where the notes came back in the wrong language (told by word lists, or by the identifier for a language the app is not optimised for), or only loanwords were found | nobody — the section is not drawn |
-| Q4 | an abbreviation written out | a term or a picked word looks like an abbreviation | 1 each | nobody — the row stands without it |
-| Q5 | the word class | a term or a picked word is a single word, or one with its article | 1 each | nobody |
+| Q2 | the translation of the whole text | the AI model goes first, or Apple came back empty | 1 per panel; 1 for a translation put into another language | Apple's translation (Mac and iPhone) |
+| Q3 | the difficult terms, up to three, each with a meaning and a note | terms switched on; in short mode held to one term; words hidden from the terms named after the text | 1; once more where the notes came back in the wrong language (told by word lists, or by the identifier for a language the app is not optimised for), or only loanwords were found | nobody — the section is not drawn |
+| Q4 | an abbreviation written out, or that it is none | a term or a picked word looks like an abbreviation | 1 each | nobody — the row stands without it |
+| Q5 | the word class, and the headword the vocabulary finds the word by | a term or a picked word is a single word, or one with its article; in short mode the looked-up words where no term is them | 1 each | nobody |
 | Q6 | every verb form in the text | verbs switched on; in short mode on the looked-up word's sentence, where it is in the word's language | 1 | nobody — the section is not drawn |
 | Q7 | base form, meaning, person and tense of the hardest forms | Q6 found any | 1 | nobody |
-| Q11 | a dictionary entry: up to three translations with notes | short mode | 1 per panel; 1 for a panel put into another language | Apple's plain translation (Mac) |
-| Q12 | person and tense, or that it is no verb form | a picked word; a looked-up word without its sentence | 1 | nobody |
-| Q13 | meaning and note of a picked word | a word is picked, or a synonym clicked | 1; once more where the note came back in the wrong language | nobody |
-| Q15 | the pick translated whole | several words picked, not in the reader's own language | 1 | nobody |
-| Q16 | synonyms | a pick of up to two words | 1 | nobody |
-| Q18 | a longer explanation | its button | 1 | nobody |
-| Q19 | one more example sentence | its button | 1 | nobody |
-| Q20 | the word a looked-up text was meant to be, or OK | short mode, and the system's spelling checker knows a word in none of the reader's languages nor in the one it was found to be in | 1 | the spelling checker's own word, only offered (Mac without an AI model); else nobody |
-| Q21 | the language of a looked-up word in its sentence: the sentence's or another of the reader's | short mode with the sentence, and the system's spelling checker lacks a dictionary that would tell | 1 | nobody — the sentence's language stands |
-| Q22 | which lines of a longer explanation are right — its sentences and examples: true, false or unsure | Q18 answered | 1 | nobody — only the lines called true are shown |
+| Q8 | a dictionary entry: up to three translations with notes | short mode | 1 per panel; 1 for a panel put into another language | Apple's plain translation (Mac and iPhone) |
+| Q9 | person and tense, or that it is no verb form | a picked word; a looked-up word without its sentence | 1 | nobody |
+| Q10 | meaning and note of a picked word | a word is picked, or a synonym clicked | 1, and 1 more about the base form where a verb form was picked; once more where the note came back in the wrong language | nobody |
+| Q11 | the pick translated whole | several words picked, not in the reader's own language | 1 | nobody |
+| Q12 | synonyms | a pick of up to two words | 1 | nobody |
+| Q13 | a longer explanation, with no example, asked with thinking | its button | 1 | nobody — where thinking is refused, it is asked without |
+| Q14 | one more example sentence, in the next of the word's meanings | its button; a card as it is made, and a new card's word or meaning arrow, unless switched off in the settings | 1; once more where it came in the reader's language | nobody |
+| Q15 | the word a looked-up text was meant to be, or OK | short mode, and the system's spelling checker knows a word in none of the reader's languages nor in the one it was found to be in | 1 | the spelling checker's own word, only offered (Mac and iPhone without an AI model); else nobody |
+| Q16 | the language of a looked-up word in its sentence: the sentence's or another of the reader's | short mode with the sentence, and the system's spelling checker lacks a dictionary that would tell | 1 | nobody — the sentence's language stands |
+| Q17 | the headword the vocabulary finds a phrase by: a fixed expression whole in its dictionary form, a noun group in the singular | a term or a picked word of two to six words that Q5 does not take; in short mode the looked-up words where no term is them; also a card's word as it is written, and each meaning a card brings as it was met — a row's, the reader's own looked-up word, one selected alone; a verb's are infinitives already and not asked | 1 each | nobody — the phrase is found as it stands |
 
 For a text of a few sentences with everything switched on, that comes to
 about eight requests: two translations, the terms with a word class or two,
 and two for the verbs.
 
-Every request asks the model not to think. A rate limit or a server error is
+Every request of a reading asks the model not to think but Q13, the longer explanation. A rate limit or a server error is
 waited out twice; a wrong key or address answers at once.

@@ -9,7 +9,8 @@ Tauri 2 with Vite and plain JavaScript — no TypeScript, no framework. A Rust
 shell holds the global shortcut, the menu bar or tray symbol, the key store,
 the text capture, the connection to the AI model and the updater. On the Mac
 a small Swift helper talks to Apple's on-device translation over HTTP on
-`127.0.0.1:51737`. Two small models come with the app, one naming a text's
+`127.0.0.1:51737`. The iPhone app is the same page and the same shell, built
+for iOS, with a few Swift files of its own in place of the helper. Two small models come with the app, one naming a text's
 language and one matching words to their translations. Everything else the
 app knows about language comes from an OpenAI-compatible model endpoint the
 reader configures.
@@ -22,7 +23,9 @@ reader configures.
   Swift. For the Intel build as well: `rustup target add x86_64-apple-darwin`.
 - **Windows:** Visual Studio's C++ build tools. There is no Swift helper and no
   signing step.
-- **Google Chrome**, only for `scripts/shot.mjs`.
+- **iPhone:** Xcode itself, not only its command line tools, signed in with an
+  Apple developer account (`scripts/ios.mjs` says what it needs where it stops).
+- **Google Chrome**, only for `scripts/shot.mjs` and `npm run test:phone`.
 - **cargo-audit** (`cargo install cargo-audit`), only for `npm run security`.
 
 ## Commands
@@ -33,6 +36,7 @@ npm run sidecar               # Mac: build the Swift helper (once, and after cha
 npm run app                   # the window with live reload (does not rebuild the helper)
 npm run dev                   # the page alone in the dev server, for shot.mjs
 npm test                      # unit tests, a few seconds, no external services
+npm run test:phone            # the phone's bars in a headless Chrome; the commit check runs it where src/ui/ changed
 npm run lint                  # ESLint's recommended rules (eslint.config.js)
 npm run check                 # links, rustfmt, ESLint, this page's completeness, every model question listed
 npm run security              # known vulnerabilities in the npm and Rust dependencies (needs cargo-audit)
@@ -58,20 +62,17 @@ Microsoft Store that `scripts/windows/store-package.ps1` makes of the same
 program. `scripts/windows/store-try.sh` signs one with a test certificate and
 installs it in the machine. `scripts/windows/` builds
 and drives the app in a Windows virtual machine over SSH from a Mac.
-`scripts/mac-vm/` does the same in a macOS one made with Tart: `driver.sh`
-puts a small helper there that points and presses keys, `install.sh` the
-built app, and `series.sh` points at every word of a test page, or of any
-page, in Safari, Chrome or Firefox (`firefox-words.mjs` asks Firefox from
-this side of a tunnel, `firefox-user.js` is its test profile) and lists what
-the word and the sentence under the pointer brought;
-`scripts/windows/series.sh` does that in Edge, Chrome and Firefox. `tour.sh`,
-on either system, tries each way once for real, a few minutes in all: the
-selection, Insert, text from a screenshot, a PDF (`mac-vm/tour.pdf`), a plain
-text editor, the window over a full screen and a card sent to Anki, with
-`scripts/tour-model.mjs` standing in for the AI model.
-`scripts/capture-check.sh` runs all of them, one machine after the other.
-`scripts/windows/quick.sh` puts a build in the Windows machine without its
-installer, minutes sooner than `install.sh`. Both series
+`scripts/mac-vm/` does the same in a macOS one made with Tart: `vm.sh` runs a
+command there or copies a file, `drive.sh` runs one in its logged-in session
+through the helper that `driver.sh` puts there (`driver.swift`), which points
+and presses keys; `install.sh` puts the built app there, and `shot.sh`
+photographs the screen after `capture-approval.sh` has pushed macOS's monthly
+question about screen recording out of the way. `tour.sh`, on either system,
+tries each way once for real, a few minutes in all: the selection in a plain text editor, Insert, text from a
+screenshot, the window over a full screen (`mac-vm/page.html`, selected
+whole) and a card sent to Anki, with `scripts/tour-model.mjs` standing in
+for the AI model. `scripts/windows/quick.sh` puts a build in the Windows
+machine without its installer, minutes sooner than `install.sh`. Both tours
 read what the window took from the file `TRIGLOSA_TRACE` names, which the
 app writes only where it was started with it.
 
@@ -87,9 +88,11 @@ built app.
 ## How a reading goes
 
 [behind-a-translation.md](behind-a-translation.md) draws all of it: every
-question the model is asked, and who answers where it cannot. A new prompt
-gets its row and its box there, and `npm run check` says so where one is
-missing.
+question the model is asked, and who answers where it cannot.
+[behind-the-learning.md](behind-the-learning.md) does the same for
+flashcards, the vocabulary, reviews and practice sentences. A new prompt
+gets its row and its box on one of them, and `npm run check` says so where
+one is missing.
 
 1. The global shortcut or the text field hands a text to `run.js`.
 2. `detect.js` names its language — the function words first, then the
@@ -115,7 +118,7 @@ Three lines run through all of it:
 ## Layout
 
 ```
-index.html, settings.html, card.html, welcome.html, screen.html, note.html   the windows' pages
+index.html, settings.html, card.html, learn.html, screen.html, note.html   the windows' pages
 src/
   run.js          one reading, start to finish — decides, draws nothing
   ask.js          every question the model is asked — sends, decides nothing
@@ -124,12 +127,21 @@ src/
   highlights.js   which fragments are marked in which panel
   glance.js       what a word became in the reader's translation, for the hover
   examples.js     the example sentences under a row: joined, never replaced
+  kept-answers.js a picked word's answer kept while the app runs, and what names it
   vocabulary.js   which entries are worth showing at all
   card.js         a flashcard's three fields, and which goes where
   history.js      whether a text has been read already
+  memory.js       the word memory: the words a reader knows or is learning
+  sync.js         syncing: a device's file in the shared folder, and how the copies become one
+  exchange.js     the vocabulary as a file out and in, and the instructions for a chatbot that moves cards from and to another app
+  schedule.js     when a word is asked again (FSRS-6, through ts-fsrs)
+  review.js       which card is asked next, and what is left today
+  growth.js       how a language's vocabulary grew, day by day, worked out from its answers
+  days.js         the days learned on, counted from the answers kept
+  reminders.js    a phone's reminders of due cards, worked out beforehand
+  practice.js     practising sentences: which words a story holds, and where its words stand
   sentence.js     the sentence a looked-up word stands in
   screen-text.js  the lines read off the screen, put back in order as text
-  screen-pointer.js the word under the pointer, found in what was read off the screen around it
   spelling.js     whether a looked-up word may be misspelled, and as what
   base-form.js    a verb's base form by Apple's tagger, where no model says it
   settings.js     everything the reader can decide, normalised
@@ -159,6 +171,10 @@ src/
     shortcut.js     the global shortcuts
     windows.js      the app's own windows and its menu bar or tray entry
     store.js        the settings file
+    memory.js       the word memory's file
+    kept.js         where the picked words' answers and the stories under way are kept: the shell, or the page
+    sync.js         the shared folder through the shell or the iPhone's Swift, and when a sync runs
+    reminders.js    a phone's reminders, handed to the system
     keychain.js     the API key, in the keychain or Credential Manager
     anki.js         Anki, over AnkiConnect
     anki-mobile.js  Anki on a phone, through AnkiMobile's own addresses
@@ -170,6 +186,7 @@ src/
   ui/             the app's windows:
     app.js          the reading window, wired
     reading-view.js drawing one reading
+    reading-help.js the reading window's question mark: who did what, the hidden words (computer), how it is used
     marking.js      a panel's text with its marks
     selection.js    picking a word out of a panel
     glance-view.js  the hover
@@ -177,25 +194,44 @@ src/
     settings-view.js, settings-window.js   the settings
     settings-sheet.js   the settings on a phone, over the reading in the same page
     model-setup.js  the settings' two ways to an AI model
-    card-view.js, card-window.js           the flashcard
-    card-improver.js    the wand behind a card
+    vocabulary-exchange.js  the settings' export, import and instructions for a chatbot
+    card-view.js, card-window.js           the flashcard being made
+    card-form.js                           a card's parts as fields to write in
+    learn-view.js       the vocabulary: the list of words, and one word
+    growth-view.js      the bar above the list, opening into how the words grew
+    days-view.js        the bar under Learning, opening into a calendar of the days learned on
+    answers-view.js     a word's page: its last answers, a square each
+    scrub.js            pointing into a chart with the pointer or a finger, the page's scroll left alone
+    learn-window.js     the home on a computer: three buttons over the vocabulary
+    learn-page.js       the vocabulary's page, a computer's window and a phone's sheet alike
+    learn-sheet.js      the vocabulary and learning on a phone, over the reading in the same page
+    phone-areas.js      the phone's bar: translation, vocabulary, learning and settings, a plus joined to the translation
+    sticky-heading.js   the title line naming the section at the top
+    edge-swipe.js       a phone's sheets: a finger swept in from the left edge goes one step back
+    practice-view.js, practice-round.js    practising sentences: the page, and the round going on
+    example-hover.js    the vocabulary's example sentences under the pointer: a word and what it became
+    card-improver.js    a card made as it comes in, its empty fields filled, its pluses
     card-layer.js       the flashcard on a phone, over the reading in the same page
     phone-sheets.js     a phone's first steps, and its question before a text first goes to the AI model
-    welcome-view.js, welcome-window.js     the first steps, shown at a start
+    welcome-view.js, first-steps.js        the first steps, shown in the home until put away
     example-view.js the first steps' example: a reading made beforehand, drawn from its snapshot
     example-snapshot.js the example as the reading window drew it, written by scripts/example-snapshot.mjs
     example-links.js    its word aligner's links, written by scripts/example-links.mjs
     screen-window.js                       the frame drawn over a screen (Windows)
     note-window.js                         a note said without the reading window, which goes by itself
-    elements.js, icons.js, preview.js      small shared pieces
-    labels.js       the interface, one file per language under labels/
+    elements.js, icons.js                  small shared pieces
+    help-mark.js                           a question mark whose answer floats over it
+    settings-link.js                       the settings named in a card's text: a link to their page
+    labels.js       the interface, one file per language under labels/ (each with a
+                    `windows` and a `phone` table laid over the Mac's wording;
+                    detail.js the bracket after a fault, shared by all)
     style.css
 src-tauri/
   src/            the Rust shell: lib.rs (which half is built), desktop.rs
                   (commands, tray, windows), mobile.rs (the iPhone's one
                   page), settings.rs (the settings file and the count's), capture.rs,
-                  overlay.rs (window placement), highlight.rs (what a
-                  force click read, lit up), model.rs, align.rs (which word
+                  overlay.rs (window placement), highlight.rs (the
+                  sentence stepped to, lit up), model.rs, align.rs (which word
                   became which, by a small model on this machine) with
                   pieces.rs (the pieces a word is cut into for it),
                   identify.rs (which language a text is in, by a small
@@ -203,7 +239,12 @@ src-tauri/
                   spelling checker), dictionary.rs (Apple's dictionary on
                   the Mac), screen.rs (the screens photographed
                   and framed), ocr.rs (the text in a frame, on Windows),
-                  keychain.rs, keyboard.rs, update.rs, diagnostics.rs,
+                  login.rs (starting at login, and telling such a
+                  start from one by hand), sync.rs (the shared folder: its
+                  files, iCloud Drive's, the folder chosen), keychain.rs, keyboard.rs,
+                  kept.rs (the last picked words' answers and the stories under
+                  way, until the app quits),
+                  update.rs, diagnostics.rs,
                   journal.rs (the app's last steps, for a problem report), main.rs
   sidecar/        translator.swift, the Mac's translation helper, which also
                   reads text off the screen with Apple's recognition and
@@ -213,7 +254,9 @@ src-tauri/
                   (the app's and both share extensions'); Frame.swift, where in a
                   picture its text is, for the frame to glide onto; Crop.swift,
                   the frame a picture is cut with before it is read; Keyboard.swift, the
-                  keyboard for a field focused without a tap;
+                  keyboard for a field focused without a tap; Reminders.swift,
+                  the number on the app's symbol and the daily reminder of due cards;
+                  Sync.swift, the app's own folder in iCloud Drive for syncing;
                   Share/ShareViewController.swift, Triglosa in the share menu,
                   which reads, and once more as a flashcard (targets of their
                   own, added to the project by scripts/ios.mjs); ShareCard/ and ShareRead/,
@@ -240,12 +283,16 @@ counter/          the anonymous counter on Cloudflare's workers: worker.js (take
                   whoever holds the key), schema.sql (its one table),
                   wrangler.toml (where it runs; README.md says how to set it up)
 tests/unit/       the tests; the ui tests draw into a jsdom document
+tests/browser/    the checks that need a real layout, outside npm test: the
+                  phone's page in a headless Chrome (phone.js), and every
+                  bar's hairline checked on every page it reaches
+                  (bar-lines.js, bar-lines.check.js — npm run test:phone,
+                  run by the commit check where src/ui/ changed); skipped
+                  where there is no Chrome
 tests/fixtures/   data the tests read: untidy.json is text as programs really
                   give it (a list's line, a label), for the sentence a
-                  looked-up word takes along
-tests/glance-answers.mjs
-                  a model's hover answer read back, for the tests that
-                  lay a hover over a reading from an answer written by hand
+                  looked-up word takes along; the others are prompts, answers
+                  and forms the parsers and prompts are held to
 ```
 
 ## Rules
@@ -270,9 +317,11 @@ tests/glance-answers.mjs
   the fact: "The API key was rejected (401). Please check it in the
   settings." The same word for the same thing everywhere: *AI model*, *API
   key*, *settings*, *language pack*.
-- **Two systems, one code base.** Platform code behind the seams above and
-  behind `cfg` in the shell, paths out of the source. Wording that differs
-  lives in each label file's `windows` table, laid over the Mac's.
+- **Three systems, one code base.** Platform code behind the seams above and
+  behind `cfg` in the shell, paths out of the source. On the page, everything
+  that differs on the phone hangs on `onPhone()` and `:root[data-system="ios"]`.
+  Wording that differs lives in each label file's `windows` and `phone`
+  tables, laid over the Mac's.
 - **Tests stay green**: `npm test`, and `cargo test` when the shell changes.
   A change to what a window draws belongs in `tests/unit/reading-view.test.js`
   or its neighbours. Look at it as well: `scripts/shot.mjs` photographs the
@@ -349,9 +398,7 @@ before it); the Windows installer comes from the workflow. Then
 `node scripts/updater.mjs --windows=<installer>` packs the Mac apps for the
 updater, signs every update file with the updater's private key and writes
 `latest.json`. All of them go up with the GitHub release, or no installed
-app can update itself. The store pages' addresses in the README and the counter's database
-are filled in once the stores and Cloudflare have given them: until then
-`scripts/unfinished.mjs` has every commit remind of them and the export refuse. The updater's public key is in
+app can update itself. The updater's public key is in
 `src-tauri/tauri.conf.json`; the private key never enters the repository.
 
 ## Traps

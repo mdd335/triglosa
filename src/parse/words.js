@@ -6,7 +6,7 @@ import { parseSynonyms } from "./synonyms.js";
 import { isBaseForm, isPartOfTerm, repeatsTerm, trimToBaseForm } from "./terms.js";
 import { grammarOf } from "./verbs.js";
 import { isFunctionWord } from "../vocabulary.js";
-import { bareInfinitive, isSupported, languagePack } from "../languages/index.js";
+import { bareInfinitive, isSupported, languagePack, withoutArticle } from "../languages/index.js";
 import { WORD_CLASSES } from "../prompts/marked.js";
 import { startsUnknown } from "../strings.js";
 
@@ -128,16 +128,69 @@ export function asksForWordClass(term, code) {
   return words.length === 1 || isFunctionWord(words[0], [code]);
 }
 
+/* An answer about the article in front of the word rather than the word:
+   "El surgimiento" answered as an article whose headword is "el". Neither
+   its class nor its headword is the word's, so neither is taken. */
+function aboutItsArticle(fields, term) {
+  const words = String(term || "").trim().split(/\s+/).filter(Boolean);
+  if (words.length < 2) return false;
+  const fold = (value) => stripDiacritics(String(value || "")).toLowerCase().trim();
+  return fields[0] === "article" || fold(fields[3]) === fold(words[0]);
+}
+
+const classFields = (raw) => {
+  const line = firstFieldLine(raw) || cleanLine(String(raw || "").split(/\r?\n/)[0] || "");
+  return line.split("|").map((field) => stripQuotes(field).trim());
+};
+
 export function parseWordClass(raw, { term, code }) {
   if (!asksForWordClass(term, code)) return null;
-  const line = firstFieldLine(raw) || cleanLine(String(raw || "").split(/\r?\n/)[0] || "");
-  const fields = line.split("|").map((field) => stripQuotes(field).trim().toLowerCase());
+  const fields = classFields(raw).map((field) => field.toLowerCase());
+  if (aboutItsArticle(fields, term)) return null;
   const kind = fields[0];
   if (!WORD_CLASSES.includes(kind) || kind === "verb") return null;
   const number = NUMBERED.has(kind) && ["singular", "plural"].includes(fields[1]) ? fields[1] : "";
   const genders = languagePack(code).grammar?.genders || [];
   const gender = kind === "noun" && genders.includes(fields[2]) ? fields[2] : "";
   return { kind, number, gender };
+}
+
+/* The headword the same answer names last: the word as its dictionary
+   lists it, what the reader's vocabulary is looked up by (memory.js). Of
+   as many words as the term at most, letters only, without an article; a
+   hyphen or anything else is no headword. An adverb has none: the local
+   model made "considerably" "considerable" (run 108), another word. */
+export function dictionaryFormIn(raw, { term, code }) {
+  if (!asksForWordClass(term, code)) return "";
+  const fields = classFields(raw);
+  const kind = (fields[0] || "").toLowerCase();
+  if (kind === "adverb" || aboutItsArticle([kind, "", "", fields[3]], term)) return "";
+  const field = unmarked(fields[3] || "", term);
+  const head = withoutArticle(code, field);
+  if (!head || !/^[\p{L}\p{M}][\p{L}\p{M}'’\- ]*$/u.test(head)) return "";
+  return wordCount(head) <= wordCount(term) ? head : "";
+}
+
+/* Marks the term was written without — the vowel signs a model adds to
+   Arabic — are not the word's: dropped. A letter with its accent is one
+   character, written whole, and stays. */
+const unmarked = (answer, term) =>
+  /\p{M}/u.test(String(term || "").normalize("NFC")) ? answer : answer.normalize("NFC").replace(/\p{M}/gu, "");
+
+/* The base form question's answer (baseFormPrompt): one line, letters
+   only, without an article or a verb's particle. A phrase out of a text
+   keeps all its words but one, and two at least — "comí una manzana" is
+   not "comer", "zähen Verhandlungen" not "Verhandlung" (run 109) — and none
+   grows by more than one word; anything else is no base form, and the
+   words as they stand count. */
+export function baseFormIn(raw, { term, code, inText = true }) {
+  const line = firstFieldLine(raw) || cleanLine(String(raw || "").split(/\r?\n/)[0] || "");
+  const head = bareInfinitive(code, withoutArticle(code, unmarked(stripQuotes(line).trim(), term)));
+  if (!head || !/^[\p{L}\p{M}][\p{L}\p{M}'’\- ]*$/u.test(head)) return "";
+  const asked = wordCount(term);
+  const words = wordCount(head);
+  if (words > asked + 1 || (inText && asked > 1 && words < Math.max(2, asked - 1))) return "";
+  return head;
 }
 
 /* Whether a pick is a passage rather than a word or an expression: more than
@@ -262,6 +315,27 @@ export function verbFormOf({ meaningRaw, grammarRaw, term, code }) {
   return { field1, verbLike, grammar, infinitive };
 }
 
+/* Whether a picked word's base form is another word than the one picked:
+   then its meanings are asked once more, of the base form (askedOfBase). */
+export const isOtherForm = (base, term) =>
+  !!base && stripDiacritics(String(base)).toLowerCase().trim() !== stripDiacritics(String(term || "")).toLowerCase().trim();
+
+/* The meaning answer with the meanings of the base form's answer in place
+   of its own: "firmar | signiert | …" asked again of "firmar" gives
+   "unterschreiben, signieren", and the arrow, the meanings and the synonyms
+   then speak of one word (run 147). The base form and the note stay the
+   first answer's: they are about the word as it was picked. An answer
+   without meanings, or one that does not know the word, changes nothing. */
+export function withBaseMeanings(meaningRaw, baseRaw) {
+  const line = firstFieldLine(meaningRaw);
+  const again = firstFieldLine(baseRaw).split("|");
+  const meaning = stripQuotes(again[1] || "").trim();
+  if (!line || again.length < 3 || !meaning || startsUnknown(meaning) || startsUnknown(stripQuotes(again.slice(2).join("|")).trim())) return meaningRaw;
+  const fields = line.split("|");
+  if (fields.length < 3) return meaningRaw;
+  return [fields[0].trim(), meaning, fields.slice(2).join("|").trim()].join(" | ");
+}
+
 /* Three answers, one line each. Field 1 is NOT displayed the way the model
    returns it but the way it stands in the text — the rule asking for that is
    not followed reliably, and the highlight hangs on the real spot.
@@ -284,7 +358,7 @@ export function withoutFormOpening(note, base, code) {
   return text.slice(opening[0].length).trim() || text;
 }
 
-export function parseMarkedWord({ meaningRaw, term, code, thirdRaw, grammarRaw, wholeRaw, kindRaw, codes }) {
+export function parseMarkedWord({ meaningRaw, term, code, thirdRaw, grammarRaw, wholeRaw, kindRaw, phraseHead = "", codes }) {
   const meaningLine = firstFieldLine(meaningRaw);
   if (!meaningLine) return null;
 
@@ -334,10 +408,14 @@ export function parseMarkedWord({ meaningRaw, term, code, thirdRaw, grammarRaw, 
 
   /* A verb says what it is on the verb line; the class is for everything else. */
   const wordClass = infinitive || expansion ? null : parseWordClass(kindRaw, { term, code });
+  /* What the vocabulary knows it by: a verb by its infinitive, anything
+     else by the headword the class's answer names. */
+  const headword = infinitive || (expansion ? "" : dictionaryFormIn(kindRaw, { term, code }) || phraseHead);
 
   return {
     text: term,
     infinitive,
+    ...(headword ? { headword } : {}),
     wordClass,
     person: shown ? shown.person : "",
     tense: shown ? shown.tense : "",

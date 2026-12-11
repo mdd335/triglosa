@@ -23,28 +23,25 @@ export function markGroups(list, prefix, near = []) {
   }));
 }
 
-/* `lifted` is a stretch whose words are set apart by themselves — the
-   looked-up words in their sentence — word by word, so a mark over them
-   stays one piece. */
-function writeWords(target, fullText, from, to, lifted = null) {
-  const inside = (token) => !!lifted && from + token.start >= lifted.start && from + token.end <= lifted.end;
-  for (const token of toTokens(fullText.slice(from, to))) {
+/* A text's words into `target`, each in a span of its own that knows its
+   place: `offset` is where the text begins in the panel's. `lifted` is a
+   stretch whose words are set apart by themselves — the looked-up words in
+   their sentence — word by word, so a mark over them stays one piece.
+   Every page whose words light up as a panel's do writes them here
+   (practice-view.js, example-hover.js). */
+export function writeWords(target, text, offset = 0, lifted = null) {
+  const doc = target.ownerDocument || document;
+  for (const token of toTokens(text)) {
+    const start = offset + token.start;
+    const end = offset + token.end;
     /* What stands between two words is a span too: the hover lights a group
        of words as one stretch, and a space left as bare text would break it
        into boxes with gaps between them. */
-    if (!token.isWord) {
-      const gap = document.createElement("span");
-      gap.className = inside(token) ? "g looked-up" : "g";
-      gap.dataset.from = String(from + token.start);
-      gap.dataset.to = String(from + token.end);
-      gap.textContent = token.text;
-      target.appendChild(gap);
-      continue;
-    }
-    const span = document.createElement("span");
-    span.className = inside(token) ? "w looked-up" : "w";
-    span.dataset.from = String(from + token.start);
-    span.dataset.to = String(from + token.end);
+    const span = doc.createElement("span");
+    const inside = !!lifted && start >= lifted.start && end <= lifted.end;
+    span.className = `${token.isWord ? "w" : "g"}${inside ? " looked-up" : ""}`;
+    span.dataset.from = String(start);
+    span.dataset.to = String(end);
     span.textContent = token.text;
     target.appendChild(span);
   }
@@ -52,25 +49,28 @@ function writeWords(target, fullText, from, to, lifted = null) {
 
 /* The same stretch, with the colours in it. A mark lying on the edge of a
    selected range is split here: the selection is the outer layer, so its
-   frame runs around the whole group instead of each word separately. */
+   frame runs around the whole group instead of each word separately. A
+   mark is { start, end, cls }, and may bring `data` for its span. */
 function writeWithMarks(target, fullText, from, to, marks, lifted = null) {
+  const words = (into, a, b) => writeWords(into, fullText.slice(a, b), a, lifted);
   let pos = from;
   for (const mark of marks) {
     const a = Math.max(from, mark.start, pos);
     const b = Math.min(to, mark.end);
     if (a >= b) continue;
-    if (a > pos) writeWords(target, fullText, pos, a, lifted);
+    if (a > pos) words(target, pos, a);
     const span = document.createElement("span");
     span.className = "mark " + mark.cls;
     /* The full extent goes along even when this span shows only a piece of
        it: a click on it should select the whole term. */
     span.dataset.markFrom = String(mark.start);
     span.dataset.markTo = String(mark.end);
-    writeWords(span, fullText, a, b, lifted);
+    for (const [name, value] of Object.entries(mark.data || {})) span.dataset[name] = value;
+    words(span, a, b);
     target.appendChild(span);
     pos = b;
   }
-  if (pos < to) writeWords(target, fullText, pos, to, lifted);
+  if (pos < to) words(target, pos, to);
 }
 
 const overlaps = (spot, list) => list.some((m) => spot.start < m.end && spot.end > m.start);
@@ -218,7 +218,10 @@ export function markLine(box, fullText, lifted, selection, groups = [], codes = 
   drawWords(box, fullText, collectMarks(fullText, groups, codes), selection, true, lifted);
 }
 
-function drawWords(box, fullText, marks, selection, picked, lifted = null) {
+/* A panel's words, with `marks` coloured in them (collectMarks' shape) and
+   the selected ranges set apart, framed where `picked`. Pages that bring
+   marks of their own draw their words here too (practice-view.js). */
+export function drawWords(box, fullText, marks, selection, picked, lifted = null) {
   const ranges = mergeSelection(selection);
 
   box.textContent = "";
@@ -236,4 +239,21 @@ function drawWords(box, fullText, marks, selection, picked, lifted = null) {
   /* Says: in this panel every word stands in a span of its own. Only there
      can a selection snap to word boundaries. */
   box.classList.add("words");
+}
+
+/* The words and the spaces between them that lie inside `ranges`, as one
+   stretch the way a marked term reads: `names` are the class each of its
+   pieces gets, the one for its first piece and the one for its last, where
+   it is rounded. What was lit before stays lit. Returns the pieces lit.
+   The hover (glance-view.js) and a finger's mark (selection.js) alike. */
+export function lightStretch(pieces, ranges, [lit, first, last]) {
+  const inside = pieces.map((piece) => ranges.some((range) =>
+    Number(piece.dataset.from) >= range.start && Number(piece.dataset.to) <= range.end));
+  pieces.forEach((piece, at) => {
+    if (!inside[at]) return;
+    piece.classList.add(lit);
+    piece.classList.toggle(first, !inside[at - 1]);
+    piece.classList.toggle(last, !inside[at + 1]);
+  });
+  return pieces.filter((_, at) => inside[at]);
 }

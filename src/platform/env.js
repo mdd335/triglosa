@@ -9,15 +9,16 @@
 import { whenRunning } from "./translation.js";
 import { onPhone, onWindows } from "../system.js";
 
+/* The promise is what is kept, not the fetch: a second caller while the
+   shell's module still loads waits for it, rather than leaving with the
+   page's own fetch — which cannot reach the helper, and which
+   translationFetch would then keep for the window's whole life. */
 let cached = null;
 
-export async function appFetch() {
-  if (cached) return cached;
-  cached = globalThis.fetch;
-  if (globalThis.__TAURI_INTERNALS__) {
-    const { fetch: shellFetch } = await import("@tauri-apps/plugin-http");
-    cached = shellFetch;
-  }
+export function appFetch() {
+  cached ||= globalThis.__TAURI_INTERNALS__
+    ? import("@tauri-apps/plugin-http").then(({ fetch: shellFetch }) => shellFetch)
+    : Promise.resolve(globalThis.fetch);
   return cached;
 }
 
@@ -252,6 +253,13 @@ export async function pasteHeld() {
   return answer?.status === 200 ? String(answer.text || "") : "text";
 }
 
+/* On a phone, before a word is said: pressed for, it is heard with the
+   phone on silent; said by itself, it keeps to the switch. */
+export async function soundFor(pressed) {
+  if (!(insideApp() && onPhone())) return;
+  await shell("apple_translation", { route: `/audio?for=${pressed ? "press" : "auto"}`, body: "" }).catch(() => null);
+}
+
 /* On a phone, the next field focused brings the keyboard up although no
    finger tapped it: a blank sheet opened from the Control Center. */
 export async function allowKeyboard() {
@@ -364,7 +372,7 @@ export async function systemReport() {
 /* One of the page's own steps for the app's journal (journal.rs), from the
    shell's short list: "page ready" and the like, never a text. */
 export async function noteJournal(what) {
-  if (!insideApp() || onPhone()) return;
+  if (!insideApp()) return;
   await shell("note_journal", { what }).catch(() => {});
 }
 

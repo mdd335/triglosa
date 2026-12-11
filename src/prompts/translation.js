@@ -98,6 +98,15 @@ export function alternativesPrompt({ source, target, reader, spelling, capitalis
    list is in the reader's language already the line says the meaning
    itself, and the note names where it belongs.
 
+   A card's word the reader wrote in more than one form without an article
+   ("medio / media", "medio/a": `written`), which the headword question
+   does not make a person's pair, is looked up by its first form and told
+   it is no noun: alone, "medio" was "das Mittel; die Hälfte" (author
+   2026-12-06). Told only the forms, the cloud model still gave the noun
+   first in most cases; told it is no noun, it gave the adjective in all
+   ten, the local model in about half, and named the word class in the
+   note unless told not to (run 164).
+
    A word looked up with its article asked about its gender, and gets the
    translations with theirs (`article`: an article of the input's pack leads
    it, and the target's pack has articles). The cloud model left the article
@@ -111,10 +120,13 @@ export function alternativesPrompt({ source, target, reader, spelling, capitalis
    where the local model invented one. The same word under two articles,
    which the local model writes as two lines, is read back as one (run
    forty-five). */
-export function alternativesInput({ source, target, reader = target, text, sentence, article = false }) {
+export function alternativesInput({ source, target, reader = target, text, sentence, article = false, written = "" }) {
   const lines = [`Source: ${source} | Target: ${target} | Input: ${text}`];
   if (article) {
     lines.push("The input is a noun with its article. Give each translation with its article too.");
+  }
+  if (written) {
+    lines.push(`The input is not a noun here: it was written in its masculine and feminine form, ${written}. Give only translations of it in that use, each once, in its base form. Never name its word class in <note>.`);
   }
   if (sentence) {
     const note = reader === target

@@ -253,3 +253,27 @@ export async function verbInTranslation({ text, pieces = [], code, translation, 
   }
   return "";
 }
+
+/* A text with every word in its base form, as Apple's tagger read them in
+   their sentences, for finding the reader's known words in it (memory.js,
+   `knownIn`): a word met in a form never seen before is found by its base
+   form. `of` gives a term's base form, word by word. Empty where there is
+   no tagger (Windows) or it did not answer in time. */
+export async function basedText(translation, code, text) {
+  const none = { text: "", of: () => "" };
+  const tagged = await within(translation?.words?.(code, text), BASE_FORM_WAIT_MS);
+  if (!Array.isArray(tagged) || !tagged.length) return none;
+  const bases = new Map();
+  const words = tagged.map((word) => {
+    const surface = text.slice(word.start, word.end);
+    const base = word.base || surface;
+    if (!bases.has(fold(surface))) bases.set(fold(surface), base);
+    return base;
+  });
+  const of = (term) => {
+    const parts = String(term || "").split(/[^\p{L}\p{M}\p{N}'’-]+/u).filter(Boolean);
+    const found = parts.map((part) => bases.get(fold(part)) || part);
+    return found.some((one, i) => fold(one) !== fold(parts[i])) ? found.join(" ") : "";
+  };
+  return { text: words.join(" "), of };
+}

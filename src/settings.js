@@ -9,11 +9,21 @@
    to the system keychain. */
 
 import { MAX_PANELS } from "./panels.js";
-import { SUPPORTED, WITHOUT_PACK, isChoosable, isSupported } from "./languages/index.js";
+import { SUPPORTED, WITHOUT_PACK, isChoosable, isSupported, languageLabel } from "./languages/index.js";
 import { defaultHotkey, isHotkey } from "./hotkey.js";
+import { currentSystem } from "./system.js";
 import { SEARCH_URLS, SYSTEM_SEARCH } from "./platform/search.js";
 import { languageNamedIn } from "./card.js";
 import { WAYS, presetOf, setupOf } from "./setup.js";
+
+/* The most sentences a story of the reviews in sentences has (practice.js):
+   five unless the reader set another, between three and fifteen. */
+export const PRACTICE_SENTENCES = 5;
+export const PRACTICE_SENTENCES_LEAST = 3;
+export const PRACTICE_SENTENCES_MOST = 15;
+/* The time a daily reminder of due cards comes at, until the reader sets
+   another (reminders.js). */
+export const REMIND_AT = "18:00";
 
 /* The languages explanations can be written in, and so the interface: each
    needs a table of its own in src/ui/labels/ and words for the parsers in
@@ -38,26 +48,39 @@ export function firstStartLanguages(systemLanguages) {
 export const LEVELS = ["A1", "A2", "B1", "B2", "C1", "C2"];
 export const DEFAULT_LEVEL = "B1";
 
-/* For which languages a section is filled: none, the second or the third of
-   the reader's list, every foreign language, or every language including the
-   reader's own — for somebody proofreading. Foreign is the default. What
-   "every" reaches differs by section and is decided in showsSection. */
-export const SHOW_MODES = ["never", "second", "third", "foreign", "all"];
+/* For which languages a section is filled: none, the languages the reader
+   learns, every foreign language, or — the terms only — every language
+   including the reader's own, for somebody proofreading (author
+   2026-11-28: no places in the list any more). Foreign is the default.
+   What "every" reaches differs by section and is decided in showsSection. */
+export const SHOW_MODES = ["never", "learned", "foreign", "all"];
+/* The verbs of the reader's own language are never worth a table. */
+export const VERB_MODES = ["never", "learned", "foreign"];
 
-/* An older file's "always" is what "all" is now. */
-const showMode = (value, fallback) =>
-  value === "always" ? "all" : SHOW_MODES.includes(value) ? value : fallback;
-
-/* Which of the reader's languages a flashcard is offered for. Named by their
-   place in the list rather than by "foreign", because that is the difference
-   that matters here: the second language is usually the one being worked at,
-   and the third one read rather than learned. `learned` is both of them,
-   `foreign` any language but the reader's own, a text in one they never set
-   included. */
-export const CARD_MODES = ["never", "second", "third", "learned", "foreign"];
+/* An older file's "always" is what "all" is now; its "second" or "third"
+   named one of the languages learned. */
+const showMode = (value, fallback, modes = SHOW_MODES) => {
+  const mode = value === "always" ? "all" : value === "second" || value === "third" ? "learned" : value;
+  return modes.includes(mode) ? mode : mode === "all" ? "foreign" : fallback;
+};
 
 /* Where the running app shows itself: in the menu bar, in the Dock, or both. */
 export const APP_ICONS = ["menubar", "dock", "both"];
+
+/* On a Mac the menu bar symbol alone: a window lying over another program's
+   full screen should not bring a Dock icon and a Space along. On Windows
+   the reading window also has a taskbar button while it is open (author
+   2026-12-07): the symbol stands behind the notification area's arrow, and
+   a window with no button is in no Alt+Tab either. */
+export function defaultAppIcon(system = currentSystem()) {
+  return system === "windows" ? "both" : "menubar";
+}
+/* Light or dark: as the system is, or one of the two whatever it is
+   (author 2026-11-19). */
+export const SCHEMES = ["system", "light", "dark"];
+/* What a phone shows when the app starts: a new translation, or the
+   vocabulary over it (author 2026-11-19). */
+export const PHONE_AREAS = ["translation", "vocabulary", "learning", "settings"];
 
 /* How many readings stay behind the title bar's chevrons: five, ten, or none
    but the one on screen. */
@@ -73,6 +96,10 @@ export const DEFAULTS = {
      are being learned. Two of them mean two panels, three mean three. A first
      start takes the system's language instead — see firstStartLanguages. */
   languages: ["en", "es"],
+  /* Further languages being learned, after the three above: never a panel
+     and never asked about in a reading's detection, only for cards, the
+     vocabulary and a level of their own (author 2026-11-28). */
+  moreLanguages: [],
   /* How far along the reader is in each language they are learning, on the
      scale the whole of Europe already uses. It decides what counts as hard,
      which is the one thing about the reader the prompt genuinely needs.
@@ -117,15 +144,6 @@ export const DEFAULTS = {
      Most readers have no Anki, switched on it would ask three questions they
      have no answer to, and a card can be copied out without it. */
   cards: {
-    /* The languages being learned, not every foreign one: a card in a
-       language the reader never set would need a deck of its own in Anki. */
-    mode: "learned",
-    /* The card rewritten by the model as soon as it is shown: the word as a
-       dictionary lists it, one meaning, an explanation with examples. On,
-       because that is the card worth keeping and a reader who wanted the
-       raw one has the way back on the same place. Off, the wand stays and
-       the card is only improved when it is pressed. */
-    improve: true,
     /* `decks` holds a deck, a note type and their fields per language,
        keyed by its code and not by its place, so a reordered list keeps its
        decks — see ankiTargets. `sync` asks Anki to synchronise after every
@@ -133,6 +151,13 @@ export const DEFAULTS = {
        logged in to AnkiWeb gets Anki's login window with every card. */
     anki: { enabled: false, decks: {}, sync: false },
   },
+  /* Learning in Triglosa: which way a new card is asked (both, or one of
+     the two), how many new cards a day bring at most, and whether a word
+     that sits leaves the terms by itself. */
+  /* `languages` holds each learned language's own rules (LEARN_RULES's
+     shape); a language without an entry follows LEARN_RULES. */
+  learn: { languages: {}, autoHide: true, cardExamples: true, speak: true, trayCount: true, practiceSentences: PRACTICE_SENTENCES,
+           badge: false, remind: false, remindAt: REMIND_AT },
   /* Preset, because a shortcut nobody has set is a feature nobody uses. What
      is stored is the physical key together with the label the reader saw —
      see hotkey.js for why those are two different things, and why this
@@ -147,10 +172,6 @@ export const DEFAULTS = {
      app, these two are for somebody who already uses it. */
   freshHotkey: null,
   cardHotkey: null,
-  /* The word and the sentence under the pointer, on the Mac with the
-     permission: empty until the reader sets them. */
-  wordHotkey: null,
-  sentenceHotkey: null,
   /* Text read off a piece of the screen the reader frames: empty until set,
      reached from the menu bar symbol's menu in any case. */
   screenHotkey: null,
@@ -158,16 +179,8 @@ export const DEFAULTS = {
   screenCardHotkey: null,
   /* Whether the Accessibility permission is used for the selection: read
      without copying, and a translation inserted. Null is a file that never
-     said — read as "yes, where macOS allows it". What is under the pointer
-     has shortcuts and a switch of its own and does not hang on this. */
+     said — read as "yes, where macOS allows it". */
   directSelection: null,
-  /* A force click on a Mac's trackpad, standing in one of the two fields
-     above in place of a combination: "word" looks up the word under the
-     pointer, or the selection it lands in, "sentence" reads the sentence
-     there. Off until the reader sets it: it needs the permission, and
-     Apple's Look Up answers the same click until the reader moves Look Up
-     elsewhere. */
-  forceClick: false,
   /* The sentence around one to three looked-up words goes to the model with
      them (sentence.js). On, because a word without its sentence is the
      weakest answer the app gives (author 2026-10-07); it is more text than
@@ -176,10 +189,10 @@ export const DEFAULTS = {
      nothing around it. */
   withSentence: true,
   /* The sentence after the one read stands under the original, to be read
-     on a click (the walk in app.js). Off until the reader asks for it
-     (author 2026-10-07): it is one more line in a window that is otherwise
-     only what was read, and not every program gives the text that follows. */
-  nextSentence: false,
+     on a click (the walk in app.js). On unless the reader switches it off
+     (author 2026-11-29); where a program gives no text after the selection,
+     nothing is drawn. */
+  nextSentence: true,
   /* The reading window goes away when the focus leaves it, the way a menu
      does. Pinned, it stays standing above every other window, for a reader
      who reads beside something else — the pin in the window's title line. */
@@ -190,13 +203,13 @@ export const DEFAULTS = {
   /* The reading window as tall as what it holds. Off, it keeps the size the
      reader gave it, and remembers that size as it always does. */
   fitWindow: true,
+  scheme: "system",
+  phoneArea: "translation",
   /* How many readings can be stepped back to (KEPT_READINGS). Five fits two
      chevrons rather than a list; zero keeps the one on screen and nothing
      before it, for a reader who wants what they read gone with the next. */
   kept: 5,
-  /* The menu bar symbol alone by default: a window lying over another
-     program's full screen should not bring a Dock icon and a Space along. */
-  appIcon: "menubar",
+  appIcon: defaultAppIcon(),
   /* The first steps open at every start until the reader says not to. */
   welcome: true,
   /* Whether the reader folded the steps of the way to a model away: open
@@ -221,10 +234,21 @@ export const usesPermission = (settings) => settings.directSelection !== false;
 
 const isPlainObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 
-/* Bring anything that was read from disk into a shape the app can rely on.
-   Unknown keys are dropped, bad values fall back to the default. A settings
-   file from a newer version, or one edited by hand, must not be able to
-   break the app. */
+/* What a page changed (`next`, made from the settings it was drawn with,
+   `drawn`) laid onto the settings as they stand now (`now`): a field
+   written in while a sync brought another device's settings keeps both,
+   the reader's value and the rest the sync brought. */
+export function changedOnto(now, drawn, next) {
+  if (JSON.stringify(next) === JSON.stringify(drawn)) return now;
+  if (!isPlainObject(now) || !isPlainObject(drawn) || !isPlainObject(next)) return next;
+  const out = { ...now };
+  for (const key of new Set([...Object.keys(drawn), ...Object.keys(next)])) {
+    if (!(key in next)) delete out[key];
+    else out[key] = changedOnto(now[key], drawn[key], next[key]);
+  }
+  return out;
+}
+
 /* The address and model in use, the way they belong to, and what the other
    ways hold. The address and model in use are what the file says at the
    top; the way that holds them is told them again, so the two never part.
@@ -246,6 +270,87 @@ function normalizeWays(raw) {
   return { endpoint, model, way, ways };
 }
 
+/* How a language is asked, each learned language on its own (author
+   2026-11-17, as Anki's options per deck): which way a new word is asked,
+   how many new cards a day (any number), how many reviews a day at most.
+   New cards come the oldest first. */
+export const LEARN_RULES = { direction: "both", newPerDay: 3, reviewsPerDay: 30 };
+/* How a new card is learned by default: both ways, one, or not at all
+   ("off", the card window's preset only — a word being learned never takes
+   it as its way, review.js). */
+export const LEARN_DIRECTIONS = ["both", "recognize", "produce", "off"];
+const MOST = 9999;
+const count = (value, fallback) => (Number.isInteger(value) && value >= 0 ? Math.min(value, MOST) : fallback);
+
+function normalizeRules(stored) {
+  const raw = isPlainObject(stored) ? stored : {};
+  return {
+    direction: LEARN_DIRECTIONS.includes(raw.direction) ? raw.direction : LEARN_RULES.direction,
+    newPerDay: count(raw.newPerDay, LEARN_RULES.newPerDay),
+    reviewsPerDay: count(raw.reviewsPerDay, LEARN_RULES.reviewsPerDay),
+  };
+}
+
+function normalizeLearn(stored) {
+  const raw = isPlainObject(stored) ? stored : {};
+  const languages = {};
+  for (const [code, rules] of Object.entries(isPlainObject(raw.languages) ? raw.languages : {})) {
+    if (code) languages[code] = normalizeRules(rules);
+  }
+  return {
+    languages,
+    autoHide: raw.autoHide !== false,
+    /* Whether a card made as it comes in gets example sentences written
+       by the model (author 2026-12-06). */
+    cardExamples: raw.cardExamples !== false,
+    speak: raw.speak !== false,
+    trayCount: raw.trayCount !== false,
+    /* The most sentences a story in the reviews in sentences has, as the
+       reader last set it (practice.js). */
+    practiceSentences: Number.isInteger(raw.practiceSentences)
+      ? Math.min(PRACTICE_SENTENCES_MOST, Math.max(PRACTICE_SENTENCES_LEAST, raw.practiceSentences))
+      : PRACTICE_SENTENCES,
+    /* On a phone (reminders.js): the number of due cards on the app's
+       symbol, and a note at `remindAt` ("HH:MM") on a day with cards left
+       then. Off until the reader turns them on, which asks the system. */
+    badge: raw.badge === true,
+    remind: raw.remind === true,
+    remindAt: typeof raw.remindAt === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(raw.remindAt) ? raw.remindAt : REMIND_AT,
+  };
+}
+
+/* The further learned languages: each choosable, none twice, none of the
+   three above; and none while there is no third, since they follow it. */
+function normalizeMore(stored, languages) {
+  const out = [];
+  if (languages.length < MAX_PANELS) return out;
+  for (const code of Array.isArray(stored) ? stored : []) {
+    const c = String(code || "").toLowerCase();
+    if (isChoosable(c) && !languages.includes(c) && !out.includes(c)) out.push(c);
+  }
+  return out;
+}
+
+/* Every language the reader learns, in their order: the second and third,
+   then the further ones. */
+export function learnedLanguages(settings) {
+  const clean = normalizeSettings(settings);
+  return [...clean.languages.slice(1), ...clean.moreLanguages];
+}
+
+/* The reader's own language, then every one they learn. */
+export function readerLanguages(settings) {
+  const clean = normalizeSettings(settings);
+  return [...clean.languages, ...clean.moreLanguages];
+}
+
+/* One language's rules for its reviews. */
+export const learnRules = (settings, code) => ({ ...(settings?.learn?.languages?.[code] || LEARN_RULES) });
+
+/* Bring anything that was read from disk into a shape the app can rely on.
+   Unknown keys are dropped, bad values fall back to the default. A settings
+   file from a newer version, or one edited by hand, must not be able to
+   break the app. */
 export function normalizeSettings(stored, { systemLanguages } = {}) {
   const raw = isPlainObject(stored) ? stored : {};
 
@@ -258,20 +363,23 @@ export function normalizeSettings(stored, { systemLanguages } = {}) {
   /* The first entry has to be a language explanations can be written in, and
      there have to be at least two languages for the app to show anything. */
   const valid = languages.length >= 2 && FIRST_LANGUAGES.includes(languages[0]);
+  const settled = valid ? languages : firstStartLanguages(systemLanguages);
 
   const show = isPlainObject(raw.show) ? raw.show : {};
   return {
-    languages: valid ? languages : firstStartLanguages(systemLanguages),
+    languages: settled,
+    moreLanguages: valid ? normalizeMore(raw.moreLanguages, languages) : [],
     levels: normalizeLevels(raw.levels),
     show: {
-      verbs: showMode(show.verbs, DEFAULTS.show.verbs),
+      verbs: showMode(show.verbs, DEFAULTS.show.verbs, VERB_MODES),
       terms: showMode(show.terms, DEFAULTS.show.terms),
     },
     underline: raw.underline !== false,
     glance: raw.glance !== false,
     ...normalizeWays(raw),
     translator: TRANSLATORS.includes(raw.translator) ? raw.translator : DEFAULTS.translator,
-    cards: normalizeCards(raw, valid ? languages : firstStartLanguages(systemLanguages)),
+    cards: normalizeCards(raw, settled),
+    learn: normalizeLearn(raw.learn),
     /* Three states, not two. A combination is kept; an explicit null is the
        reader having cleared the field and stays cleared; a file that never
        mentioned a shortcut at all is a first start and gets the default.
@@ -282,15 +390,12 @@ export function normalizeSettings(stored, { systemLanguages } = {}) {
     hotkey: normalizeHotkey(raw, "hotkey"),
     freshHotkey: normalizeHotkey(raw, "freshHotkey"),
     cardHotkey: normalizeHotkey(raw, "cardHotkey"),
-    wordHotkey: normalizeHotkey(raw, "wordHotkey"),
-    sentenceHotkey: normalizeHotkey(raw, "sentenceHotkey"),
     screenHotkey: normalizeHotkey(raw, "screenHotkey"),
     screenCopyHotkey: normalizeHotkey(raw, "screenCopyHotkey"),
     screenCardHotkey: normalizeHotkey(raw, "screenCardHotkey"),
     directSelection: typeof raw.directSelection === "boolean" ? raw.directSelection : null,
-    forceClick: normalizeForceClick(raw),
     withSentence: raw.withSentence !== false,
-    nextSentence: raw.nextSentence === true,
+    nextSentence: raw.nextSentence !== false,
     /* Whoever switched off closing on a focus change wanted the window to
        stay: that is a pinned window now. */
     pinned: typeof raw.pinned === "boolean" ? raw.pinned : raw.closeOnBlur === false,
@@ -304,8 +409,32 @@ export function normalizeSettings(stored, { systemLanguages } = {}) {
       : null,
     search: SEARCH_URLS[raw.search] ? raw.search : SYSTEM_SEARCH,
     fitWindow: raw.fitWindow !== false,
+    scheme: SCHEMES.includes(raw.scheme) ? raw.scheme : DEFAULTS.scheme,
+    /* The area the phone opens on: the one last shown (author 2026-11-24),
+       at first the one an earlier version was set to open on. */
+    phoneArea: [raw.phoneArea, raw.phoneStart].find((area) => PHONE_AREAS.includes(area)) || DEFAULTS.phoneArea,
     kept: KEPT_READINGS.includes(raw.kept) ? raw.kept : DEFAULTS.kept,
-    appIcon: APP_ICONS.includes(raw.appIcon) ? raw.appIcon : DEFAULTS.appIcon,
+    appIcon: APP_ICONS.includes(raw.appIcon) ? raw.appIcon : defaultAppIcon(),
+    sync: normalizeSync(raw.sync),
+  };
+}
+
+/* Syncing (sync.js): off until the reader turns it on; then through the
+   app's own folder in iCloud Drive, or a folder the reader chose
+   (`folder`, its path — a computer's only). `stamps` say when each group of
+   shared settings last changed. */
+export const SYNC_PLACES = ["icloud", "folder"];
+function normalizeSync(stored) {
+  const raw = isPlainObject(stored) ? stored : {};
+  const stamps = {};
+  for (const [group, at] of Object.entries(isPlainObject(raw.stamps) ? raw.stamps : {})) {
+    if (Number.isFinite(at) && at > 0) stamps[group] = at;
+  }
+  return {
+    on: raw.on === true,
+    place: SYNC_PLACES.includes(raw.place) ? raw.place : "icloud",
+    folder: typeof raw.folder === "string" ? raw.folder : "",
+    stamps,
   };
 }
 
@@ -338,13 +467,6 @@ function normalizeCards(raw, languages) {
     decks[named || languages[1]] = target;
   }
   return {
-    /* An older file said "both", which always meant every foreign language
-       a card can be made in; older still, yes or no. */
-    mode: CARD_MODES.includes(cards.mode) ? cards.mode
-      : cards.mode === "both" ? "foreign"
-      : cards.enabled === true ? "foreign"
-      : cards.enabled === false ? "never" : DEFAULTS.cards.mode,
-    improve: cards.improve !== false,
     /* The language the reader last chose on a card's word side, where a
        card offers several: a blank card starts there next time. */
     language: isChoosable(String(cards.language || "")) ? String(cards.language) : "",
@@ -380,23 +502,9 @@ function normalizeHotkey(raw, key) {
   return DEFAULTS[key];
 }
 
-/* Which of the two things under the pointer a force click does, by the
-   field it stands in. */
-export const FORCE_CLICK = { wordHotkey: "word", sentenceHotkey: "sentence" };
-
-/* One or the other, never both for the same thing: where a combination is
-   set as well, the combination stays. A file of the time the click was a
-   switch (`true`) meant the word. */
-function normalizeForceClick(raw) {
-  const wanted = raw.forceClick === true ? "word" : raw.forceClick;
-  const key = Object.keys(FORCE_CLICK).find((name) => FORCE_CLICK[name] === wanted);
-  if (!key || isHotkey(raw[key])) return false;
-  return wanted;
-}
-
 /* The combinations by what they do, in the order the settings show them
    and the shell registers them. */
-export const HOTKEYS = ["hotkey", "screenHotkey", "freshHotkey", "cardHotkey", "screenCardHotkey", "screenCopyHotkey", "wordHotkey", "sentenceHotkey"];
+export const HOTKEYS = ["hotkey", "screenHotkey", "freshHotkey", "cardHotkey", "screenCardHotkey", "screenCopyHotkey"];
 
 /* Levels for languages nobody has selected are kept, not dropped: the point
    of remembering one is that it survives a detour through another language.
@@ -427,7 +535,7 @@ export function levelFor(settings, code) {
    forty-nine) - so a language the reader set without a pack has none, and
    neither has a text in a language nobody could name. The terms are asked
    about any language: the question needs nothing from a pack that it cannot
-   do without. A language with no place in the list is named only by the two
+   do without. A language the reader does not learn is named only by the two
    widest answers, the same rule as offersCard. */
 export function showsSection(settings, section, sourceCode) {
   const clean = normalizeSettings(settings);
@@ -437,8 +545,7 @@ export function showsSection(settings, section, sourceCode) {
   if (section === "verbs" && !isSupported(sourceCode)) return false;
   if (!sourceCode) return section === "terms" && wide;
   if (sourceCode === clean.languages[0]) return mode === "all";
-  if (sourceCode === clean.languages[1]) return mode === "second" || wide;
-  if (sourceCode === clean.languages[2]) return mode === "third" || wide;
+  if (learnedLanguages(clean).includes(sourceCode)) return true;
   return wide;
 }
 
@@ -513,9 +620,6 @@ export function collapsePairs(languages, missing) {
   return named.map((language) => ({ language })).concat(left(named));
 }
 
-/* Without an endpoint the translation panels still work and everything the
-   model would add is visibly locked. This is the one question the interface
-   asks about that state. */
 /* The host of the AI model's address: what a phone's reader is asked about. */
 export function modelHostOf(endpoint) {
   try {
@@ -534,8 +638,8 @@ export function modelConsentFor(settings) {
 }
 
 /* The settings as a phone acts on them. It has no other program to read the
-   next sentence from, and it sends no text to
-   an AI model its reader has not allowed (phone-sheets.js): without the yes
+   next sentence from, and it sends no text to an AI model its reader has
+   not allowed (phone-sheets.js): without the yes
    the model is not there — and `modelDeclined` says one is set up, so the
    reading points at the switch rather than at setting a model up. */
 export function phoneSettings(read) {
@@ -543,11 +647,13 @@ export function phoneSettings(read) {
   return {
     ...read,
     nextSentence: false,
-    forceClick: false,
     ...(allowed ? {} : { endpoint: "", modelDeclined: !!read.endpoint }),
   };
 }
 
+/* Without an endpoint the translation panels still work and everything the
+   model would add is visibly locked. This is the one question the interface
+   asks about that state. */
 export function explanationsAvailable(settings) {
   return !!normalizeSettings(settings).endpoint;
 }
@@ -555,52 +661,50 @@ export function explanationsAvailable(settings) {
 /* Whether a word in this language is worth a card.
 
    Never the reader's own: nobody learns vocabulary they are reading the
-   explanation in. Beyond that the reader chooses by place in their list — the
-   second language is usually the one being worked at, the third often read
-   rather than learned.
-
-   A language with no place in the list — a text in something the reader never
-   configured, which takes a panel of its own — cannot be ruled out by a rule
-   about places. Under "foreign" the reader wants a card for everything foreign
-   and gets one; a narrower answer names which of their own languages, and
-   this is not one of them. */
+   explanation in. Any other, a text in one the reader never set included,
+   with no setting (author 2026-11-28): detection may be wrong about a
+   language, and a word worth keeping should never wait on the settings. */
 export function offersCard(settings, code) {
-  const clean = normalizeSettings(settings);
-  const mode = clean.cards.mode;
-  if (mode === "never" || !code || code === clean.languages[0]) return false;
-  if (code === clean.languages[1]) return mode !== "third";
-  if (code === clean.languages[2]) return mode !== "second";
-  return mode === "foreign";
+  return !!code && code !== normalizeSettings(settings).languages[0];
 }
 
 /* Which languages a card made from the shortcut may be in, and which one it
    starts at. The reader's learned languages are the choices, and a detected
-   language outside them joins them, since that is what the text is in.
+   language outside them joins them, since that is what the text is in;
+   then every other one.
 
-   The preset is the detected language where there is one. A blank card, a
-   text in the reader's own language, or one nothing could name starts at
-   the language the reader last chose on a card (author 2026-10-31), and at
-   the first learned language before any was chosen. */
+   The preset is the detected language where it is one the reader learns
+   (author 2026-11-28): a word alone is easily named as a neighbour of the
+   language meant, Catalan for Spanish, and a reader making Spanish cards
+   should not find another language set. Anything else — a blank card, a
+   text in the reader's own language or one they do not learn, one nothing
+   could name — starts at the language the reader last chose on a card
+   (author 2026-10-31), and at the first learned language before any was
+   chosen. */
 export function cardLanguages(settings, detected = "") {
   const clean = normalizeSettings(settings);
-  const learned = clean.languages.slice(1);
-  const foreign = isSupported(detected) && detected !== clean.languages[0] ? detected : "";
-  const choices = foreign && !learned.includes(foreign) ? learned.concat(foreign) : learned;
-  const last = learned.includes(clean.cards.language) ? clean.cards.language : learned[0];
-  return { choices, preset: foreign || last };
+  const reader = clean.languages[0];
+  const learned = learnedLanguages(clean);
+  const foreign = isChoosable(detected) && detected !== reader ? detected : "";
+  const own = foreign && !learned.includes(foreign) ? learned.concat(foreign) : learned;
+  /* Every foreign language can be chosen, the reader's learned ones
+     first (`own`), then the others by their names, those with a pack
+     before those without (author 2026-11-25). */
+  const byName = (a, b) => languageLabel(a, reader).localeCompare(languageLabel(b, reader), reader);
+  const others = choosableLanguages(reader).filter((code) => !own.includes(code));
+  const choices = own.concat(others.filter(isSupported).sort(byName), others.filter((code) => !isSupported(code)).sort(byName));
+  const last = choices.includes(clean.cards.language) ? clean.cards.language : learned[0];
+  return { choices, own, preset: learned.includes(foreign) ? foreign : last };
 }
 
 /* The languages a card can go to Anki from, in the order the settings show
-   them: each of the reader's a card is offered for, then, where "foreign"
-   makes cards in every language, those the reader added a deck for. */
+   them: each one the reader learns, then those they added a deck for. */
 export function ankiTargets(settings) {
   const clean = normalizeSettings(settings);
-  const own = clean.languages.slice(1);
-  const learned = own.filter((code) => offersCard(clean, code));
-  if (clean.cards.mode !== "foreign") return learned;
+  const own = learnedLanguages(clean);
   const added = Object.keys(clean.cards.anki.decks)
     .filter((code) => code !== clean.languages[0] && !own.includes(code));
-  return learned.concat(added);
+  return own.concat(added);
 }
 
 /* Where a card in this language goes: its own deck, note type and fields,
@@ -632,6 +736,3 @@ export function ankiConfigured(settings, code) {
   return !!(clean.cards.anki.enabled && deck && noteType && fields.term);
 }
 
-export function readerLanguage(settings) {
-  return normalizeSettings(settings).languages[0];
-}

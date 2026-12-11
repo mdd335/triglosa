@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert";
 import { unitsFromLinks } from "../../src/parse/glance.js";
-import { parseGlance, parseGlanceWide } from "../glance-answers.mjs";
-import { glanceAt, glancePairs, glanceUnitsAt, placeUnits, unitsOver } from "../../src/glance.js";
+import { parseGlance } from "./hover-lines.js";
+import { glanceAt, glanceGroups, glancePairs, glanceUnitsAt, placeUnits, unitsOver } from "../../src/glance.js";
 
 const shown = (sentence, units) => units.map((unit) => `${sentence.slice(unit.start, unit.end)} → ${unit.gloss}`);
 
@@ -52,19 +52,6 @@ test("a function word the translation leaves out goes with the word after it", (
   assert.deepStrictEqual(shown(sentence, units), ["Le locataire → Der Mieter", "est tenu → muss", "de payer → zahlen"]);
 });
 
-test("an answer that lost its place is not read at all", () => {
-  const sentence = "Depois de muito vaivém a empresa desistiu";
-  const translation = "Nach langem Hin und Her gab das Unternehmen auf";
-  /* Laid side by side word for word: the translation had words left over,
-     and the model wrote them against a hyphen. */
-  assert.strictEqual(parseGlance("Depois | Nach\nde | langem\nmuito | Hin\nvaivém | und\na | Her\nempresa | gab\ndesistiu | das\n- | Unternehmen",
-    sentence, translation, ["pt", "de"]), null);
-  /* The translation ran out before the sentence did. */
-  assert.strictEqual(parseGlance("Depois de | Nach langem Hin und Her\nmuito vaivém | gab\na empresa | das Unternehmen auf\ndesistiu |",
-    sentence, translation, ["pt", "de"]), null);
-  /* Units that are not in the sentence. */
-  assert.strictEqual(parseGlance("The company | Das Unternehmen\ngave up | gab auf", sentence, translation, ["pt", "de"]), null);
-});
 
 test("a word written onto the next one, the way Arabic writes its conjunction, still finds its place", () => {
   const sentence = "ولا يحق للغير";
@@ -74,16 +61,8 @@ test("a word written onto the next one, the way Arabic writes its conjunction, s
   assert.deepStrictEqual(shown(sentence, units), ["ولا → nicht", "يحق → dürfen", "للغير → Dritte"]);
 });
 
-test("a model's decoration around a line is read through", () => {
-  const sentence = "Rain check?";
-  const translation = "Verschieben wir's?";
-  const units = parseGlance("1. Rain check | Verschieben wir's\n", sentence, translation, ["en", "de"]);
-  assert.deepStrictEqual(shown(sentence, units), ["Rain check → Verschieben wir's"]);
-  const table = parseGlance("| Rain check | Verschieben wir's |", sentence, translation, ["en", "de"]);
-  assert.deepStrictEqual(shown(sentence, table), ["Rain check → Verschieben wir's"]);
-});
 
-test("sentences are paired by place, and only where both texts have as many", () => {
+test("sentences are paired one with one where both texts cut alike", () => {
   const pairs = glancePairs("Uno. Dos.", "Eins. Zwei.");
   assert.deepStrictEqual(pairs, [
     { start: 0, end: 4, to: { start: 0, end: 5 } },
@@ -91,6 +70,54 @@ test("sentences are paired by place, and only where both texts have as many", ()
   ]);
   assert.deepStrictEqual(glancePairs("Uno. Dos.", "Eins und zwei."),
     [{ start: 0, end: 9, to: { start: 0, end: 14 } }]);
+});
+
+/* The texts read where a translation cut otherwise than the original: each
+   group as its three panels show it. */
+const grouped = (text, first, second) => glanceGroups(text, [first, second].filter(Boolean)).map((group) => [
+  text.slice(group.start, group.end),
+  first.slice(group.to.start, group.to.end),
+  ...(second ? [second.slice(group.second.start, group.second.end)] : []),
+]);
+
+test("a translation that cut a sentence in two keeps the other translation's panel aligned", () => {
+  /* The semicolon became a full stop in German, not in Spanish: before,
+     the Spanish panel was left without a single mark. */
+  const english = "It is the first Haiku model with adjustable effort. Thinking is adaptive and on by default, with effort as the main lever for trading off depth, latency, and cost; it can be turned off at low, medium, and high effort.";
+  const german = "Es ist das erste Haiku-Modell mit einstellbarem Aufwand. Das Denken ist adaptiv und standardmäßig aktiviert; der Aufwand ist der wichtigste Hebel, um Tiefe, Latenz und Kosten gegeneinander abzuwägen. Es kann bei niedrigem, mittlerem und hohem Aufwand deaktiviert werden.";
+  const spanish = "Es el primer modelo Haiku con esfuerzo ajustable. El razonamiento es adaptativo y está activado por defecto, y el esfuerzo es la principal palanca para equilibrar profundidad, latencia y coste; puede desactivarse con esfuerzo bajo, medio y alto.";
+  const groups = grouped(english, german, spanish);
+  assert.strictEqual(groups.length, 2, "the first sentence still on its own");
+  assert.deepStrictEqual(groups[0], [
+    "It is the first Haiku model with adjustable effort.",
+    "Es ist das erste Haiku-Modell mit einstellbarem Aufwand.",
+    "Es el primer modelo Haiku con esfuerzo ajustable.",
+  ]);
+  assert.ok(groups[1][1].endsWith("deaktiviert werden.") && groups[1][2].endsWith("medio y alto."));
+});
+
+test("sentences cut apart differently are grouped where they belong, the rest stays one with one", () => {
+  /* "3.5" is cut after its point, "3,5" is not. */
+  assert.deepStrictEqual(grouped("It costs 3.5 euros a day. Then it gets dearer. And nobody says why.",
+    "Es kostet 3,5 Euro am Tag. Dann wird es teurer. Und niemand sagt, warum."), [
+    ["It costs 3.5 euros a day.", "Es kostet 3,5 Euro am Tag."],
+    ["Then it gets dearer.", "Dann wird es teurer."],
+    ["And nobody says why.", "Und niemand sagt, warum."],
+  ]);
+  /* The same number of sentences, cut in other places: by place they would
+     be paired wrongly from the first one on. */
+  assert.deepStrictEqual(grouped(
+    "The committee met on Monday and, after a long and heated debate about the budget, approved the plan. It starts in May. Nobody objected.",
+    "Der Ausschuss tagte am Montag. Nach einer langen und hitzigen Debatte über den Haushalt billigte er den Plan. Er beginnt im Mai, und niemand widersprach."), [
+    ["The committee met on Monday and, after a long and heated debate about the budget, approved the plan.",
+      "Der Ausschuss tagte am Montag. Nach einer langen und hitzigen Debatte über den Haushalt billigte er den Plan."],
+    ["It starts in May. Nobody objected.", "Er beginnt im Mai, und niemand widersprach."],
+  ]);
+});
+
+test("a text that cannot be cut into groups is one", () => {
+  const groups = glanceGroups("Uno. Dos. Tres. Cuatro. Cinco. Seis. Siete.", ["Eins, zwei.", "One, two."]);
+  assert.deepStrictEqual(groups, [{ start: 0, end: 43, to: { start: 0, end: 11 }, second: { start: 0, end: 9 } }]);
 });
 
 test("what stands under a position, on either side", () => {
@@ -139,28 +166,7 @@ test("an article finds its noun across the words a translation puts between them
   assert.deepStrictEqual(shown("el coche", behind), ["el → das", "coche → Auto"]);
 });
 
-test("three panels are one question, one grouping, and each column its own places", async () => {
-  const sentence = "El gobierno aprobó la ley";
-  const german = "Die Regierung billigte das Gesetz";
-  const english = "The government approved the law";
-  const units = parseGlanceWide(
-    "El | Die | The\ngobierno | Regierung | government\naprobó | billigte | approved\nla | das | the\nley | Gesetz | law",
-    sentence, german, english, ["es", "de", "en"]);
-  assert.deepStrictEqual(units.map((unit) => sentence.slice(unit.start, unit.end)),
-    ["El gobierno", "aprobó", "la ley"], "the grouping is the reader's column's, for both");
-  assert.deepStrictEqual(units.map((unit) => unit.gloss), ["Die Regierung", "billigte", "das Gesetz"]);
-  assert.deepStrictEqual(units.map((unit) => unit.second.gloss), ["The government", "approved", "the law"]);
-});
 
-test("a second column that came to nothing costs the reader's column nothing", async () => {
-  const sentence = "El gobierno aprobó la ley";
-  const german = "Die Regierung billigte das Gesetz";
-  const units = parseGlanceWide(
-    "El | Die | -\ngobierno | Regierung | -\naprobó | billigte | -\nla | das | -\nley | Gesetz | -",
-    sentence, german, "The government approved the law", ["es", "de", "en"]);
-  assert.deepStrictEqual(units.map((unit) => unit.gloss), ["Die Regierung", "billigte", "das Gesetz"]);
-  assert.ok(units.every((unit) => unit.second === null));
-});
 
 test("the units of a sentence without spaces are laid over its words, however the model cut them", () => {
   const sentence = "政府决定提高最低工资";

@@ -13,9 +13,12 @@
    What it does, all of it here: a word under the pointer gets the sign over
    it saying what it became and its places lit; a word of the original
    clicked brings its entry under the translations and its spots in them. On
-   a phone a tap does both at once — one word at a time, no sweep over
-   several (author 2026-11-13). The sign always stands over the word. Its
-   buttons are there to be seen; none of them does anything. */
+   a phone a tap does both at once with no sign, as in a reading (author
+   2026-12-09) — one word at a time, no sweep over several (author
+   2026-11-13) — and the word is marked as a reading's finger marks it: the
+   stronger grey over its group's fainter, no frame (author 2026-12-08).
+   The sign always stands over the word. Its buttons are there to be seen;
+   none of them does anything. */
 
 import { element } from "./elements.js";
 import { onPhone } from "../system.js";
@@ -98,9 +101,16 @@ export function exampleView(example, reader, { onResize = () => {} } = {}) {
     }
   }
 
+  /* The word a finger marked, as a reading marks one (selection.js). */
+  const MARKED = ["touch-marked", "touch-first", "touch-last"];
+  function unmark() {
+    for (const node of sheet.querySelectorAll(".touch-marked")) node.classList.remove(...MARKED);
+  }
+
   function hide() {
     sign.classList.remove("shown");
     unlight();
+    unmark();
   }
 
   /* Over the middle of the word's lit stretch on its line — one place for a
@@ -136,7 +146,8 @@ export function exampleView(example, reader, { onResize = () => {} } = {}) {
     if (!found) return false;
     const [said, stretches] = found;
     light(stretches);
-    if (!said) return !!stretches.length;
+    /* No sign under a finger, as in a reading (author 2026-12-09). */
+    if (!said || phone) return !!said || !!stretches.length;
     sign.textContent = said;
     sign.classList.add("shown");
     place(word);
@@ -169,9 +180,11 @@ export function exampleView(example, reader, { onResize = () => {} } = {}) {
       if (key.startsWith("0:")) pick(tapped.word);
       const [panel, from] = key.split(":");
       const word = boxOf(panel).querySelector(`.w[data-from="${from}"]`);
-      if (word) answer(word);
+      if (!word) return;
+      answer(word);
+      word.classList.add(...MARKED);
     });
-    /* A tap anywhere else on the page lets the sign go. */
+    /* A tap anywhere else on the page lets the lights go. */
     document.addEventListener("touchstart", (event) => {
       if (!sheet.contains(event.target)) hide();
     }, { passive: true, capture: true });
@@ -220,13 +233,15 @@ export function exampleView(example, reader, { onResize = () => {} } = {}) {
   }, true);
   /* A row under the pointer lights its spots in the three texts, as in the
      reading window: the attribute on the window's own root, which the
-     stylesheet reads. */
+     stylesheet reads. Not under a finger, as in a reading. */
   const root = () => holder.closest("#app");
   sheet.addEventListener("mouseover", (event) => {
+    if (onPhone()) return;
     const row = event.target.closest?.(".row[data-hl]");
     if (row && root()) root().dataset.hl = row.dataset.hl;
   });
   sheet.addEventListener("mouseout", (event) => {
+    if (onPhone()) return;
     if (event.target.closest?.(".row[data-hl]") && root()) delete root().dataset.hl;
   });
   return holder;

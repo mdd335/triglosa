@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.0.0
+
+### New
+- Your own vocabulary: save a flashcard, and Triglosa asks it again just before you would forget it, using FSRS, the scheduler Anki uses, in both directions with three answers. Started by hand, Triglosa opens with your vocabulary and buttons for a new translation, a new flashcard and the settings; started with the computer, it stays in the background (*Start at login*, on from the first start).
+- *Practice sentences*: the AI model writes a short story from your words, those ready first; you translate it sentence by sentence, get feedback with your mistakes underlined, and say how well you knew each word.
+- Sync: your vocabulary with its progress, your languages and levels and your learning settings stay the same on all your devices, on a Mac and an iPhone through iCloud Drive, on computers also through a folder that Dropbox, OneDrive or Google Drive syncs. Off until you switch it on under *Sync* in the settings.
+- iPhone: translation, vocabulary, learning and settings sit side by side in a bar, each kept as you left it; learning's flag, the app's icon and a daily reminder say when words are ready.
+- The vocabulary shows how well each word sits, the days you learned on and how your words grew; a word you keep forgetting is marked, with ideas that help. New words and reviews per day are set per language.
+- Flashcards are written by the AI model as they open, with examples, a note for each meaning, a memory hook and meanings in a third language; an arrow in each field writes the other side for you. Windows and Mac: a flashcard from selected words brings their sentence, translated.
+- Export and import on computers: your whole vocabulary or one language's, with your progress; the settings offer prompts for an AI chatbot to move flashcards from or to Anki or another app.
+- More than three languages: further languages you learn, each with its level, get flashcards, vocabulary, explanations and example sentences at that level.
+- Light or dark can be set under *Appearance*. Mac: the number of words ready can stand next to the menu bar symbol.
+
+### Changed
+- Windows and Mac: the shortcuts for the word and the sentence under the pointer, and the Mac's Force Click, are taken out for now, as they did not work reliably enough. Select the text and press the shortcut instead.
+- A word you look up again in the same text appears at once, without asking the AI model again.
+- Words you know well leave the terms by themselves; you can switch this off.
+- The original is edited by clicking next to its text, and the reading window can be narrower: its vocabulary and settings buttons moved to the main window.
+- Mac: the main window and the settings are ordinary windows; while one is open, Triglosa is in the Dock and has its own menu bar in your language.
+- iPhone: tapping a word looks it up at once; swipe across several words to mark them. Marked words light up where they went in the translations.
+- The longer explanation and an added meaning are written with the AI model thinking first, so they get fewer facts wrong; example sentences come faster and differ from each other.
+- When a reading fails, its first empty section says why.
+
+### Fixed
+- The third panel no longer stays without marks when its translation splits or joins sentences differently; numbers such as 3.5, links and abbreviations no longer split a sentence there.
+- Without an internet connection the app notices within seconds that the AI model cannot be reached; on the Mac, Apple's translation then steps in.
+- A language pack you have is no longer reported missing in the translation window.
+- A settings file that could not be read is kept aside instead of being replaced by the defaults.
+- Pieces of the AI model's markup no longer end up in a flashcard's fields.
+
 ## 0.9.0
 
 ### New

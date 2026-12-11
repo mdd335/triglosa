@@ -83,7 +83,10 @@ const RETRY = [
    complete a fixed expression.
    Without a lookup the question is the one every longer text is asked,
    word for word. */
-export function wordsPrompt({ code, name, languages, levels, retry, lookup = null }) {
+/* `known`: the text holds words the reader said they know (memory.js),
+   given after it as "Known". The rule stands only then, so the question
+   every other reading is asked is the one it was. */
+export function wordsPrompt({ code, name, languages, levels, retry, lookup = null, known = false }) {
   const source = name || languagePack(code).englishName;
   const reader = languagePack(languages[0]).englishName;
   const level = (levels || {})[code] || "B1";
@@ -140,6 +143,9 @@ export function wordsPrompt({ code, name, languages, levels, retry, lookup = nul
        term kept to one of them in 41 rows of 43 and the kind reported was
        gone. Here among the selection, not the format: there it made up a
        sense more often (run 76). */
+    ...(known
+      ? ["- The reader has said they already know the words given as \"Known\". None of them is ever an item, in any of its forms, alone or as the main word of a phrase. Choose among the rest of the text as if those words were plain to this reader."]
+      : []),
     ...(lookup?.shown
       ? [`- The ${reader} translations the reader already sees beside it are given as "Shown". The item explains one of them: <meaning> is that translation, and <note> explains that sense of the term and no other. Where none of them is hard for this reader, the whole answer is NONE - never a sense they do not give.`]
       : []),
@@ -197,6 +203,9 @@ export function wordsPrompt({ code, name, languages, levels, retry, lookup = nul
 /* The line after the text in a lookup's question, where the text is the
    sentence: which of its words the reader looked up. */
 export const lookupInput = (words) => `Looked up: ${words}`;
+
+/* The line after a text that holds words the reader said they know. */
+export const knownInput = (words) => `Known: ${words.join("; ")}`;
 
 /* The line after those in a lookup's question where the entry in the
    reader's language stands already: its lines as the window shows them. */

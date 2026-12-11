@@ -16,15 +16,15 @@ import {
   FIRST_LANGUAGES,
   LEVELS,
   APP_ICONS,
-  CARD_MODES,
+  SCHEMES,
   ankiConfigured,
   ankiTarget,
   ankiTargets,
   withAnkiTarget,
-  FORCE_CLICK,
   HOTKEYS,
   KEPT_READINGS,
   SHOW_MODES,
+  VERB_MODES,
   TRANSLATORS,
   choosableLanguages,
   collapsePairs,
@@ -32,6 +32,9 @@ import {
   usesPermission,
   modelConsentFor,
   modelHostOf,
+  LEARN_RULES,
+  learnRules,
+  SYNC_PLACES,
 } from "../settings.js";
 import { displayName, isSupported, languageLabel } from "../languages/index.js";
 import { createLlmBackend } from "../platform/llm.js";
@@ -71,17 +74,20 @@ import { createAnkiMobile } from "../platform/anki-mobile.js";
 import { CARD_FIELDS, guessFieldMap } from "../card.js";
 import { hotkeyFrom, hotkeyLabel, shortcutTaken } from "../hotkey.js";
 import { faultOf } from "../faults.js";
-import { CAPTURE_CODE_URL, HELP_URL, INSTALL_URL, ISSUES_URL, PRIVACY_URL, PROJECT_URL, RELEASES_URL, checkForUpdate } from "../updates.js";
-import { faultText, labels, windowTitle } from "./labels.js";
-import { openWelcome } from "../platform/windows.js";
+import { CAPTURE_CODE_URL, HELP_URL, INSTALL_URL, ISSUES_URL, MAIL_URL, PRIVACY_URL, PROJECT_URL, RATE_URLS, RELEASES_URL, checkForUpdate } from "../updates.js";
+import { directionChoices, faultText, labels } from "./labels.js";
+import { openLearn, setStartAtLogin, startsAtLogin } from "../platform/windows.js";
 import { keyHint } from "../platform/keychain.js";
 import { fromStore, installUpdate } from "../platform/update.js";
 import { diagnosticsText } from "../diagnostics.js";
 import { SEARCH_NAMES, SYSTEM_SEARCH, WINDOWS_SEARCH } from "../platform/search.js";
-import { element, field, group, reportOn, select, secretInput, textInput } from "./elements.js";
+import { choiceRow, element, field, joinedLines, group, loginField, numberInput, reportOn, select, secretInput, switchFor, textInput } from "./elements.js";
 import { icon } from "./icons.js";
 import { languageGroups, languageList } from "./language-choice.js";
 import { modelSetup } from "./model-setup.js";
+import { exchangeFields, exchangeOnDisk } from "./vocabulary-exchange.js";
+import { chooseFolder, syncNow as syncNowAsked } from "../platform/sync.js";
+import { allowReminders } from "../platform/reminders.js";
 import { LOCAL_SERVERS } from "../setup.js";
 
 /* Asked once for the whole session rather than once per rendering. Changing a
@@ -100,7 +106,7 @@ let requested = false;
    this window is open is not a case worth carrying state for. */
 let keyboard = { layout: null, taken: [] };
 
-export function settingsView({ settings, apiKey }, { onChange, onKeyChange, onPlace }, { permission = accessibilityGranted, screenPermission = screenPermitted, findUpdate = latestVersion, storeCopy = fromStore } = {}) {
+export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritten = {}, synced = {} }, { onChange, onKeyChange, onPlace }, { permission = accessibilityGranted, screenPermission = screenPermitted, findUpdate = latestVersion, storeCopy = fromStore, exchange = exchangeOnDisk(), atLogin = { read: startsAtLogin, write: setStartAtLogin }, chooseSyncFolder = chooseFolder, syncNow = syncNowAsked } = {}) {
   const reader = settings.languages[0];
   const text = labels(reader);
   const view = element("div", "settings-layout");
@@ -116,6 +122,9 @@ export function settingsView({ settings, apiKey }, { onChange, onKeyChange, onPl
   const pages = [];
   let page = null;
   const phone = onPhone();
+  /* A phone's list of pages is a page too, named as large as they are
+     (author 2026-11-18). */
+  if (phone) view.prepend(element("h2", "settings-list-title", text.settings));
   const placeOnPhone = () => view.classList.toggle("on-list", phone && onList);
   /* The list may name a page shorter than its heading does. */
   const startPage = (key, title, entryName = title) => {
@@ -129,7 +138,7 @@ export function settingsView({ settings, apiKey }, { onChange, onKeyChange, onPl
        longest entry chosen and no name breaks or shifts when it is. */
     const name = element("span", null, entryName);
     name.dataset.name = entryName;
-    entry.append(icon(PAGE_ICONS[key]), name);
+    entry.append(icon(phone && key === "window" ? "phone" : PAGE_ICONS[key]), name);
     /* On a phone the list is a screen of its own, each entry leading on to
        its page, as the system's own settings do. */
     if (phone) entry.append(icon("next"));
@@ -183,14 +192,35 @@ export function settingsView({ settings, apiKey }, { onChange, onKeyChange, onPl
      app can run on. */
   const change = (index, code) => {
     const next = settings.languages.slice();
+    const more = (settings.moreLanguages || []).slice();
+    const before = next[index];
     if (!code) {
       next.length = index;
+      /* The third taken away, the first further language moves up into its
+         place: those follow the third and are never without it. */
+      if (index === 2 && more.length) next.push(more.shift());
     } else {
       const already = next.indexOf(code);
       if (already !== -1 && already !== index) next[already] = next[index];
       next[index] = code;
+      /* A further language chosen up here trades places with the one it
+         takes over, or simply leaves the list below. */
+      const below = more.indexOf(code);
+      if (below !== -1) {
+        if (before && index) more[below] = before;
+        else more.splice(below, 1);
+      }
     }
-    onChange({ ...settings, languages: next.filter(Boolean) });
+    onChange({ ...settings, languages: next.filter(Boolean), moreLanguages: more.filter(Boolean) });
+  };
+
+  /* A further language: chosen in its place, or taken away, those below
+     it moving up — so there is always exactly one empty choice at the end. */
+  const changeMore = (index, code) => {
+    const more = (settings.moreLanguages || []).slice();
+    if (code) more[index] = code;
+    else more.splice(index, 1);
+    onChange({ ...settings, moreLanguages: more.filter(Boolean) });
   };
 
   /* How far along the reader is. Levels are kept for every language they
@@ -208,12 +238,24 @@ export function settingsView({ settings, apiKey }, { onChange, onKeyChange, onPl
     return node;
   };
 
+  /* The level's place where no language is chosen yet: a level list
+     nobody sees or reaches, so that it takes exactly the room one would. */
+  const levelSpace = () => {
+    const node = levelSelect("");
+    node.classList.add("level-space");
+    node.disabled = true;
+    node.tabIndex = -1;
+    node.setAttribute("aria-hidden", "true");
+    return node;
+  };
+
   /* A language and how far along the reader is in it belong on one line:
      the level is a property of that language, not a setting of its own. */
   const languageRow = (control, code) => {
-    if (!code) return control;
     const row = element("div", "with-level");
-    row.append(control, levelSelect(code));
+    /* Without a language the level's place is kept empty, so that choosing
+       one moves nothing. */
+    row.append(control, code ? levelSelect(code) : levelSpace());
     return row;
   };
 
@@ -224,7 +266,7 @@ export function settingsView({ settings, apiKey }, { onChange, onKeyChange, onPl
   const first = select(alphabetical(FIRST_LANGUAGES), settings.languages[0]);
   first.classList.add("short");
   first.addEventListener("change", () => change(0, first.value));
-  page.append(field({ label: text.firstLanguage, control: first, hint: text.firstLanguageHint, beside: false }));
+  page.append(field({ label: text.firstLanguage, control: first, hint: [text.firstLanguageHint, cardsHint(settings, cardsWritten, text)].filter(Boolean).join("\n"), beside: false }));
 
   /* The languages the app is tuned for first, under a heading of their own,
      then the others under theirs: which kind a language is has to be seen
@@ -256,12 +298,37 @@ export function settingsView({ settings, apiKey }, { onChange, onKeyChange, onPl
     label: text.thirdLanguage,
     control: languageRow(third, settings.languages[2]),
     hint: hintFor(settings.languages[2]),
+    beside: false,
   }));
-  /* What the list above decides, and what can still be changed for a while
-     in the reading window itself. */
+  /* What the three above decide, what can still be changed for a while
+     in the reading window itself, and what the levels decide. */
   const after = element("div", "languages-after");
-  after.append(...text.languagesIntro.map((line) => element("p", "hint group-hint", line)));
+  after.append(...[...text.languagesIntro(!!settings.languages[2]), text.languagesLevel].map((line) => element("p", "hint group-hint", line)));
   page.append(after);
+
+  /* Further languages being learned, set apart below the three: no panel
+     of their own, only cards, the vocabulary and their level. Offered once
+     there is a third, one empty choice after the last one set. */
+  if (settings.languages[2]) {
+    page.append(element("h2", "group within", text.moreLanguagesHeading));
+    const more = settings.moreLanguages || [];
+    const rest = choosableLanguages(settings.languages[0])
+      .filter((code) => !settings.languages.includes(code));
+    for (let index = 0; index <= more.length; index++) {
+      const current = more[index] || "";
+      const free = rest.filter((code) => code === current || !more.includes(code));
+      if (!current && !free.length) break;
+      const node = select([{ value: "", label: text.noThird }].concat(grouped(free)), current);
+      node.classList.add("short");
+      node.addEventListener("change", () => changeMore(index, node.value));
+      page.append(field({
+        label: text.moreLanguage(4 + index),
+        control: languageRow(node, current),
+        hint: hintFor(current),
+        beside: false,
+      }));
+    }
+  }
 
   /* ---- the model ---- */
 
@@ -279,6 +346,7 @@ export function settingsView({ settings, apiKey }, { onChange, onKeyChange, onPl
   /* OpenRouter's address is fixed (settings.js), so Online has no field for
      it; any other provider's is typed in. */
   const endpoint = textInput(settings.endpoint, "https://…/v1");
+  endpoint.setAttribute("inputmode", "url");
   endpoint.addEventListener("change", () => onChange({ ...settings, endpoint: endpoint.value }));
   const endpointRow = element("div", "with-presets");
   endpointRow.append(endpoint);
@@ -368,7 +436,7 @@ export function settingsView({ settings, apiKey }, { onChange, onKeyChange, onPl
      before the first one goes (phone-sheets.js) and changed here. */
   if (phone && modelHostOf(settings.endpoint)) {
     const host = modelHostOf(settings.endpoint);
-    page.append(field({
+    page.append(element("div", "section-gap"), field({
       label: text.modelConsentSetting,
       hint: text.modelConsentHint(host),
       control: switchFor(modelConsentFor(settings) === true, (on) => onChange({ ...settings, modelConsent: { host, allowed: on } })),
@@ -422,8 +490,8 @@ export function settingsView({ settings, apiKey }, { onChange, onKeyChange, onPl
   if (onDevice) page.append(translatorField);
   /* Last (author 2026-11-11): the sign over a word, saying what it became —
      its places light up either way — and how many readings stay to step
-     back to. */
-  page.append(field({
+     back to. A phone has no sign (author 2026-12-09). */
+  if (!phone) page.append(field({
     label: text.glance,
     hint: text.glanceHint,
     control: switchFor(settings.glance, (on) => onChange({ ...settings, glance: on })),
@@ -452,7 +520,7 @@ export function settingsView({ settings, apiKey }, { onChange, onKeyChange, onPl
        Retiring it is part of finding out whether the device is there. */
     if (!(await ensureTranslationHelper(device))) {
       if (!pairs.isConnected) return;
-      pairs.textContent = text.pairsNoDevice;
+      pairs.textContent = device.tooOld?.() ? text.pairsOldSystem : text.pairsNoDevice;
       gaps = true;
       offerRecheck();
       return;
@@ -537,18 +605,15 @@ export function settingsView({ settings, apiKey }, { onChange, onKeyChange, onPl
 
   /* ---- what gets shown ---- */
 
-  startPage("sections", text.groupSections);
+  /* Part of the translations' page, under a heading of its own. */
+  page.append(element("h2", "group within", text.groupSections));
 
-  /* The same places a card is offered by, and the third left out where there
-     is no third language, as it is there. The verbs leave out a place whose
-     language has no pack: that section is never drawn for it. */
+  /* The same answers a card is offered by, and for the terms one more for
+     proofreading the reader's own language. */
   const showRow = (section, label, hint) => {
     const names = section === "terms" ? text.termModes : text.showModes;
-    const place = { second: settings.languages[1], third: settings.languages[2] };
-    const offered = (mode) => !(mode in place)
-      || (!!place[mode] && (section !== "verbs" || isSupported(place[mode])));
     const node = select(
-      SHOW_MODES.filter(offered)
+      (section === "verbs" ? VERB_MODES : SHOW_MODES)
         .map((mode) => ({ value: mode, label: names[mode] })),
       settings.show[section],
     );
@@ -583,12 +648,111 @@ export function settingsView({ settings, apiKey }, { onChange, onKeyChange, onPl
     page.append(field({ label: text.dictionaryHeading, lead: [text.dictionaryIntro, text.dictionaryManageHint].filter(Boolean).join(" "), control: manage }));
   }
 
-  if (!phone) {
-    /* ---- the window ---- */
+  /* ---- the vocabulary ---- */
 
-    startPage("window", text.groupWindow);
+  const learn = (change) => onChange({ ...settings, learn: { ...settings.learn, ...change } });
+  /* The vocabulary as a whole: which words leave the terms by themselves,
+     and, set apart below it, the vocabulary out and in (computers). */
+  startPage("vocabulary", text.groupVocabulary);
+  page.append(field({
+    label: text.learnAutoHide,
+    hint: text.learnAutoHideHint,
+    control: switchFor(settings.learn.autoHide, (on) => learn({ autoHide: on })),
+  }));
+  /* The example sentences the model writes on a card made as it comes in,
+     which the reader may do without (author 2026-12-06). */
+  page.append(field({
+    label: text.learnCardExamples,
+    hint: text.learnCardExamplesHint,
+    control: switchFor(settings.learn.cardExamples, (on) => learn({ cardExamples: on })),
+  }));
+  if (!phone) page.append(element("div", "section-gap"), exchangeFields({ text, reader, exchange, languages: learnedLanguages(settings, cardLanguages).filter((code) => cardLanguages.includes(code)) }));
+  /* On a phone, where the vocabulary goes out and comes in instead
+     (author 2026-12-01): the Mac alone, which it syncs with, linked
+     (author 2026-12-06). */
+  else {
+    const elsewhere = element("p", "hint group-hint");
+    elsewhere.append(...text.vocabularyExchangeElsewhere((word) => textLink(word, INSTALL_URL)));
+    page.append(elsewhere);
+  }
+
+  /* What holds for every language first — saying a word aloud, the signs
+     of cards due — then each learned language's own rules (author
+     2026-11-17, as Anki's options per deck) under a row of the languages
+     where there are two. On a computer the number stands in the menu bar;
+     on a phone it stands on the app's symbol and a reminder can come each
+     day (author 2026-11-18), each asking the system for leave as it is
+     turned on. */
+  startPage("learning", text.groupLearning);
+  {
+    page.append(field({
+      label: text.learnSpeak,
+      /* A word said by itself keeps to the silent switch; one pressed for
+         does not (env.js, soundFor). */
+      hint: phone ? text.learnSpeakSilent : "",
+      control: switchFor(settings.learn.speak, (on) => learn({ speak: on })),
+    }));
+    if (!phone) {
+      page.append(field({
+        label: text.learnTrayCount,
+        hint: text.learnTrayCountHint,
+        control: switchFor(settings.learn.trayCount, (on) => learn({ trayCount: on })),
+      }));
+    } else {
+      /* The flag on learning's symbol always lights up (author
+         2026-12-06): a gap between saying aloud and the system's signs. */
+      page.append(element("div", "section-gap"));
+      /* Turned on only where the system lets it; else off again, and why. */
+      const allowed = (key) => async (on) => {
+        if (on && (await allowReminders()) === "denied") {
+          notificationsRefused = true;
+          learn({});
+          return;
+        }
+        notificationsRefused = false;
+        learn({ [key]: on });
+      };
+      const refused = () => (notificationsRefused ? element("p", "hint failed", text.learnNotificationsOff) : null);
+      const badge = field({ label: text.learnBadge, control: switchFor(settings.learn.badge, allowed("badge")) });
+      page.append(badge);
+      const remind = field({ label: text.learnRemind, hint: text.learnRemindHint, control: switchFor(settings.learn.remind, allowed("remind")) });
+      page.append(remind);
+      const why = refused();
+      if (why) page.append(why);
+      /* The time in the reminder's own box, a line of its own under it,
+         its name in ordinary type. */
+      if (settings.learn.remind) {
+        const at = element("input", "count");
+        at.type = "time";
+        at.value = settings.learn.remindAt;
+        at.setAttribute("aria-label", text.learnRemindAt);
+        at.addEventListener("change", () => {
+          if (/^\d\d:\d\d$/.test(at.value)) learn({ remindAt: at.value });
+          else at.value = settings.learn.remindAt;
+        });
+        const line = element("div", "remind-at");
+        line.append(element("span", null, text.learnRemindAt), at);
+        remind.append(line);
+      }
+    }
+    page.append(learnRulesFields(settings, text, learn, cardLanguages));
+  }
+
+  /* ---- the appearance ---- */
+
+  /* On every system (author 2026-11-19): light or dark; on a computer the
+     reading window's height, where the app's symbol stands and whether it
+     starts at login. */
+  startPage("window", text.groupWindow);
+  const schemes = select(SCHEMES.map((value) => ({ value, label: text.schemes[value] })), settings.scheme);
+  schemes.classList.add("short");
+  schemes.addEventListener("change", () => onChange({ ...settings, scheme: schemes.value }));
+  page.append(field({ label: text.scheme, control: schemes }));
+
+  if (!phone) {
     page.append(field({
       label: text.fitWindow,
+      hint: text.fitWindowHint,
       control: switchFor(settings.fitWindow, (on) => onChange({ ...settings, fitWindow: on })),
     }));
     /* On a Mac the menu bar, the Dock or both. On Windows the symbol in the
@@ -602,6 +766,9 @@ export function settingsView({ settings, apiKey }, { onChange, onKeyChange, onPl
     icons.classList.add("short");
     icons.addEventListener("change", () => onChange({ ...settings, appIcon: icons.value }));
     page.append(field({ label: text.appIcon, control: icons }));
+    /* A Store copy has it too, through its package's startup task
+       (login.rs). */
+    page.append(loginField(text, atLogin));
 
     /* ---- the shortcuts ---- */
 
@@ -651,17 +818,11 @@ export function settingsView({ settings, apiKey }, { onChange, onKeyChange, onPl
        own: on the Mac the system's permission first and, once it is granted,
        what it is used for; on Windows the same without anything to grant. */
     startPage("reading", text.groupReading, text.groupReadingEntry);
-    const pointer = [
-      { key: "wordHotkey", label: text.wordHotkey, lead: text.wordHotkeyLead },
-      { key: "sentenceHotkey", label: text.sentenceHotkey, lead: text.sentenceHotkeyLead },
-    ].map((one) => ({ ...one, ...shortcutField(one, { settings, text, onChange }) }));
-    shortcuts.push(...pointer);
-    const reading = readingFields({ settings, text, onChange, pointer: pointer.map((one) => one.row) });
+    const reading = readingFields({ settings, text, onChange });
     if (onWindows()) {
       leads(true);
       /* What becomes of what is read, said once under it: nothing asks a
-         permission there, so nothing else says that a picture of the screen
-         stands in where a program hands over no text. */
+         permission there to say it. */
       page.append(...reading, element("p", "hint group-hint", text.readingPrivacy));
     } else {
       /* The two permissions first, one after the other, and then what the
@@ -691,36 +852,82 @@ export function settingsView({ settings, apiKey }, { onChange, onKeyChange, onPl
     page.append(field({ label: text.pasteSetting, lead: text.pasteHint, control: open }));
   }
 
-  /* ---- the flashcards ---- */
+  /* ---- Anki ---- */
 
+  /* A card is offered for every foreign word, with no setting (author
+     2026-11-28): what is left to decide is where it goes besides — Anki,
+     the page named for it, over syncing (author 2026-12-03). */
   startPage("cards", text.groupCards);
-  /* By place in the reader's list, like the verbs and the terms. A third that
-     is not set makes its own answer pointless, so it is not offered, and
-     both learned languages are then the second alone. */
-  const hasThird = !!settings.languages[2];
-  const modes = CARD_MODES.filter((mode) => hasThird || (mode !== "third" && mode !== "second"));
-  const howMany = select(
-    modes.map((mode) => ({
-      value: mode,
-      label: text.cardModes[!hasThird && mode === "learned" ? "second" : mode],
-    })),
-    !hasThird && settings.cards.mode === "second" ? "learned" : settings.cards.mode,
-  );
-  howMany.addEventListener("change", () =>
-    onChange({ ...settings, cards: { ...settings.cards, mode: howMany.value } }));
-  page.append(field({
-    label: text.cardsEnabled,
-    control: howMany,
-  }));
-  /* Offered whatever the answer above: a card out of the selection is made
-     by its own shortcut, and that one is improved too. */
-  page.append(field({
-    label: text.cardsImprove,
-    hint: text.cardsImproveHint,
-    control: switchFor(settings.cards.improve, (on) =>
-      onChange({ ...settings, cards: { ...settings.cards, improve: on } })),
-  }));
-  if (settings.cards.mode !== "never") page.append(ankiFields(settings, text, onChange));
+  page.append(element("p", "hint group-hint", `${text.ankiLead} ${text.ankiNeeds(ANKICONNECT_CODE)}`));
+  page.append(ankiFields(settings, text, onChange));
+
+  /* ---- syncing ---- */
+
+  /* What syncing does, then what it shares and what keeps it reliable
+     where the files meet, each a list in a fold of its own, shut until opened (author 2026-11-25:
+     short, what is not shared not named), then the switch; on a Mac where the files meet — iCloud Drive or a folder of the
+     reader's — on Windows the folder alone, on the iPhone iCloud Drive
+     alone; and what the last sync found, with a way to sync at once. */
+  startPage("sync", text.groupSync);
+  {
+    const sync = (change) => onChange({ ...settings, sync: { ...settings.sync, ...change } });
+    /* Through a folder of the reader's the tips are about that folder and
+       its service, not about iCloud: always on Windows, on a Mac where it
+       is chosen. */
+    const ownFolder = !phone && (onWindows() || settings.sync.place === "folder");
+    /* A fold stays as the reader left it past the redraw every change
+       causes, while this window stands. */
+    const fold = (name, title, lines, after) => {
+      const box = element("details", "setup-help sync-fold");
+      box.dataset.fold = name;
+      box.open = syncFoldsOpen.has(name);
+      box.addEventListener("toggle", () => {
+        if (box.open) syncFoldsOpen.add(name);
+        else syncFoldsOpen.delete(name);
+      });
+      const list = element("ul", "sync-list");
+      list.append(...lines.map((one) => element("li", null, one)));
+      box.append(element("summary", null, title), list);
+      if (after) box.append(element("p", "hint", after));
+      return box;
+    };
+    page.append(
+      element("p", "hint group-hint", text.syncIntro),
+      fold("shared", text.syncWhat, text.syncShared),
+      ownFolder
+        ? fold("tips", text.syncTipsHead, text.syncFolderTips, text.syncFolderTimes)
+        : fold("tips", text.syncTipsHead, text.syncTips, text.syncTimes),
+    );
+    page.append(element("div", "section-gap"), field({ label: text.syncOn, control: switchFor(settings.sync.on, (on) => sync({ on })) }));
+    if (settings.sync.on) {
+      if (!phone && !onWindows()) {
+        const place = select(SYNC_PLACES.map((value) => ({ value, label: text.syncPlaces[value] })), settings.sync.place);
+        place.addEventListener("change", () => sync({ place: place.value }));
+        page.append(field({ label: text.syncPlace, hint: text.syncPlaceHints[settings.sync.place], control: place }));
+      }
+      if (ownFolder) {
+        const choose = element("button", null, text.syncFolderChoose);
+        choose.addEventListener("click", async () => {
+          const folder = await chooseSyncFolder().catch(() => "");
+          if (folder) sync({ folder });
+        });
+        page.append(field({
+          label: text.syncFolder,
+          lead: settings.sync.folder || text.syncFolderNone,
+          hint: onWindows() ? text.syncPlaceHints.folder : "",
+          control: choose,
+        }));
+      }
+      const now = element("button", null, text.syncNow);
+      now.addEventListener("click", () => reportOn(now, syncNow, text.syncNowDone));
+      const [first, ...more] = syncStatusLines(text, reader, synced);
+      const status = field({ label: text.syncStatus, lead: first.line, control: now });
+      const lead = status.querySelector(".hint");
+      if (first.failed) lead.classList.add("failed");
+      lead.after(...more.map(({ line, failed }) => element("p", failed ? "hint failed" : "hint", line)));
+      page.append(status);
+    }
+  }
 
   startPage("about", text.groupAbout);
   /* The anonymous count, asked in the first steps and changed here, under
@@ -745,18 +952,48 @@ export function settingsView({ settings, apiKey }, { onChange, onKeyChange, onPl
   return view;
 }
 
+/* The syncing page's folds that stand open, in this window only. */
+const syncFoldsOpen = new Set();
+
 /* The symbol beside each page's name in the list. */
 const PAGE_ICONS = {
   languages: "languages",
   model: "improve",
-  translation: "translations",
-  sections: "sections",
+  translation: "reading",
   window: "window",
   shortcuts: "keyboard",
   reading: "insert",
-  cards: "card",
+  cards: "anki",
+  vocabulary: "vocabulary",
+  learning: "learn",
+  sync: "sync",
   about: "about",
 };
+
+/* What the last sync found, a line each: when it last synced — or what
+   went wrong — then the other devices with the last change each made, and
+   what keeps the sync from being whole (iCloud full, a newer version). */
+function syncStatusLines(text, reader, synced) {
+  if (!synced.at) return [{ line: text.syncPending }];
+  if (!synced.ok) {
+    const fault = text.syncFaults[synced.fault] || text.syncFaults.unknown;
+    return [{ line: typeof fault === "function" ? fault(synced.detail || "") : fault, failed: true }];
+  }
+  const when = (at) => {
+    const moment = new Date(at);
+    return text.syncWhen({
+      today: moment.toDateString() === new Date().toDateString(),
+      time: moment.toLocaleTimeString(reader, { hour: "2-digit", minute: "2-digit" }),
+      date: moment.toLocaleDateString(reader, { day: "numeric", month: "long" }),
+    });
+  };
+  const others = (synced.others || []).map((one) => text.syncDevice(text.syncDevices[one.system] || one.system, when(one.written)));
+  return [
+    { line: text.syncLast(when(synced.at)) },
+    { line: others.length ? text.syncOthers(others.join("; ")) : text.syncAlone },
+    ...(synced.warning && text.syncWarnings[synced.warning] ? [{ line: text.syncWarnings[synced.warning], failed: true }] : []),
+  ];
+}
 
 /* The page on show, kept past a redraw — every change rebuilds the view —
    and past closing the window, so the settings open where they were left.
@@ -813,19 +1050,7 @@ export function onPageList() {
 function shortcutField({ key, label, lead }, { settings, text, onChange }) {
   const input = textInput("", text.hotkeyEmpty);
   input.readOnly = true;
-  /* The Mac's force click, in the two fields about what is under the
-     pointer: written into the field by the button beside it, in place of a
-     combination, and in one of the two at a time. */
-  const click = onWindows() ? null : FORCE_CLICK[key];
-  const clicked = !!click && settings.forceClick === click;
-  /* Whatever is written into this field takes the click out of it; set
-     here, the click leaves the other field. */
-  const withClick = (next) => ({
-    ...settings,
-    ...next,
-    forceClick: "forceClick" in next ? next.forceClick : clicked ? false : settings.forceClick,
-  });
-  const shown = () => (clicked ? text.forceClick : hotkeyLabel(settings[key], keyboard.layout));
+  const shown = () => hotkeyLabel(settings[key], keyboard.layout);
   input.value = shown();
   const conflict = element("p", "hint");
 
@@ -877,24 +1102,16 @@ function shortcutField({ key, label, lead }, { settings, text, onChange }) {
     }
     recorded = true;
     input.blur();
-    onChange(withClick({ [key]: pressed }));
+    onChange({ ...settings, [key]: pressed });
   });
   const line = element("div", "with-presets");
   line.append(input);
-  if (click && !clicked) {
-    const force = element("button", "force-click", text.forceClick);
-    force.addEventListener("click", () => onChange(withClick({ [key]: null, forceClick: click })));
-    line.append(force);
-  }
-  if (settings[key] || clicked) {
+  if (settings[key]) {
     const clear = element("button", null, text.hotkeyClear);
-    clear.addEventListener("click", () => onChange(withClick({ [key]: null })));
+    clear.addEventListener("click", () => onChange({ ...settings, [key]: null }));
     line.append(clear);
   }
   const row = field({ label, hint: lead, control: line });
-  /* Only while it stands here: that is when Apple's Look Up answers the
-     same click, which this says how to move. */
-  if (clicked) row.append(element("p", "hint", text.forceClickHint));
   row.append(conflict);
   const refresh = () => {
     if (row.ownerDocument.activeElement !== input) input.value = shown();
@@ -914,7 +1131,6 @@ const latestVersion = async () => checkForUpdate(await appVersion(), await appFe
    project. The group the menu bar's update entry opens this window at — see
    showAbout in settings-window.js. */
 function aboutFields(text, { settings, apiKey, findUpdate, storeCopy }) {
-
   /* The release notes are always a click away, not only behind a newer
      version found. */
   const version = element("p", "hint standalone");
@@ -995,9 +1211,9 @@ function aboutFields(text, { settings, apiKey, findUpdate, storeCopy }) {
   /* The way to the project, then a box named help and one named feedback:
      each a sentence with its link in it — links in a row would read as
      things to do, and none of them is a setting. */
-  const sentence = (words, url) => {
+  const sentence = (words, url, second) => {
     const node = element("p", "about-links");
-    node.append(...words((word) => textLink(word, url)));
+    node.append(...words((word) => textLink(word, url), (word) => textLink(word, second)));
     return node;
   };
   /* Where else the app runs, before the way to the project. */
@@ -1011,7 +1227,7 @@ function aboutFields(text, { settings, apiKey, findUpdate, storeCopy }) {
   const again = element("button", "welcome-again", text.welcome.open);
   again.addEventListener("click", () => (onPhone()
     ? import("./phone-sheets.js").then((sheets) => sheets.openWelcomeSheet())
-    : openWelcome(windowTitle(text.welcome.steps))));
+    : openLearn(":steps")));
   const steps = element("div", "with-presets");
   steps.append(again);
   const help = element("div", "field about-help");
@@ -1031,9 +1247,24 @@ function aboutFields(text, { settings, apiKey, findUpdate, storeCopy }) {
   const diagnosticsRow = element("div", "with-presets diagnostics");
   diagnosticsRow.append(diagnostics);
   const feedback = element("div", "field about-feedback");
-  feedback.append(element("label", null, text.groupFeedback), sentence(text.aboutIssues, ISSUES_URL), diagnosticsRow, element("p", "hint", text.diagnosticsHint));
+  feedback.append(element("label", null, text.groupFeedback), sentence(text.aboutIssues, ISSUES_URL, MAIL_URL), diagnosticsRow, element("p", "hint", text.diagnosticsHint));
 
-  return [row, project, help, feedback];
+  /* A rating in the store the app came from, above the feedback: on a phone,
+     and on Windows once the copy is known to be the Store's. A box of its
+     own with a heart, but no note that comes by itself. */
+  const rate = element("div", "field about-rate");
+  const rateNow = element("button", null, text.rateNow);
+  const store = onPhone() ? "ios" : "windows";
+  rateNow.addEventListener("click", () => openUrl(RATE_URLS[store]));
+  const rateButtons = element("div", "with-presets");
+  rateButtons.append(rateNow);
+  const rateTitle = element("label", null, text.groupRate);
+  rateTitle.prepend(icon("heart"));
+  rate.append(rateTitle, element("p", "about-links", text.aboutRate(store)), rateButtons);
+  rate.hidden = !onPhone();
+  if (onWindows()) storeCopy().then((yes) => { rate.hidden = !yes; });
+
+  return [row, project, help, rate, feedback];
 }
 
 /* A link inside a sentence, opened in the browser rather than in this
@@ -1050,15 +1281,6 @@ function textLink(word, url) {
 
 /* A setting with two answers: a switch beside its name, which turns it too
    (field() ties the two together). */
-function switchFor(on, apply) {
-  const node = element("input", "toggle");
-  node.type = "checkbox";
-  node.setAttribute("role", "switch");
-  node.checked = !!on;
-  node.addEventListener("change", () => apply(node.checked));
-  return node;
-}
-
 /* What Anki reports about itself, asked once for the whole session rather
    than once per drawing: every change in this window redraws the view, and a
    deck list that is fetched again each time would flicker and could not hold
@@ -1079,27 +1301,23 @@ function ankiFields(settings, text, onChange) {
 
   box.append(field({
     label: text.ankiEnabled,
-    hint: text.ankiEnabledHint(ANKICONNECT_CODE),
     control: switchFor(ankiSettings.enabled, (on) => saveAnki({ enabled: on })),
   }));
   if (!ankiSettings.enabled) return box;
 
   /* One deck, note type and mapping per language a card is offered for —
      the questions below answer them for the language chosen in the row.
-     Where cards are made in every language, the row ends in a plus that
-     adds one more. A language that just joined the row is the one shown;
+     The row ends in a plus that adds one more language. A language that just joined the row is the one shown;
      otherwise the first still without a deck, so the settings open on what
      is missing. */
   const targets = ankiTargets(settings);
-  const wide = settings.cards.mode === "foreign";
   const joined = seenTargets && targets.find((code) => !seenTargets.includes(code));
   if (joined) {
     targetShown = joined;
     /* Added from a card, the language's questions may be far down the
        window; they are what the reader came for. */
     setTimeout(() => box.scrollIntoView?.({ block: "start", behavior: "smooth" }), 0);
-  }
-  else if (!targets.includes(targetShown)) {
+  } else if (!targets.includes(targetShown)) {
     targetShown = targets.find((code) => !ankiConfigured(settings, code)) || targets[0] || "";
   }
   seenTargets = targets;
@@ -1136,7 +1354,12 @@ function ankiFields(settings, text, onChange) {
      are drawn again: back from Anki with nothing new would otherwise look
      like nothing having changed. */
   let told = "";
-  const fetched = (came) => (came === "absent" ? text.ankiAbsent : came === "left" ? text.ankiLeft : "");
+  const fetched = (came) => ({ absent: text.ankiAbsent, left: text.ankiLeft })[came] || "";
+  const startAnki = async () => {
+    told = fetched(await backend.start());
+    anki = null;
+    draw();
+  };
 
   const toldLine = () => (told ? [element("p", "hint failed", told)] : []);
 
@@ -1154,9 +1377,7 @@ function ankiFields(settings, text, onChange) {
       start.addEventListener("click", async () => {
         start.disabled = true;
         start.textContent = text.ankiStarting;
-        told = fetched(await backend.start());
-        anki = null;
-        draw();
+        await startAnki();
       });
       const again = element("button", null, text.ankiRecheck);
       again.addEventListener("click", () => { anki = null; draw(); });
@@ -1176,18 +1397,12 @@ function ankiFields(settings, text, onChange) {
     });
     /* Another language's questions are other questions, asked anew. */
     const reopen = () => box.replaceWith(ankiFields(settings, text, onChange));
-    const row = targets.length > 1 || wide;
     /* What follows the row is asked per language, which the line over it
        says, set apart from the switches above that hold for every deck. */
-    if (row) {
-      if (sync) body.append(sync);
-      body.append(element("p", "hint group-hint anki-per-language", text.ankiPerLanguage),
-        targetChoice(targets, { settings, text, reopen, onChange, saveAnki, wide }));
-    }
-    if (!key) {
-      if (sync && !row) body.append(sync);
-      return;
-    }
+    if (sync) body.append(sync);
+    body.append(element("h2", "group within", text.ankiPerLanguage),
+      targetChoice(targets, { settings, text, reopen, onChange, saveAnki }));
+    if (!key) return;
     /* Another deck is asked its note type anew, and the fields with it: a
        deck per language is often a note type per language, and one carried
        over would put the word into the last language's field. */
@@ -1201,9 +1416,7 @@ function ankiFields(settings, text, onChange) {
       const again = element("button", null, text.ankiRecheck);
       again.addEventListener("click", async () => {
         again.disabled = true;
-        told = fetched(await backend.start());
-        anki = null;
-        draw();
+        await startAnki();
       });
       const buttons = element("div", "with-presets");
       buttons.append(again);
@@ -1224,12 +1437,89 @@ function ankiFields(settings, text, onChange) {
     /* The note type is a question about a deck, asked once there is one. */
     if (config.deck) body.append(noteTypeField(anki, config, named, text, save, backend));
     if (config.deck && config.noteType) body.append(mappingField(config, named, text, save, backend));
-    if (sync && !row) body.append(sync);
     body.append(...refresh());
   }
 
   draw();
   return box;
+}
+
+/* Which learned language's rules the vocabulary page shows. Not a
+   setting: it lasts as long as this window does. */
+let rulesShown = "";
+
+/* On a phone, whether the system refused the last reminder turned on:
+   said under the switches until one is turned on. */
+let notificationsRefused = false;
+
+/* A whole number typed in, kept once it is one: anything else is put back
+   to what was there. */
+function countInput(value, onCount) {
+  const node = numberInput(value);
+  node.addEventListener("change", () => {
+    const typed = Number(node.value);
+    if (node.value.trim() !== "" && Number.isInteger(typed) && typed >= 0 && typed <= 9999) onCount(typed);
+    else node.value = String(value);
+  });
+  return node;
+}
+
+/* The learned languages in the order both rows show them: the reader's
+   list first, then any other a card is kept in — the reader's own too,
+   where it was learned before it became theirs. */
+function learnedLanguages(settings, cardLanguages = []) {
+  const listed = [...settings.languages.slice(1), ...(settings.moreLanguages || [])];
+  return [...listed, ...cardLanguages.filter((code) => !listed.includes(code))];
+}
+
+/* What becomes of the cards kept where the first language changes, under
+   its choice, only where there are cards: they stay as they were written,
+   and where some are written in another language than the present one,
+   how many and in which (author 2026-11-28). */
+export function cardsHint(settings, cardsWritten = {}, text) {
+  const reader = settings.languages[0];
+  const others = Object.entries(cardsWritten).filter(([code, count]) => code !== reader && count > 0)
+    .sort((a, b) => b[1] - a[1]);
+  if (!others.length) return Object.values(cardsWritten).some((count) => count > 0) ? text.firstLanguageKeeps : "";
+  const names = others.map(([code]) => languageLabel(code, reader) || code);
+  const written = new Intl.ListFormat(reader, { type: "conjunction" }).format(names);
+  const count = others.reduce((sum, [, one]) => sum + one, 0);
+  return text.firstLanguageCards(count, written, languageLabel(reader, reader) || reader);
+}
+
+/* Each learned language's rules for its reviews, under a row of the
+   languages where there are two or more — drawn as the Anki decks'. A
+   language with cards kept joins them, in the list or not. */
+function learnRulesFields(settings, text, learn, cardLanguages = []) {
+  const codes = learnedLanguages(settings, cardLanguages);
+  if (!codes.includes(rulesShown)) rulesShown = codes[0] || "";
+  const code = rulesShown;
+  const rules = learnRules(settings, code);
+  const { direction, newPerDay, reviewsPerDay } = rules;
+  const save = (change) => learn({ languages: { ...settings.learn.languages, [code]: { ...LEARN_RULES, direction, newPerDay, reviewsPerDay, ...change } } });
+  const holder = element("div", "learn-rules");
+  if (codes.length > 1) {
+    const choices = codes.map((one) => ({ value: one, label: languageLabel(one, settings.languages[0]) }));
+    const row = choiceRow(choices, code, text.ankiTargetChoice, (one) => {
+      rulesShown = one;
+      holder.replaceWith(learnRulesFields(settings, text, learn, cardLanguages));
+    });
+    holder.append(element("h2", "group within", text.learnPerLanguage), row);
+  }
+  const own = languageLabel(settings.languages[0], settings.languages[0]);
+  const learned = code ? languageLabel(code, settings.languages[0]) : text.foreignLanguage;
+  const way = select(directionChoices(text, learned, own, { off: true }), rules.direction);
+  way.addEventListener("change", () => save({ direction: way.value }));
+  holder.append(field({ label: text.learnDirection, hint: text.learnDirectionHint, control: way }));
+  holder.append(field({ label: text.learnNewPerDay, hint: text.learnNewPerDayHint,
+    control: countInput(rules.newPerDay, (count) => save({ newPerDay: count })) }));
+  const reviews = field({ label: text.learnReviewsPerDay, hint: text.learnReviewsPerDayHint,
+    control: countInput(rules.reviewsPerDay, (count) => save({ reviewsPerDay: count })) });
+  /* As Anki warns: a day's reviews below ten times its new cards pile up.
+     Nothing asked at all (0) is deliberate and warned of by nothing. */
+  if (rules.reviewsPerDay > 0 && rules.reviewsPerDay < rules.newPerDay * 10) reviews.append(element("p", "hint failed", text.learnReviewsTooFew));
+  holder.append(reviews);
+  return holder;
 }
 
 /* Which language's deck the settings show, among ankiTargets, and the
@@ -1241,19 +1531,20 @@ let seenTargets = null;
 /* The languages a card goes to Anki from, one button each, the one shown
    pressed. Choosing one draws its questions in place. A language the reader
    added — none of their own — carries a cross while it is shown, which
-   takes it and its deck away again; where cards are made in every language
-   the row ends in a plus offering the rest, listed as everywhere else. */
-function targetChoice(targets, { settings, text, reopen, onChange, saveAnki, wide }) {
+   takes it and its deck away again; the row ends in a plus offering the
+   rest, listed as everywhere else. */
+function targetChoice(targets, { settings, text, reopen, onChange, saveAnki }) {
   const row = element("div", "anki-targets");
   row.setAttribute("role", "group");
   row.setAttribute("aria-label", text.ankiTargetChoice);
   const reader = settings.languages[0];
-  for (const code of targets) {
+  const choices = targets.map((code) => {
     const one = element("button", null, languageLabel(code, reader));
+    one.type = "button";
     one.dataset.target = code;
     const shown = code === targetShown;
     one.setAttribute("aria-pressed", String(shown));
-    const added = !settings.languages.includes(code);
+    const added = !settings.languages.includes(code) && !(settings.moreLanguages || []).includes(code);
     if (added && shown) {
       const remove = element("span", "remove");
       remove.setAttribute("role", "button");
@@ -1273,24 +1564,21 @@ function targetChoice(targets, { settings, text, reopen, onChange, saveAnki, wid
       typingDeck = false;
       reopen();
     });
-    row.append(one);
-  }
-  if (wide) {
-    const add = element("span", "anki-add");
-    add.append(icon("add"));
-    const groups = languageGroups({ reader, taken: [reader, ...targets] });
-    const list = languageList(groups, { reader, text });
-    /* Nothing chosen until a language is, and nothing in the list says so:
-       chosen, the first language could never be the one changed to. */
-    list.selectedIndex = -1;
-    list.setAttribute("aria-label", text.ankiAddLanguage);
-    list.addEventListener("change", () => {
-      if (list.value) onChange(withAnkiTarget(settings, list.value));
-    });
-    add.append(list);
-    row.append(add);
-  }
-  return row;
+    return one;
+  });
+  const add = element("span", "anki-add");
+  add.append(icon("add"));
+  const groups = languageGroups({ reader, taken: [reader, ...targets] });
+  const list = languageList(groups, { reader, text });
+  /* Nothing chosen until a language is, and nothing in the list says so:
+     chosen, the first language could never be the one changed to. */
+  list.selectedIndex = -1;
+  list.setAttribute("aria-label", text.ankiAddLanguage);
+  list.addEventListener("change", () => {
+    if (list.value) onChange(withAnkiTarget(settings, list.value));
+  });
+  add.append(list);
+  return joinedLines(row, choices, add);
 }
 
 /* Whether the reader is typing a deck name rather than picking one. Not a
@@ -1375,7 +1663,8 @@ function noteTypeField(anki, config, named, text, save, backend) {
   );
   list.addEventListener("change", () => choose(list.value));
 
-  const row = field({ label: text.ankiNoteType, hint: text.ankiNoteTypeHint, control: list });
+  /* Under its name, as the deck's list above it stands. */
+  const row = field({ label: text.ankiNoteType, hint: text.ankiNoteTypeHint, control: list, beside: false });
   row.append(element("p", "hint",
     used.length ? text.ankiNoteTypeFound(used[0].noteType) : text.ankiNoteTypeLook));
   /* Answered rather than asked. Only where nothing is set: a reader who
@@ -1393,7 +1682,7 @@ function mappingField(config, [reader, code], text, save, backend) {
   const roles = [
     ["term", learned],
     ["meaning", text.cardMeaning],
-    ["note", text.cardNote],
+    ["note", text.ankiNoteField],
   ];
 
   const draw = (names) => {
@@ -1450,7 +1739,7 @@ let permissionGranted = false;
    switch or a field of its own: the selection read without copying and the
    translation inserted (`directSelection`, on unless switched off), and
    under the line saying they do not work everywhere, what reads around a
-   selection or under the pointer.
+   selection.
 
    It watches rather than asking once: the reader leaves for System Settings,
    turns the switch there and comes back, and the window should already know. */
@@ -1478,23 +1767,15 @@ function permissionFields({ settings, text, onChange, onDirect = () => {}, readi
        hidden one all the same. */
     for (const row of options) row.style.display = granted ? "" : "none";
     onDirect(granted && usesPermission(settings));
-    buttons.replaceChildren();
-    const open = element("button", null, text.permissionOpen);
-    open.addEventListener("click", () => openAccessibilitySettings());
+    buttons.replaceChildren(...permissionButtons(text, granted, {
+      request: requestAccessibility,
+      openSettings: openAccessibilitySettings,
+      asked: () => draw(false, true),
+    }));
     state.textContent = granted ? text.permissionHave : "";
     state.hidden = !granted;
     note.textContent = pending ? text.permissionPending : "";
     note.hidden = !pending;
-    if (granted) {
-      buttons.append(open);
-      return;
-    }
-    const ask = element("button", null, text.permissionAsk);
-    ask.addEventListener("click", async () => {
-      await requestAccessibility();
-      draw(false, true);
-    });
-    buttons.append(ask, open);
   };
 
   let granted = permissionGranted;
@@ -1513,6 +1794,20 @@ function permissionFields({ settings, text, onChange, onDirect = () => {}, readi
   watchWhileShown(box, check);
 
   return [box, ...options];
+}
+
+/* The buttons under a permission's box: where to grant it and, until it is
+   granted, the one that asks the system for it. */
+function permissionButtons(text, granted, { request, openSettings, asked }) {
+  const open = element("button", null, text.permissionOpen);
+  open.addEventListener("click", () => openSettings());
+  if (granted) return [open];
+  const ask = element("button", null, text.permissionAsk);
+  ask.addEventListener("click", async () => {
+    await request();
+    asked();
+  });
+  return [ask, open];
 }
 
 /* A permission's box asks again every moment and a half for as long as it
@@ -1548,21 +1843,13 @@ function screenPermissionBox(text, permitted) {
   box.append(lead, use, buttons, state);
 
   const draw = (granted, pending) => {
-    buttons.replaceChildren();
-    const open = element("button", null, text.permissionOpen);
-    open.addEventListener("click", () => openScreenSettings());
+    buttons.replaceChildren(...permissionButtons(text, granted, {
+      request: requestScreenPermission,
+      openSettings: openScreenSettings,
+      asked: () => draw(false, true),
+    }));
     state.textContent = granted ? text.permissionHave : pending ? text.screenPermissionPending : "";
     state.hidden = !state.textContent;
-    if (granted) {
-      buttons.append(open);
-      return;
-    }
-    const ask = element("button", null, text.permissionAsk);
-    ask.addEventListener("click", async () => {
-      await requestScreenPermission();
-      draw(false, true);
-    });
-    buttons.append(ask, open);
   };
 
   let granted = screenGranted;
@@ -1578,15 +1865,13 @@ function screenPermissionBox(text, permitted) {
   return box;
 }
 
-/* What reads another program's text around a selection or under the
-   pointer: said once over all of it that it does not work in every
-   program, whether the sentence goes along with a looked-up word, the
-   word's shortcut and the sentence's — either of which the Mac's force
-   click can stand in (shortcutField). */
-function readingFields({ settings, text, onChange, pointer }) {
+/* What reads another program's text around a selection: said once over all
+   of it that it does not work in every program, whether the sentence goes
+   along with a looked-up word, and whether the next sentence is offered. */
+function readingFields({ settings, text, onChange }) {
   /* Said once over everything below it that reads another program's text
-     around the selection or under the pointer; the selection itself, above
-     it on the Mac, is read reliably. */
+     around the selection; the selection itself, above it on the Mac, is
+     read reliably. */
   const unreliable = element("p", "hint group-hint", text.pointerUnreliable);
 
   /* What goes to the model with a looked-up word: the switch says how much. */
@@ -1602,5 +1887,5 @@ function readingFields({ settings, text, onChange, pointer }) {
     hint: text.nextSentenceLead,
   });
 
-  return [unreliable, withSentence, pointer[0], pointer[1], nextSentence];
+  return [unreliable, withSentence, nextSentence];
 }

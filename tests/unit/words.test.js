@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert";
-import { MAX_WORDS, namesTheLookup, parseMarkedWord, withoutFormOpening, parseVerbGrammar, parseWordClass, parseWords, withoutNestedTerms } from "../../src/parse/words.js";
+import { MAX_WORDS, isOtherForm, namesTheLookup, parseMarkedWord, withBaseMeanings, withoutFormOpening, parseVerbGrammar, parseWordClass, parseWords, withoutNestedTerms } from "../../src/parse/words.js";
 import {
   MAX_SYNONYMS,
   MAX_SYNONYM_WORDS,
@@ -515,6 +515,19 @@ test("a line written as a table row or wrapped whole in brackets keeps its field
   assert.strictEqual(wrapped.note, "juristisch");
 });
 
+test("a field written as markup keeps its words and loses the tags", () => {
+  /* Kept answers (run 136): every field opened as a tag, and the first
+     tag's bracket left off — or taken off with the line's. */
+  const opened = marked("base>adeguatamente | <meaning>angemessen, entsprechend | <note>Adverb im juristischen Kontext für ausreichende Begründung", "adeguatamente", "it");
+  assert.strictEqual(opened.meaning, "angemessen, entsprechend");
+  assert.strictEqual(opened.note, "Adverb im juristischen Kontext für ausreichende Begründung");
+  const closed = marked("<base>adeguatamente</base> | <meaning>angemessen</meaning> | <note>Adverb im juristischen Kontext</note>", "adeguatamente", "it");
+  assert.strictEqual(closed.meaning, "angemessen");
+  assert.strictEqual(closed.note, "Adverb im juristischen Kontext");
+  /* The cloud model's synonyms, each opened as a tag. */
+  assert.deepStrictEqual(syn("<syn>papeles | <syn>escritos | <syn>expedientes", "documentos"), ["papeles", "escritos", "expedientes"]);
+});
+
 /* ---- a marked passage ---- */
 
 import { isPassage, parsePassage, MAX_PHRASE_WORDS } from "../../src/parse/words.js";
@@ -608,12 +621,43 @@ test("several words are also asked for a whole translation, one word is not", as
   assert.strictEqual(await systems("label"), 0);
 });
 
-test("one more example is asked with more room to vary than the rest", async () => {
+test("one more example is one plain question, unchecked, a little warmer than the rest", async () => {
+  /* author 2026-11-29, run 139. */
   const { addExample } = await import("../../src/ask.js");
-  let temperature;
-  await addExample({ async chat(call) { temperature = call.temperature; return "EXAMPLE: | Hola. | Hallo."; } },
-    { term: "hola", source: "es", reader: "de", level: "B1", examples: [] });
-  assert.ok(temperature > 0.5);
+  const asked = [];
+  const found = await addExample({ async chat(call) {
+    asked.push(call);
+    return "EXAMPLE: Il tempo si rattoppò.\nTRANSLATION: Die Zeit wurde geflickt.";
+  } }, { term: "rattoppare", source: "it", reader: "de", level: "C1", meaning: "flicken", examples: [] });
+  assert.deepStrictEqual(found, { sentence: "Il tempo si rattoppò.", translation: "Die Zeit wurde geflickt." });
+  assert.strictEqual(asked.length, 1, "no check");
+  assert.ok(asked[0].temperature > 0.3 && asked[0].temperature < 0.8);
+  assert.ok(!asked[0].think, "asked without thinking");
+  /* In the reader's own language nothing is translated. */
+  const own = await addExample({ async chat() { return "EXAMPLE: Ich flicke die Hose.\nTRANSLATION: Ich flicke die Hose gerade."; } },
+    { term: "flicken", source: "de", reader: "de", level: "C1", examples: [] });
+  assert.strictEqual(own.translation, "");
+});
+
+test("an example in the reader's language with the term dropped in is asked again, once", async () => {
+  /* author 2026-11-22: "Es war reine locura, so viel Geld auszugeben." */
+  const { addExample } = await import("../../src/ask.js");
+  const writes = [];
+  const llm = (answers) => ({ async chat(call) {
+    writes.push(call.user);
+    return answers[writes.length - 1] || answers[answers.length - 1];
+  } });
+  const ask = { term: "la locura", source: "es", reader: "de", level: "B1", meaning: "der Wahnsinn", examples: [] };
+  const found = await addExample(llm([
+    "EXAMPLE: Es war reine locura, so viel Geld auszugeben.\nTRANSLATION: Es war reiner Wahnsinn, so viel Geld auszugeben.",
+    "EXAMPLE: Fue una locura enamorarse tan rápido.\nTRANSLATION: Es war Wahnsinn, sich so schnell zu verlieben.",
+  ]), ask);
+  assert.strictEqual(found.sentence, "Fue una locura enamorarse tan rápido.");
+  assert.match(writes[1], /- Es war reine locura/, "told the one set aside");
+  assert.match(writes[1], /^Meaning: der Wahnsinn$/m, "still the same meaning");
+  writes.length = 0;
+  assert.strictEqual(await addExample(llm(["EXAMPLE: Es war reine locura, so viel Geld auszugeben.\nTRANSLATION: Es war reiner Wahnsinn, so viel Geld auszugeben."]), ask), null);
+  assert.strictEqual(writes.length, 2);
 });
 
 test("a phrasal verb picked whole keeps its own base form", () => {
@@ -783,6 +827,60 @@ test("a verb's synonyms are asked about its base form, with the text", async () 
   assert.ok(synonyms[0].user.endsWith("Word: lograr"));
   assert.ok(synonyms[0].user.includes(text), "the sense still comes from this sentence");
   assert.deepStrictEqual(marked.synonyms, ["conseguir", "obtener", "alcanzar"]);
+});
+
+test("a verb form's meanings are asked once more of its base form, and taken from there", async () => {
+  /* Asked of "firmada", both models answer with the participle however
+     plainly rule 3 asks for an infinitive (run 147). */
+  const asked = [];
+  const llm = {
+    async chat({ system, user }) {
+      asked.push({ system, user });
+      if (system.includes("<note>")) {
+        return user.endsWith("Word: firmar")
+          ? "firmar | unterschreiben, signieren | Mit seinem Namen bestätigen."
+          : "firmar | signiert, unterschrieben | Digital mit einer Signatur versehen.";
+      }
+      if (system.includes("<person>")) return "participio | -";
+      return "";
+    },
+  };
+  const text = "La app está compilada y firmada, ya puedes probarla.";
+  const marked = await explainMarked(llm, { term: "firmada", text, source: "es", reader: "de", others: [] });
+  const meanings = asked.filter((call) => call.system.includes("<note>"));
+  assert.strictEqual(meanings.length, 2);
+  assert.ok(meanings[1].user.endsWith("Word: firmar"));
+  assert.ok(meanings[1].user.includes(text), "the sense still comes from this sentence");
+  assert.strictEqual(marked.infinitive, "firmar");
+  assert.strictEqual(marked.meaning, "unterschreiben, signieren");
+  assert.strictEqual(marked.note, "Digital mit einer Signatur versehen.", "the note stays the picked word's");
+});
+
+test("a word that is its own base form is asked its meaning once", async () => {
+  const asked = [];
+  const llm = {
+    async chat({ system, user }) {
+      asked.push({ system, user });
+      if (system.includes("<note>")) return user.endsWith("tumbar") ? "tumbar | umwerfen | Etwas zu Boden bringen." : "hogar | Haushalt | Wohneinheit einer Familie.";
+      if (system.includes("<person>")) return user.endsWith("tumbar") ? "infinitivo | -" : "-";
+      return "";
+    },
+  };
+  await explainMarked(llm, { term: "tumbar", text: "Quiere tumbar la puerta.", source: "es", reader: "de", others: [] });
+  await explainMarked(llm, { term: "hogar", text: "Cada hogar recibe una factura.", source: "es", reader: "de", others: [] });
+  assert.strictEqual(asked.filter((call) => call.system.includes("<note>")).length, 2);
+});
+
+test("the base form's meanings stand in for the picked form's, where they are there to take", () => {
+  const first = "firmar | signiert | Digital versehen.";
+  assert.strictEqual(withBaseMeanings(first, "firmar | unterschreiben | Mit dem Namen bestätigen."), "firmar | unterschreiben | Digital versehen.");
+  assert.strictEqual(withBaseMeanings(first, ""), first);
+  assert.strictEqual(withBaseMeanings(first, "firmar |  | Mit dem Namen bestätigen."), first);
+  assert.strictEqual(withBaseMeanings(first, "firmar | unterschreiben | UNKNOWN"), first);
+  assert.strictEqual(withBaseMeanings(first, "firmar | unterschreiben"), first);
+  assert.ok(isOtherForm("firmar", "firmada"));
+  assert.ok(!isOtherForm("Tumbar", "tumbar"));
+  assert.ok(!isOtherForm("", "hogar"));
 });
 
 test("a word that is no verb is still asked about as the reader clicked it", async () => {
@@ -1065,3 +1163,149 @@ test("without a pack the identifier says whether a note is in the text's languag
   const unsure = { identify: async () => [["tr", 0.6]] };
   assert.strictEqual((await run([turkish, russian], unsure)).asked, 1, "not sure is not wrong");
 });
+
+test("words the reader said they know are named to the model and never come back as terms", async () => {
+  const { withWord, emptyMemory, formsIn } = await import("../../src/memory.js");
+  const text = "El inquilino entregó la fianza y firmó el contrato de arrendamiento.";
+  const answer = "fianza | Kaution | Geld als Sicherheit; Mietrecht\ncontrato de arrendamiento | Mietvertrag | Vertrag über eine Miete; Recht\nla Fianza | Kaution | Sicherheit; Recht";
+  const asked = [];
+  const llm = { chat: async (request) => (asked.push(request), answer) };
+  const ask = (known) => wordsFor(llm, { text, source: "es", languages: ["de", "es"], levels: {}, known });
+  /* Nothing known: the question is the one it always was. */
+  const plain = await ask(null);
+  assert.deepStrictEqual(plain.map((w) => w.text), ["la Fianza", "contrato de arrendamiento"]);
+  const before = asked[0];
+  let memory = withWord(emptyMemory(), { language: "es", word: "la fianza", now: 1 });
+  memory = withWord(memory, { language: "es", word: "desahucio", now: 2 });
+  asked.length = 0;
+  const list = await ask(formsIn(memory, "es"));
+  assert.deepStrictEqual(list.map((w) => w.text), ["contrato de arrendamiento"]);
+  /* Only the known word the text holds is named, and the rule stands with it. */
+  assert.match(asked[0].user, /\nKnown: fianza$/);
+  assert.match(asked[0].system, /given as "Known"/);
+  /* Known words the text does not hold change nothing at all. */
+  asked.length = 0;
+  await ask(formsIn(withWord(emptyMemory(), { language: "es", word: "desahucio", now: 2 }), "es"));
+  assert.deepStrictEqual(asked[0], before);
+  /* A word looked up is a word asked about, known or not. */
+  asked.length = 0;
+  await wordsFor({ chat: async (request) => (asked.push(request), "fianza | Kaution | Geld als Sicherheit | few") },
+    { text: "fianza", source: "es", languages: ["de", "es"], levels: {}, known: formsIn(memory, "es"),
+      lookup: { words: "fianza", start: 0, end: 6 } });
+  assert.doesNotMatch(asked[0].user, /Known:/);
+});
+
+test("a known word met in a new form is found by its base form, from Apple's tagger or the headword named with its class", async () => {
+  const { withCard, emptyMemory, formsIn, LEARNING } = await import("../../src/memory.js");
+  const memory = withCard(emptyMemory(), { language: "es", word: "sucio", card: { meaning: "schmutzig" }, now: 1 });
+  const known = formsIn(memory, "es", LEARNING);
+  const text = "La camisa sucia quedó en el lavadero junto al detergente.";
+  const asked = [];
+  const llm = { chat: async (request) => {
+    asked.push(request);
+    if (/Name its word class/.test(request.system)) return /Word: sucia/.test(request.user) ? "adjective | singular | - | sucio" : "noun | singular | masculine | lavadero";
+    return "sucia | schmutzig | nicht sauber; Alltag\nlavadero | Waschküche | Raum zum Wäschewaschen; Haushalt";
+  } };
+  /* Without a tagger the model is not told, and the headword drops it after. */
+  const plain = await wordsFor(llm, { text, source: "es", languages: ["de", "es"], levels: {}, known });
+  assert.doesNotMatch(asked[0].user, /Known:/);
+  assert.deepStrictEqual(plain.map((w) => [w.text, w.headword]), [["lavadero", "lavadero"]]);
+  /* With the text in base forms the model is told beforehand. */
+  asked.length = 0;
+  const based = { text: "el camisa sucio quedar en el lavadero junto a el detergente", of: (term) => (term === "sucia" ? "sucio" : "") };
+  const told = await wordsFor(llm, { text, source: "es", languages: ["de", "es"], levels: {}, known, based });
+  assert.match(asked[0].user, /\nKnown: sucio$/);
+  assert.deepStrictEqual(told.map((w) => w.text), ["lavadero"]);
+});
+
+test("a memory hook is a sound-alike and a picture; its own translation is no sound-alike", async () => {
+  const { memoryHook } = await import("../../src/ask.js");
+  const said = (answer) => ({ chat: async () => answer });
+  assert.deepStrictEqual(await memoryHook(said("HOOK: Exit | Du rennst zum Exit-Schild, draußen jubeln alle: Erfolg!"), { term: "el éxito", source: "es", reader: "de", meaning: "der Erfolg" }),
+    { cue: "Exit", picture: "Du rennst zum Exit-Schild, draußen jubeln alle: Erfolg!" });
+  assert.strictEqual(await memoryHook(said("HOOK: Erfolg | Ein Erfolg."), { term: "el éxito", source: "es", reader: "de", meaning: "der Erfolg; Erfolg" }), null);
+  assert.strictEqual(await memoryHook(said("nothing here"), { term: "x", source: "es", reader: "de", meaning: "y" }), null);
+});
+
+test("the headword beside the word class: letters only, no article, none for an adverb", async () => {
+  const { dictionaryFormIn } = await import("../../src/parse/words.js");
+  assert.strictEqual(dictionaryFormIn("adjective | singular | - | sucio", { term: "sucia", code: "es" }), "sucio");
+  assert.strictEqual(dictionaryFormIn("noun | plural | neuter | das Haus", { term: "Häuser", code: "de" }), "Haus");
+  assert.strictEqual(dictionaryFormIn("noun | singular | masculine | -", { term: "Haus", code: "de" }), "");
+  assert.strictEqual(dictionaryFormIn("noun | singular | masculine", { term: "Haus", code: "de" }), "");
+  assert.strictEqual(dictionaryFormIn("adverb | - | - | considerable", { term: "considerably", code: "en" }), "");
+  assert.strictEqual(dictionaryFormIn("noun | plural | - | a long made-up phrase", { term: "mice", code: "en" }), "");
+});
+
+test("an answer about the article in front of the word is no answer about the word", async () => {
+  const { dictionaryFormIn, parseWordClass } = await import("../../src/parse/words.js");
+  const term = { term: "El surgimiento", code: "es" };
+  assert.strictEqual(parseWordClass("article | singular | - | el", term), null);
+  assert.strictEqual(dictionaryFormIn("article | singular | - | el", term), "");
+  assert.strictEqual(dictionaryFormIn("noun | singular | masculine | el", term), "");
+  assert.deepStrictEqual(parseWordClass("noun | singular | masculine | surgimiento", term), { kind: "noun", number: "singular", gender: "masculine" });
+  assert.strictEqual(dictionaryFormIn("noun | plural | masculine | oso", { term: "los osos", code: "es" }), "oso");
+  assert.strictEqual(parseWordClass("article | singular | - | el", { term: "el", code: "es" }).kind, "article");
+});
+
+test("a phrase's base form keeps its words: an expression whole, nothing cut to one word, no vowel signs the text did not have", async () => {
+  const { baseFormIn } = await import("../../src/parse/words.js");
+  assert.strictEqual(baseFormIn("estar de vuelta", { term: "estoy de vuelta", code: "es" }), "estar de vuelta");
+  assert.strictEqual(baseFormIn("comer", { term: "comí una manzana", code: "es" }), "");
+  assert.strictEqual(baseFormIn("Verhandlung", { term: "zähen Verhandlungen", code: "de" }), "");
+  assert.strictEqual(baseFormIn("to give up", { term: "gave up", code: "en" }), "give up");
+  assert.strictEqual(baseFormIn("أَخَذَ بِعَيْنِ الِاعْتِبَارِ", { term: "أخذ بعين الاعتبار", code: "ar" }), "أخذ بعين الاعتبار");
+  /* A card's word written in several forms comes back as one. */
+  assert.strictEqual(baseFormIn("el profesor", { term: "el profesor / la profesora", code: "es", inText: false }), "profesor");
+  assert.strictEqual(baseFormIn("cómo", { term: "cómo", code: "es", inText: false }), "cómo");
+});
+
+test("a term of several words gets its base form from a question of its own", async () => {
+  const asked = [];
+  const llm = { chat: async (request) => {
+    asked.push(request.system.split("\n")[0]);
+    if (/headword a Spanish dictionary/.test(request.system)) return "estar de vuelta";
+    return "estoy de vuelta | wieder da | zurückgekehrt; Alltag";
+  } };
+  const list = await wordsFor(llm, { text: "Por fin estoy de vuelta en casa.", source: "es", languages: ["de", "es"], levels: {} });
+  assert.deepStrictEqual(list.map((w) => [w.text, w.headword]), [["estoy de vuelta", "estar de vuelta"]]);
+  const { cardBaseForm } = await import("../../src/ask.js");
+  assert.strictEqual(await cardBaseForm({ chat: async () => "Lehrer" }, { word: "der/die Lehrer/in", source: "de" }), "Lehrer");
+});
+
+test("a card's word given with the particle its dictionary writes before a verb keeps it in its base form", async () => {
+  /* "to bail" came back "bail", and the card was the noun's (run 136). */
+  const { cardBaseForm } = await import("../../src/ask.js");
+  const answering = (answer) => ({ chat: async () => answer });
+  assert.strictEqual(await cardBaseForm(answering("bail"), { word: "to bail", source: "en" }), "to bail");
+  assert.strictEqual(await cardBaseForm(answering("to bail"), { word: "to bail", source: "en" }), "to bail");
+  assert.strictEqual(await cardBaseForm(answering("bail out"), { word: "to bailed out", source: "en" }), "to bail out");
+  assert.strictEqual(await cardBaseForm(answering("bail"), { word: "bailed", source: "en" }), "bail", "none where the word had none");
+  /* A phrase that only opens with the particle's spelling keeps it too. */
+  assert.strictEqual(await cardBaseForm(answering("to and fro"), { word: "to and fro", source: "en" }), "to and fro");
+  assert.strictEqual(await cardBaseForm(answering("sich beeilen"), { word: "sich beeilen", source: "de" }), "sich beeilen");
+});
+
+/* A card's base form takes articles, or a person's two forms, only where
+   the card's meanings are nouns too (author 2026-11-19): "ingenua" with
+   "naiv" stays an adjective. */
+test("a card's headword is held against its meanings: an adjective that can name a person gets no pair", async () => {
+  const { cardHeadwordBeside } = await import("../../src/ask.js");
+  const answers = { ingenuo: "el ingenuo / la ingenua", naiv: "naiv", profesor: "el profesor / la profesora", Lehrer: "der Lehrer / die Lehrerin" };
+  const llm = { chat: async (request) => answers[request.user.trim()] ?? request.user };
+  assert.strictEqual(await cardHeadwordBeside(llm, { word: "ingenuo", source: "es", meaning: "naiv", meaningLanguage: "de" }), "ingenuo");
+  assert.strictEqual(await cardHeadwordBeside(llm, { word: "profesor", source: "es", meaning: "Lehrer", meaningLanguage: "de" }), "el profesor / la profesora");
+  /* A meaning that tells nothing, or none: the headword stands (run 115). */
+  assert.strictEqual(await cardHeadwordBeside(llm, { word: "profesor", source: "es", meaning: "teacher", meaningLanguage: "en" }), "el profesor / la profesora");
+  assert.strictEqual(await cardHeadwordBeside(llm, { word: "profesor", source: "es" }), "el profesor / la profesora");
+});
+
+test("a meaning that has its article, two with a stroke too, is a noun without asking", async () => {
+  const { cardHeadwordBeside } = await import("../../src/ask.js");
+  const asked = [];
+  const llm = { chat: async (request) => { asked.push(request.user.trim()); return { profesor: "el profesor / la profesora", estudiante: "el/la estudiante" }[request.user.trim()] ?? request.user; } };
+  assert.strictEqual(await cardHeadwordBeside(llm, { word: "profesor", source: "es", meaning: "der Professor / die Professorin", meaningLanguage: "de" }), "el profesor / la profesora");
+  assert.strictEqual(await cardHeadwordBeside(llm, { word: "estudiante", source: "es", meaning: "der/die Studierende", meaningLanguage: "de" }), "el/la estudiante");
+  assert.deepStrictEqual(asked, ["profesor", "estudiante"], "only the word was asked");
+});
+

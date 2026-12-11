@@ -18,7 +18,14 @@ globalThis.fetch = async () => { throw new TypeError("fetch failed"); };
 const { backToList, onPageList, openPage, settingsView } = await import("../../src/ui/settings-view.js");
 const { normalizeSettings } = await import("../../src/settings.js");
 const { labels } = await import("../../src/ui/labels.js");
+const { icon } = await import("../../src/ui/icons.js");
 const { ONLINE } = await import("../../src/setup.js");
+
+/* Whatever a test left standing goes, failed or not: a permission's box
+   asks again every moment and a half while it stands in the page, which
+   would keep this file from ever ending, and a view left over would be
+   found by the next test's look into the document. */
+test.afterEach(() => document.body.replaceChildren(Object.assign(document.createElement("div"), { id: "app" })));
 
 /* The fields a settings view draws, found by their heading. */
 const fieldNamed = (view, name) => [...view.querySelectorAll(".field")]
@@ -93,7 +100,7 @@ for (const code of ["de", "en"]) {
     const links = [...field.querySelectorAll("a.text-link")].map((node) => node.textContent);
     assert.deepStrictEqual(links, [text.permissionCode], "a way to the code that does it, as a link in the sentence");
     assert.ok(buttons.includes(text.permissionAsk) && buttons.includes(text.permissionOpen), "and to grant it");
-    for (const name of [text.directSelection, text.withSentence, text.wordHotkey, text.sentenceHotkey]) {
+    for (const name of [text.directSelection, text.withSentence, text.nextSentence]) {
       assert.ok(!shown(fieldNamed(view, name)), `${name} waits for the permission`);
     }
     assert.ok(!shown([...view.querySelectorAll(".hint")].find((node) => node.textContent === text.pointerUnreliable)));
@@ -120,7 +127,7 @@ for (const code of ["de", "en"]) {
     view = await draw({ directSelection: false }, true);
     assert.strictEqual(fieldNamed(view, text.directSelection).querySelector(".toggle").checked, false);
     assert.strictEqual(fieldNamed(view, text.hotkey).querySelector(".hint").textContent, text.hotkeyLead);
-    for (const name of [text.withSentence, text.wordHotkey, text.sentenceHotkey]) {
+    for (const name of [text.withSentence, text.nextSentence]) {
       assert.ok(shown(fieldNamed(view, name)), `${name} has nothing to do with it`);
     }
     view.remove();
@@ -149,11 +156,10 @@ for (const code of ["de", "en"]) {
       for (const macOnly of [text.permission, text.directSelection, text.devicePairs, text.translator, text.dictionaryHeading]) {
         assert.ok(!labelsShown.includes(macOnly), `${macOnly} is not offered`);
       }
-      assert.strictEqual(view.querySelector("button.force-click"), null, "no force click to write into a field");
-      /* The sentence that goes along and what is under the pointer need no
-         permission there: offered as they are on the Mac, in the same order,
-         after the shortcuts for text off the screen. */
-      const order = [text.hotkey, text.screenHotkey, text.freshHotkey, text.cardHotkey, text.screenCardHotkey, text.screenCopyHotkey, text.withSentence, text.wordHotkey, text.sentenceHotkey].map((name) => labelsShown.indexOf(name));
+      /* The sentence that goes along and the next one need no permission
+         there: offered as they are on the Mac, in the same order, after the
+         shortcuts for text off the screen. */
+      const order = [text.hotkey, text.screenHotkey, text.freshHotkey, text.cardHotkey, text.screenCardHotkey, text.screenCopyHotkey, text.withSentence, text.nextSentence].map((name) => labelsShown.indexOf(name));
       assert.ok(order.every((place, i) => place > -1 && (!i || place === order[i - 1] + 1)), `in order: ${order}`);
       assert.ok(view.textContent.includes(text.pointerUnreliable));
       /* What becomes of what is read, the screen's picture included, closes
@@ -185,61 +191,7 @@ for (const code of ["de", "en"]) {
   });
 }
 
-/* The force click is written into one of the two fields about what is
-   under the pointer, by a button beside it, in place of a combination: in
-   one of them at a time, and saying there how to keep Apple's Look Up out
-   of it. */
 for (const code of ["de", "en"]) {
-  test(`the force click is written into the word's or the sentence's field by a button (${code})`, async () => {
-    const text = labels(code);
-    const combination = { accelerator: "Control+Alt+KeyW", label: "W" };
-    const settings = normalizeSettings({ languages: [code, "es"], wordHotkey: combination });
-    const draw = async (now) => {
-      const changes = [];
-      const view = settingsView({ settings: now, apiKey: "" }, { onChange: (next) => changes.push(next), onKeyChange: () => {} }, GRANTED);
-      document.body.append(view);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      return { view, changes };
-    };
-    const buttonsOf = (row) => [...row.querySelectorAll("button")].map((node) => node.textContent);
-
-    let { view, changes } = await draw(settings);
-    const names = [...view.querySelectorAll(".field")].map((node) => node.querySelector("label")?.textContent);
-    assert.strictEqual(names.indexOf(text.wordHotkey), names.indexOf(text.directSelection) + 2, "the word's shortcut under the selection's switch and the sentence that goes along");
-    assert.ok(!names.includes(text.forceClick), "no row of its own");
-    assert.ok(shown([...view.querySelectorAll(".hint")].find((node) => node.textContent === text.pointerUnreliable)),
-      "said once over the whole block");
-    for (const name of [text.hotkey, text.freshHotkey, text.cardHotkey]) {
-      assert.ok(!buttonsOf(fieldNamed(view, name)).includes(text.forceClick), `${name} is not about the pointer`);
-    }
-    let word = fieldNamed(view, text.wordHotkey);
-    assert.deepStrictEqual(buttonsOf(word), [text.forceClick, text.hotkeyClear]);
-    assert.deepStrictEqual(buttonsOf(fieldNamed(view, text.sentenceHotkey)), [text.forceClick]);
-    assert.ok(!view.textContent.includes(text.forceClickHint), "Look Up is no matter while the click is not set");
-    word.querySelector("button.force-click").click();
-    assert.strictEqual(changes.at(-1).forceClick, "word");
-    assert.strictEqual(changes.at(-1).wordHotkey, null, "in place of the combination");
-    view.remove();
-
-    ({ view, changes } = await draw(changes.at(-1)));
-    word = fieldNamed(view, text.wordHotkey);
-    assert.strictEqual(word.querySelector("input").value, text.forceClick);
-    assert.deepStrictEqual(buttonsOf(word), [text.hotkeyClear], "set, it is not offered again");
-    assert.ok(word.textContent.includes(text.forceClickHint), "how to keep Look Up out");
-    /* Set for the sentence, it leaves the word. */
-    fieldNamed(view, text.sentenceHotkey).querySelector("button.force-click").click();
-    assert.strictEqual(changes.at(-1).forceClick, "sentence");
-    word.querySelector("button").click();
-    assert.strictEqual(changes.at(-1).forceClick, false, "cleared like a combination");
-    view.remove();
-
-    ({ view } = await draw({ ...settings, wordHotkey: null, forceClick: "sentence" }));
-    assert.strictEqual(fieldNamed(view, text.sentenceHotkey).querySelector("input").value, text.forceClick);
-    assert.strictEqual(fieldNamed(view, text.wordHotkey).querySelector("input").value, "");
-    assert.ok(fieldNamed(view, text.sentenceHotkey).textContent.includes(text.forceClickHint));
-    view.remove();
-  });
-
   test(`Apple's translation not answering comes with a button that asks again (${code})`, async () => {
     const text = labels(code);
     const view = settingsView({ settings: normalizeSettings({ languages: [code, "es"] }), apiKey: "" }, { onChange: () => {}, onKeyChange: () => {} });
@@ -277,7 +229,7 @@ for (const code of ["de", "en"]) {
     view.remove();
   });
 
-  test(`the sentence that goes along is a switch above the word's shortcut, on at first, saying how much (${code})`, async () => {
+  test(`the sentence that goes along is a switch under the selection's, on at first, saying how much (${code})`, async () => {
     const text = labels(code);
     const settings = normalizeSettings({ languages: [code, "es"] });
     const changes = [];
@@ -285,9 +237,7 @@ for (const code of ["de", "en"]) {
     document.body.append(view);
     await new Promise((resolve) => setTimeout(resolve, 20));
     const names = [...view.querySelectorAll(".field")].map((node) => node.querySelector("label")?.textContent);
-    assert.strictEqual(names.indexOf(text.sentenceHotkey), names.indexOf(text.wordHotkey) + 1);
     assert.strictEqual(names.indexOf(text.withSentence), names.indexOf(text.directSelection) + 1);
-    assert.strictEqual(names.indexOf(text.wordHotkey), names.indexOf(text.withSentence) + 1);
     const row = fieldNamed(view, text.withSentence);
     assert.ok(shown(row) && row.textContent.includes(text.withSentenceLead));
     assert.match(text.withSentenceLead, /30/, "the most that goes along, in words");
@@ -298,7 +248,7 @@ for (const code of ["de", "en"]) {
     view.remove();
   });
 
-  test(`the next sentence is a switch under the sentence's shortcut, off at first (${code})`, async () => {
+  test(`the next sentence is a switch under the one that goes along, on at first (${code})`, async () => {
     const text = labels(code);
     const settings = normalizeSettings({ languages: [code, "es"] });
     const changes = [];
@@ -306,52 +256,14 @@ for (const code of ["de", "en"]) {
     document.body.append(view);
     await new Promise((resolve) => setTimeout(resolve, 20));
     const names = [...view.querySelectorAll(".field")].map((node) => node.querySelector("label")?.textContent);
-    assert.strictEqual(names.indexOf(text.nextSentence), names.indexOf(text.sentenceHotkey) + 1);
+    assert.strictEqual(names.indexOf(text.nextSentence), names.indexOf(text.withSentence) + 1);
     const row = fieldNamed(view, text.nextSentence);
     assert.ok(shown(row) && row.textContent.includes(text.nextSentenceLead));
     const control = row.querySelector(".toggle");
-    assert.strictEqual(control.checked, false);
+    assert.strictEqual(control.checked, true);
     control.click();
-    assert.strictEqual(changes.at(-1).nextSentence, true);
+    assert.strictEqual(changes.at(-1).nextSentence, false);
     view.remove();
-  });
-}
-
-/* The word and the sentence under the pointer are read through the
-   permission alone: their shortcuts stand with it, empty until set, gone
-   until it is granted, and a combination one of the others holds is
-   refused by that one's name. */
-for (const code of ["de", "en"]) {
-  test(`the shortcuts for what is under the pointer come with the permission (${code})`, async (t) => {
-    const text = labels(code);
-    const changes = [];
-    const draw = async (granted) => {
-      const settings = normalizeSettings({ languages: [code, "es"] });
-      const view = settingsView({ settings, apiKey: "" }, { onChange: (next) => changes.push(next), onKeyChange: () => {} },
-        { permission: async () => granted });
-      document.body.append(view);
-      t.after(() => view.remove());
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      return view;
-    };
-    let view = await draw(false);
-    for (const name of [text.wordHotkey, text.sentenceHotkey]) assert.ok(!shown(fieldNamed(view, name)), name);
-    view.remove();
-
-    view = await draw(true);
-    const rows = [text.wordHotkey, text.sentenceHotkey].map((name) => fieldNamed(view, name));
-    assert.ok(rows.every(shown));
-    assert.deepStrictEqual(rows.map((row) => row.querySelector("input").value), ["", ""]);
-    assert.ok(rows[0].textContent.includes(text.wordHotkeyLead) && rows[1].textContent.includes(text.sentenceHotkeyLead));
-
-    const input = rows[1].querySelector("input");
-    input.dispatchEvent(new window.FocusEvent("focus"));
-    input.dispatchEvent(new window.KeyboardEvent("keydown", { code: "KeyT", key: "t", ctrlKey: true, altKey: true }));
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.ok(rows[1].textContent.includes(text.hotkeyTakenHere(text.hotkey)));
-    input.dispatchEvent(new window.KeyboardEvent("keydown", { code: "KeyS", key: "s", ctrlKey: true, altKey: true }));
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.strictEqual(changes.at(-1).sentenceHotkey.accelerator, "Control+Alt+KeyS");
   });
 }
 
@@ -393,28 +305,15 @@ for (const code of ["de", "en"]) {
   });
 }
 
-test("improving a card is on, and switched off in the flashcard group", () => {
+test("improving a card is no setting: every card that comes in is made by the model", () => {
   const text = labels("de");
-  let changed = null;
-  const draw = (stored) => {
-    const view = settingsView({ settings: normalizeSettings({ languages: ["de", "es"], ...stored }), apiKey: "" },
-      { onChange: (next) => { changed = next; }, onKeyChange: () => {} });
-    return [...view.querySelectorAll(".field")]
-      .find((node) => node.querySelector("label")?.textContent === text.cardsImprove);
-  };
-  const field = draw({});
-  assert.ok(field, "the switch is there");
-  const on = field.querySelector(".toggle");
-  assert.strictEqual(on.checked, true);
-  /* Not in a document, so no click: the switch as the reader leaves it. */
-  on.checked = false;
-  on.dispatchEvent(new window.Event("change"));
-  assert.strictEqual(changed.cards.improve, false);
-  assert.strictEqual(changed.cards.mode, "learned", "the other answer is untouched");
-  assert.strictEqual(draw({ cards: { improve: false } }).querySelector(".toggle").checked, false);
-  /* A reader who makes no cards out of a reading still makes them from the
-     selection, so the question is asked either way. */
-  assert.ok(draw({ cards: { mode: "never" } }), "offered whatever the answer above");
+  const view = settingsView({ settings: normalizeSettings({ languages: ["de", "es"] }), apiKey: "" },
+    { onChange: () => {}, onKeyChange: () => {} });
+  const names = [...view.querySelectorAll(".field > label")].map((node) => node.textContent);
+  assert.ok(names.includes(text.ankiEnabled));
+  assert.ok(!names.includes("Lernkarten anbieten"), "no setting for where a card is offered either");
+  assert.ok(!names.some((name) => /verbessern/i.test(name)), "no switch for it");
+  assert.strictEqual(text.cardsImprove, undefined);
 });
 
 test("the verbs and terms page ends with Apple's dictionary and the way to its dictionaries", async () => {
@@ -512,15 +411,101 @@ test("a learned language is chosen under one of two headings, and one without a 
   assert.ok(other.second.textContent.includes(text.otherLanguageHint));
   assert.ok(!other.third.textContent.includes(text.otherLanguageHint));
   assert.ok(other.second.querySelector("select.level"), "a level like any learned language");
-  /* The verbs are never drawn for it, so its place is not offered there. */
+  /* No places any more, and no verb table of the reader's own. */
   const modes = (row) => [...row.querySelector("select").options].map((option) => option.value);
-  assert.deepStrictEqual(modes(other.verbs), ["never", "third", "foreign", "all"]);
-  assert.deepStrictEqual(modes(other.terms), ["never", "second", "third", "foreign", "all"]);
+  assert.deepStrictEqual(modes(other.verbs), ["never", "learned", "foreign"]);
+  assert.deepStrictEqual(modes(other.terms), ["never", "learned", "foreign", "all"]);
   /* The reader's own language is one of those the interface is written in. */
   const own = [...other.view.querySelectorAll("select")][0];
   assert.strictEqual(groupsOf(own).length, 0);
   assert.ok(![...own.options].some((option) => option.value === "nl"));
 });
+
+test("further languages are offered below the three once there is a third, one empty choice after the last", () => {
+  const text = labels("de");
+  const draw = (raw) => {
+    const changes = [];
+    const view = settingsView({ settings: normalizeSettings(raw), apiKey: "" },
+      { onChange: (next) => changes.push(next), onKeyChange: () => {} });
+    const page = view.querySelector('.settings-page[data-page="languages"]');
+    const more = [...page.querySelectorAll(".field")].filter((node) => /^(Vierte|Fünfte|Sechste) Sprache$/.test(node.querySelector("label")?.textContent));
+    return { page, more, changes };
+  };
+  const two = draw({ languages: ["de", "es"] });
+  assert.strictEqual(two.more.length, 0, "nothing before a third");
+  assert.ok(!two.page.textContent.includes(text.moreLanguagesHeading));
+
+  const three = draw({ languages: ["de", "es", "en"] });
+  assert.strictEqual(three.more.length, 1);
+  assert.ok(three.page.textContent.includes(text.moreLanguagesHeading));
+  const after = three.page.querySelector(".languages-after");
+  assert.strictEqual(after.lastElementChild.textContent, text.languagesLevel, "the level under the three's own lines");
+  assert.strictEqual(after.nextElementSibling.textContent, text.moreLanguagesHeading, "before the further languages");
+  const empty = three.more[0].querySelector("select");
+  assert.strictEqual(empty.value, "");
+  assert.ok(!three.more[0].querySelector("select.level:not(.level-space)"), "no level while none is chosen, only its place");
+  const offered = [...empty.options].map((option) => option.value);
+  assert.ok(offered.includes("fr") && !offered.includes("es") && !offered.includes("en") && !offered.includes("de"));
+  empty.value = "fr";
+  empty.dispatchEvent(new window.Event("change"));
+  assert.deepStrictEqual(three.changes.at(-1).moreLanguages, ["fr"]);
+  assert.deepStrictEqual(three.changes.at(-1).languages, ["de", "es", "en"]);
+
+  const five = draw({ languages: ["de", "es", "en"], moreLanguages: ["fr", "it"] });
+  assert.strictEqual(five.more.length, 3, "one empty after the last");
+  assert.deepStrictEqual(five.more.map((node) => node.querySelector("label").textContent), ["Vierte Sprache", "Fünfte Sprache", "Sechste Sprache"]);
+  assert.ok(five.more[2].querySelector(".with-level > .level-space"), "the level's place kept while none is chosen");
+  assert.ok(!five.more[2].classList.contains("beside"), "the list under its name, as where one is chosen");
+  assert.ok(five.more[0].querySelector("select.level"));
+  const second = [...five.more[1].querySelector("select").options].map((option) => option.value);
+  assert.ok(second.includes("it") && !second.includes("fr"), "none twice");
+  const first = five.more[0].querySelector("select");
+  first.value = "";
+  first.dispatchEvent(new window.Event("change"));
+  assert.deepStrictEqual(five.changes.at(-1).moreLanguages, ["it"], "the ones below move up");
+  /* The third taken away: the first further one takes its place. */
+  const third = [...five.page.querySelectorAll(".field")].find((node) => node.querySelector("label")?.textContent === text.thirdLanguage).querySelector("select");
+  third.value = "";
+  third.dispatchEvent(new window.Event("change"));
+  assert.deepStrictEqual(five.changes.at(-1).languages, ["de", "es", "fr"]);
+  assert.deepStrictEqual(five.changes.at(-1).moreLanguages, ["it"]);
+  /* A further one chosen as the second trades places with it. */
+  const secondRow = [...five.page.querySelectorAll(".field")].find((node) => node.querySelector("label")?.textContent === text.secondLanguage).querySelector("select");
+  secondRow.value = "it";
+  secondRow.dispatchEvent(new window.Event("change"));
+  assert.deepStrictEqual(five.changes.at(-1).languages, ["de", "it", "en"]);
+  assert.deepStrictEqual(five.changes.at(-1).moreLanguages, ["fr", "es"]);
+});
+
+for (const code of ["de", "en", "es", "fr", "it", "pt", "ru"]) {
+  test(`a box asking for a rating in the store the app came from (${code})`, async (t) => {
+    t.after(() => { delete globalThis.TRIGLOSA_SYSTEM; });
+    const text = labels(code);
+    const draw = (system, storeCopy) => {
+      globalThis.TRIGLOSA_SYSTEM = system;
+      const view = settingsView({ settings: normalizeSettings({ languages: [code, code === "en" ? "es" : "en"] }), apiKey: "" },
+        { onChange: () => {}, onKeyChange: () => {} }, { storeCopy, findUpdate: async () => null });
+      return view.querySelector('.settings-page[data-page="about"] .about-rate');
+    };
+
+    const phone = draw("ios", async () => false);
+    assert.strictEqual(phone.hidden, false, "a phone's copy always came from the App Store");
+    assert.strictEqual(phone.querySelector("label").textContent, text.groupRate);
+    assert.ok(phone.querySelector("label svg"), "a heart before the name");
+    const sentence = phone.querySelector(".about-links").textContent;
+    assert.strictEqual(sentence, text.aboutRate("ios"));
+    assert.match(sentence, /App Store/);
+    assert.strictEqual(phone.querySelector("button").textContent, text.rateNow);
+
+    const direct = draw("windows", async () => false);
+    await Promise.resolve();
+    assert.ok(direct.hidden, "a direct download has no store to rate in");
+    const store = draw("windows", async () => true);
+    await Promise.resolve();
+    assert.strictEqual(store.hidden, false);
+    assert.match(store.querySelector(".about-links").textContent, /Microsoft Store/);
+  });
+}
 
 test("the terms come before the verbs, as on the sheet", () => {
   const text = labels("de");
@@ -553,10 +538,13 @@ for (const code of ["de", "en", "es", "fr", "it", "pt", "ru"]) {
     assert.deepStrictEqual(links(readme), ["https://github.com/mdd335/triglosa#readme"]);
     assert.ok(again.compareDocumentPosition(readme) & window.Node.DOCUMENT_POSITION_FOLLOWING, "the first steps, the README under them");
 
-    assert.strictEqual(help.nextElementSibling, feedback);
+    const rate = about.querySelector(".about-rate");
+    assert.strictEqual(help.nextElementSibling, rate, "the rating between help and feedback");
+    assert.strictEqual(rate.nextElementSibling, feedback);
+    assert.ok(rate.hidden, "a Mac's copy has no store to rate in");
     assert.strictEqual(feedback, about.lastElementChild, "feedback last");
     const issues = feedback.querySelector(".about-links");
-    assert.deepStrictEqual(links(issues), ["https://github.com/mdd335/triglosa/issues"]);
+    assert.deepStrictEqual(links(issues), ["https://github.com/mdd335/triglosa/issues", "mailto:triglosa@posteo.de"]);
     assert.strictEqual(issues.querySelectorAll("button").length, 0);
     const diagnostics = [...feedback.querySelectorAll("button")].find((node) => node.textContent === text.diagnosticsCopy);
     assert.ok(issues.compareDocumentPosition(diagnostics) & window.Node.DOCUMENT_POSITION_FOLLOWING, "the diagnostics under the issues");
@@ -590,19 +578,22 @@ for (const code of ["de", "en", "fr"]) {
       await new Promise((resolve) => setTimeout(resolve, 20));
       const labelsShown = [...view.querySelectorAll(".field > label")].map((node) => node.textContent);
       for (const absent of [text.permission, text.fitWindow,
-        text.appIcon, text.hotkey, text.cardHotkey, text.wordHotkey, text.withSentence]) {
+        text.appIcon, text.hotkey, text.cardHotkey, text.withSentence, text.glance]) {
         assert.ok(!labelsShown.includes(absent), `${absent} is not offered`);
       }
-      for (const kept of [text.glance, text.devicePairs, text.translator, text.showTerms, text.showVerbs, text.underline, text.searchEngine, text.kept,
-        text.cardsEnabled, text.cardsImprove, text.ankiEnabled]) {
+      for (const kept of [text.devicePairs, text.translator, text.showTerms, text.showVerbs, text.underline, text.searchEngine, text.kept,
+        text.ankiEnabled, text.scheme]) {
         assert.ok(labelsShown.includes(kept), `${kept} stays`);
       }
       const groups = [...view.querySelectorAll("h2, h3, .group")].map((node) => node.textContent);
       assert.ok(groups.includes(text.groupLanguages) && groups.includes(text.groupAbout));
       assert.ok(groups.includes(text.groupCards));
-      for (const absent of [text.groupWindow, text.groupShortcuts]) {
-        assert.ok(!groups.includes(absent), `no group ${absent}`);
-      }
+      assert.ok(!groups.includes(text.groupShortcuts), `no group ${text.groupShortcuts}`);
+      /* The appearance on every system: light or dark. The area the phone
+         opens on is the one last shown, nothing to set. */
+      assert.ok(groups.includes(text.groupWindow));
+      const appearance = view.querySelector('.settings-page[data-page="window"]');
+      assert.deepStrictEqual([...appearance.querySelectorAll(".field > label")].map((node) => node.textContent), [text.scheme]);
       /* Another app's text comes copied or shared: its page holds how iOS
          stops asking at every paste, and nothing else. */
       assert.strictEqual(text.groupReading, labels(code, "ios").groupReading);
@@ -704,7 +695,7 @@ test("Anki's word field is named by the deck's language, the meaning's by its ro
   t.after(() => view.remove());
   for (let tries = 0; tries < 20 && !view.querySelector(".mapping-row"); tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
   const names = [...view.querySelectorAll(".mapping-row .name")].map((node) => node.textContent);
-  assert.deepStrictEqual(names, ["Spanisch", text.cardMeaning, text.cardNote], "a deck keeps its mapping when the first language changes");
+  assert.deepStrictEqual(names, ["Spanisch", text.cardMeaning, text.ankiNoteField], "a deck keeps its mapping when the first language changes");
   assert.ok(!fieldNamed(view, text.ankiFields).textContent.includes("Zeilen"), "a note is no line");
   for (const code of ["de", "en", "es", "fr", "it", "pt", "ru"]) {
     const said = labels(code).ankiFirstField("ID", "Xyz");
@@ -712,6 +703,17 @@ test("Anki's word field is named by the deck's language, the meaning's by its ro
   }
   assert.strictEqual(text.ankiFirstField("ID", "Spanisch"),
     "Das erste Feld des Notiztyps („ID“) bekommt zusätzlich das Wort auf Spanisch. Anki nimmt Notizen mit leerem erstem Feld nicht an.");
+});
+
+/* What Anki needs is said once, in the page's opening lines, not under the switch. */
+test("the computer's Anki page names the add-on and its code in its opening lines", () => {
+  const text = labels("de");
+  const settings = normalizeSettings({ languages: ["de", "es"] });
+  const view = settingsView({ settings, apiKey: "" }, { onChange: () => {}, onKeyChange: () => {} });
+  const anki = view.querySelector(".anki");
+  const intro = anki.previousElementSibling.textContent;
+  assert.ok(intro.startsWith(text.ankiLead) && intro.includes("AnkiConnect") && intro.includes("2055492159"));
+  assert.ok(!anki.textContent.includes("AnkiConnect"));
 });
 
 test("the phone's Anki is fetched from on a button, and names no add-on", async () => {
@@ -724,7 +726,8 @@ test("the phone's Anki is fetched from on a button, and names no add-on", async 
     document.body.append(view);
     await new Promise((resolve) => setTimeout(resolve, 20));
     const anki = view.querySelector(".anki");
-    assert.ok(anki.textContent.includes("AnkiMobile") && !anki.textContent.includes("AnkiConnect"));
+    const page = anki.parentElement.textContent;
+    assert.ok(page.includes(text.ankiNeeds("")) && !page.includes("AnkiConnect"));
     assert.ok(anki.textContent.includes(text.ankiMissing));
     const buttons = [...anki.querySelectorAll(".anki-body button")].map((node) => node.textContent);
     assert.deepStrictEqual(buttons, [text.ankiLaunch]);
@@ -765,15 +768,15 @@ test("each language a card goes to Anki from gets its own deck", async (t) => {
     }
     return view;
   };
-  const names = (view) => [...view.querySelectorAll(".anki-targets button")].map((node) => node.textContent);
-  const pressed = (view) => view.querySelector(".anki-targets [aria-pressed=true]").textContent;
+  const names = (view) => [...view.querySelectorAll(".anki-body .anki-targets button")].map((node) => node.textContent);
+  const pressed = (view) => view.querySelector(".anki-body .anki-targets [aria-pressed=true]").textContent;
   const anki = { enabled: true, decks: { es: spanish } };
 
   const view = await open({ cards: { anki } });
   assert.deepStrictEqual(names(view), ["Spanisch", "Französisch"], "the default: the two languages being learned");
   assert.strictEqual(pressed(view), "Französisch", "opened on what is still missing");
-  assert.ok(!view.querySelector(".anki-add"), "no plus where cards are made in these two alone");
-  assert.strictEqual(view.querySelector(".anki-targets").previousElementSibling.textContent, text.ankiPerLanguage,
+  assert.ok(view.querySelector(".anki-add"), "a plus for any other language");
+  assert.strictEqual(view.querySelector(".anki-body .anki-targets").previousElementSibling.textContent, text.ankiPerLanguage,
     "a line over the row says that what follows is per language");
   const deck = fieldNamed(view, text.ankiDeck).querySelector("select");
   assert.strictEqual(deck.value, "", "French takes no other language's deck");
@@ -783,7 +786,7 @@ test("each language a card goes to Anki from gets its own deck", async (t) => {
   assert.strictEqual(saved.fr.deck, "Französisch");
   assert.deepStrictEqual(saved.es, spanish, "the Spanish deck is untouched");
 
-  view.querySelector(".anki-targets [data-target=es]").click();
+  view.querySelector(".anki-body .anki-targets [data-target=es]").click();
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.strictEqual(pressed(view), "Spanisch");
   const spanishDeck = fieldNamed(view, text.ankiDeck).querySelector("select");
@@ -794,9 +797,9 @@ test("each language a card goes to Anki from gets its own deck", async (t) => {
     { deck: "Französisch", noteType: "", fields: { term: "", meaning: "", note: "" } },
     "another deck is asked its note type anew, the fields with it");
 
-  const wide = await open({ cards: { mode: "foreign", anki } });
+  const wide = await open({ cards: { anki } });
   const plus = wide.querySelector(".anki-add select");
-  assert.ok(plus, "a plus where cards are made in every language");
+  assert.ok(plus, "a plus for every other language");
   const offered = [...plus.options].map((o) => o.value).filter(Boolean);
   assert.ok(offered.includes("it") && !offered.includes("de") && !offered.includes("es"), "the rest, never the reader's own or one in the row");
   plus.value = "it";
@@ -804,26 +807,16 @@ test("each language a card goes to Anki from gets its own deck", async (t) => {
   const added = changes.at(-1);
   assert.deepStrictEqual(Object.keys(added.cards.anki.decks), ["es", "it"]);
 
-  const three = await open({ cards: { mode: "foreign", anki: added.cards.anki } });
+  const three = await open({ cards: { anki: added.cards.anki } });
   assert.deepStrictEqual(names(three), ["Spanisch", "Französisch", "Italienisch"]);
-  three.querySelector(".anki-targets [data-target=it]").click();
+  three.querySelector(".anki-body .anki-targets [data-target=it]").click();
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.ok(!three.querySelector("[data-target=es] .remove"), "a language of the reader's own has no cross");
   three.querySelector("[data-target=it] .remove").click();
   assert.deepStrictEqual(Object.keys(changes.at(-1).cards.anki.decks), ["es"], "the cross takes it away");
 
-  const one = await open({ cards: { mode: "second", anki } });
-  assert.deepStrictEqual(names(one), [], "one language, one deck, no row");
-});
-
-test("with two languages, the languages being learned are the second alone", () => {
-  const text = labels("de");
-  const view = settingsView({ settings: normalizeSettings({ languages: ["de", "es"], cards: { mode: "second" } }), apiKey: "" },
-    { onChange: () => {}, onKeyChange: () => {} });
-  const list = fieldNamed(view, text.cardsEnabled).querySelector("select");
-  assert.deepStrictEqual([...list.options].map((o) => o.textContent),
-    [text.cardModes.never, text.cardModes.second, text.cardModes.foreign]);
-  assert.strictEqual(list.value, "learned");
+  const one = await open({ languages: ["de", "es"], cards: { anki } });
+  assert.deepStrictEqual(names(one), ["Spanisch"], "one language: its button and the plus");
 });
 
 test("the settings lead back to the first steps, on a phone too", () => {
@@ -851,6 +844,7 @@ test("on a phone the model's page says whether texts go to the model at this add
     const field = fieldNamed(view, text.modelConsentSetting);
     assert.ok(field, "the switch");
     assert.ok(field.textContent.includes("openrouter.ai"), "names the address");
+    assert.ok(field.closest(".field:not(.field .field)").previousElementSibling.matches(".section-gap"), "set apart from the test above (author 2026-12-02)");
     const toggle = field.querySelector("input");
     assert.strictEqual(toggle.checked, false, "not allowed until asked");
     toggle.checked = true;
@@ -941,10 +935,15 @@ test("each group is a page of its own, one shown at a time, chosen in the list b
   const entries = () => [...view.querySelectorAll(".settings-nav .settings-entry")];
   const pages = () => [...view.querySelectorAll(".settings-page")];
   assert.deepStrictEqual(entries().map((node) => node.textContent), [
-    text.groupLanguages, text.groupModel, text.groupTranslation, text.groupSections, text.groupWindow,
-    text.groupShortcuts, text.groupReadingEntry, text.groupCards, text.groupAbout,
+    text.groupLanguages, text.groupModel, text.groupTranslation, text.groupVocabulary, text.groupLearning,
+    text.groupWindow, text.groupShortcuts, text.groupReadingEntry, text.groupCards, text.groupSync, text.groupAbout,
   ]);
   assert.ok(entries().every((node) => node.querySelector("svg")), "each with its symbol");
+  /* Anki's page holds nothing but Anki: named for it, with the symbol of
+     saving in Anki, over syncing; the vocabulary and learning after the
+     translations, which hold the terms and verbs (author 2026-12-06). */
+  assert.strictEqual(text.groupCards, "Anki");
+  assert.strictEqual(view.querySelector('.settings-entry[data-page="cards"] svg').innerHTML, icon("anki").innerHTML);
   assert.ok(entries().every((node) => node.querySelector("span").dataset.name === node.textContent),
     "each name held once more for its width in bold");
   assert.deepStrictEqual(pages().map((node) => node.querySelector("h2.group").textContent),
@@ -954,7 +953,7 @@ test("each group is a page of its own, one shown at a time, chosen in the list b
   assert.deepStrictEqual(showing(), ["languages"]);
   assert.strictEqual(entries()[0].getAttribute("aria-current"), "page");
 
-  entries()[6].click();
+  entries()[7].click();
   assert.deepStrictEqual(showing(), ["reading"], "a click shows that page alone");
   assert.ok(fieldNamed(view, text.permission), "with what stands in it");
   assert.strictEqual(entries()[0].getAttribute("aria-current"), null);
@@ -966,9 +965,9 @@ test("each group is a page of its own, one shown at a time, chosen in the list b
   assert.deepStrictEqual(showing(), ["reading"], "kept past a redraw");
 
   /* Up and down step through the list. */
-  entries()[6].dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+  entries()[7].dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
   assert.deepStrictEqual(showing(), ["cards"]);
-  entries()[7].dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+  entries()[8].dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
   assert.deepStrictEqual(showing(), ["reading"]);
 
   /* Asked for from outside: the update entry, a card's deck. */
@@ -980,7 +979,7 @@ test("each group is a page of its own, one shown at a time, chosen in the list b
   openPage("languages");
 });
 
-test("the languages' page says what the list decides; the hover and the kept readings stand last on the translations' page", () => {
+test("the languages' page says what the list decides; the hover and the kept readings stand last before the terms and verbs on the translations' page", () => {
   for (const code of ["de", "en", "es", "fr", "it", "pt", "ru"]) {
     const text = labels(code);
     assert.ok(text.languagesIntro && text.showTerms && text.showVerbs, `${code} has the words`);
@@ -989,11 +988,17 @@ test("the languages' page says what the list decides; the hover and the kept rea
   const view = settingsView({ settings: normalizeSettings({ languages: ["de", "es"] }), apiKey: "" },
     { onChange: () => {}, onKeyChange: () => {} });
   const languages = view.querySelector('.settings-page[data-page="languages"]');
-  assert.deepStrictEqual([...languages.querySelectorAll(".languages-after .group-hint")].map((node) => node.textContent),
-    text.languagesIntro, "three paragraphs, under the rows");
-  const names = [...view.querySelectorAll('.settings-page[data-page="translation"] .field > label')]
-    .map((node) => node.textContent);
+  assert.deepStrictEqual([...languages.querySelector(".languages-after").querySelectorAll(".group-hint")].map((node) => node.textContent),
+    [...text.languagesIntro(false), text.languagesLevel], "the two paragraphs and the level, under the rows");
+  for (const code of ["de", "en", "es", "fr", "it", "pt", "ru"]) assert.ok(labels(code).moreLanguage(4) && labels(code).moreLanguage(11) && labels(code).moreLanguagesHeading && labels(code).languagesLevel, code);
+  const translation = view.querySelector('.settings-page[data-page="translation"]');
+  const heading = translation.querySelector("h2.group.within");
+  assert.strictEqual(heading.textContent, text.groupSections, "the terms and verbs under a heading of their own");
+  const fields = [...translation.querySelectorAll(".field")];
+  const before = fields.filter((node) => heading.compareDocumentPosition(node) & 2);
+  const names = before.map((node) => node.querySelector(":scope > label").textContent);
   assert.deepStrictEqual(names.slice(-2), [text.glance, text.kept]);
+  assert.ok(fields.some((node) => node.querySelector(":scope > label")?.textContent === text.showTerms && heading.compareDocumentPosition(node) & 4));
   assert.ok(names.indexOf(text.devicePairs) < names.indexOf(text.glance));
 });
 
@@ -1058,24 +1063,9 @@ test("the note type follows the deck and has no empty entry", async (t) => {
   assert.strictEqual(changes.at(-1).cards.anki.decks.es.noteType, "Basic", "the first is set where none was");
 });
 
-test("the switch that improves cards says a card can always be improved on its button", () => {
+test("the flashcard group's questions are worded so", () => {
   const text = labels("de");
-  const view = settingsView({ settings: normalizeSettings({ languages: ["de", "es"] }), apiKey: "" },
-    { onChange: () => {}, onKeyChange: () => {} });
-  const row = fieldNamed(view, text.cardsImprove);
-  assert.ok(row.textContent.includes(text.cardsImproveHint));
-  assert.strictEqual(text.cardsImproveHint, "Karten können immer per Knopfdruck mit KI verbessert werden.", "worded so");
-  assert.strictEqual(text.cardsEnabled, "Lernkarten anbieten", "worded so: about more than the button");
   assert.strictEqual(text.ankiEnabled, "Speichern in Anki anbieten", "worded so: nothing goes to Anki by itself");
-});
-
-test("the card button's setting stands without a sentence under it", () => {
-  for (const code of ["de", "en", "es", "fr", "it", "pt", "ru"]) {
-    const text = labels(code);
-    const view = settingsView({ settings: normalizeSettings({ languages: [code, code === "es" ? "en" : "es"] }), apiKey: "" },
-      { onChange: () => {}, onKeyChange: () => {} });
-    assert.strictEqual(fieldNamed(view, text.cardsEnabled).querySelector(".hint"), null, code);
-  }
 });
 
 /* On a phone the list of pages is a screen of its own, as in the system's
@@ -1186,3 +1176,337 @@ for (const [system, others] of [["mac", ["Windows", "iPhone"]], ["windows", ["Ma
     }
   });
 }
+
+/* The files and the memory as a test has them (ui/vocabulary-exchange.js). */
+function fakeExchange(plan) {
+  const done = { saved: [], applied: [] };
+  return {
+    done,
+    save: async (language) => done.saved.push(language),
+    choose: async () => "the file",
+    plan: async () => plan,
+    apply: async (file) => done.applied.push(file),
+  };
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+const buttonNamed = (root, name) => [...root.querySelectorAll("button")].find((node) => node.textContent === name);
+
+test("the vocabulary has a page of its own: auto-hiding, then on a computer the export whole and per language, the import, the instructions", async (t) => {
+  const text = labels("de");
+  const exchange = fakeExchange(null);
+  const view = settingsView({ settings: normalizeSettings({ languages: ["de", "es"] }), apiKey: "", cardLanguages: ["it", "es"] },
+    { onChange: () => {}, onKeyChange: () => {} }, { exchange });
+  document.body.append(view);
+  t.after(() => view.remove());
+  const page = view.querySelector('.settings-page[data-page="vocabulary"]');
+  assert.strictEqual(page.querySelector("h2.group").textContent, text.groupVocabulary);
+  assert.ok(page.contains(fieldNamed(view, text.learnAutoHide)), "hiding learned words belongs to the vocabulary");
+  assert.ok(page.querySelector(".section-gap"), "set apart from the way out and in");
+  const learning = view.querySelector('.settings-page[data-page="learning"]');
+  assert.strictEqual(learning.querySelector("h2.group").textContent, text.groupLearning);
+  assert.ok(!learning.querySelector(".vocabulary-exchange"), "nothing of the export under learning");
+  const whole = fieldNamed(view, text.vocabularyExport).querySelector("button");
+  whole.click();
+  await settle();
+  assert.deepStrictEqual(exchange.done.saved, [""]);
+  assert.strictEqual(whole.textContent, text.vocabularyExported);
+  const bar = () => [...page.querySelectorAll(".anki-targets button")];
+  assert.deepStrictEqual(bar().map((node) => node.textContent), ["Spanisch", "Italienisch"], "the vocabulary's languages, in the learning rules' order");
+  assert.strictEqual(bar()[0].getAttribute("aria-pressed"), "true", "the first one shown first");
+  assert.strictEqual(page.querySelector(".anki-targets").previousElementSibling.textContent, text.exportPerLanguage);
+  const language = fieldNamed(view, text.vocabularyExportLanguage);
+  assert.match(language.textContent, /Vokabeln auf Spanisch/);
+  assert.match(language.textContent, /Lernfortschritte/);
+  language.querySelector("button").click();
+  await settle();
+  assert.deepStrictEqual(exchange.done.saved, ["", "es"]);
+  const other = fieldNamed(view, text.exchangeOther);
+  assert.ok(buttonNamed(other, text.exchangeImportCopy) && buttonNamed(other, text.exchangeExportCopy));
+  /* A file that is no vocabulary is said, and nothing is offered to take. */
+  buttonNamed(page, text.importChoose).click();
+  await settle();
+  const said = fieldNamed(document, text.vocabularyImport);
+  assert.match(said.textContent, /kein Vokabular/);
+  assert.ok(!buttonNamed(said, text.importTake));
+});
+
+test("a chosen file shows what it brings before anything is taken, and is taken on a button", async (t) => {
+  const text = labels("de");
+  const plan = { added: [{ word: "el perro" }, { word: "el gato" }], joined: [{ word: "el ingenio" }], same: 3, skipped: 1 };
+  const exchange = fakeExchange(plan);
+  const view = settingsView({ settings: normalizeSettings({ languages: ["de", "es"] }), apiKey: "" },
+    { onChange: () => {}, onKeyChange: () => {} }, { exchange });
+  document.body.append(view);
+  t.after(() => view.remove());
+  buttonNamed(view, text.importChoose).click();
+  await settle();
+  const box = document.querySelector(".import-plan");
+  assert.match(box.textContent, /2 neue Vokabeln: el perro, el gato/);
+  assert.match(box.textContent, /1 Vokabel ist schon da/);
+  assert.match(box.textContent, /3 Vokabeln stehen schon genau so/);
+  assert.match(box.textContent, /1 Eintrag bleibt draußen/);
+  assert.deepStrictEqual(exchange.done.applied, [], "nothing taken yet");
+  buttonNamed(box, text.importTake).click();
+  await settle();
+  assert.deepStrictEqual(exchange.done.applied, ["the file"]);
+  assert.ok(!document.querySelector(".import-plan"), "put away once taken");
+  assert.strictEqual(document.querySelector(".foot-note")?.textContent, text.importTaken, "and said at the foot, the button being gone");
+  document.querySelector(".foot-note")?.remove();
+});
+
+test("a failed write or take says it in the app's own words, not the system's", async (t) => {
+  for (const code of ["de", "en", "ru"]) {
+    const text = labels(code);
+    const exchange = { ...fakeExchange({ added: [{ word: "el gato" }], joined: [], same: 0, skipped: 0 }),
+      save: async () => { throw "Access is denied. (os error 5)"; },
+      apply: async () => { throw new Error("os error 28"); } };
+    const view = settingsView({ settings: normalizeSettings({ languages: [code, "es"] }), apiKey: "" },
+      { onChange: () => {}, onKeyChange: () => {} }, { exchange });
+    document.body.append(view);
+    t.after(() => view.remove());
+    const whole = fieldNamed(view, text.vocabularyExport).querySelector("button");
+    whole.click();
+    await settle();
+    assert.strictEqual(whole.textContent, text.exportFailed);
+    assert.ok(text.exportFailed && text.importFailed && !/os error|denied/.test(whole.textContent));
+    buttonNamed(view, text.importChoose).click();
+    await settle();
+    const take = buttonNamed(view.querySelector(".import-plan"), text.importTake);
+    take.click();
+    await settle();
+    assert.strictEqual(take.textContent, text.importFailed);
+    view.remove();
+  }
+});
+
+test("Choose file cannot open a second dialog while the first one is being answered", async (t) => {
+  const text = labels("de");
+  let release;
+  const exchange = { ...fakeExchange(null), choose: () => { exchange.asked = (exchange.asked || 0) + 1; return new Promise((resolve) => { release = resolve; }); } };
+  const view = settingsView({ settings: normalizeSettings({ languages: ["de", "es"] }), apiKey: "" },
+    { onChange: () => {}, onKeyChange: () => {} }, { exchange });
+  document.body.append(view);
+  t.after(() => view.remove());
+  const pick = buttonNamed(view, text.importChoose);
+  pick.click();
+  pick.click();
+  await settle();
+  assert.strictEqual(exchange.asked, 1);
+  release("");
+  await settle();
+  buttonNamed(view, text.importChoose).click();
+  await settle();
+  assert.strictEqual(exchange.asked, 2, "pressable again once answered");
+  release("");
+});
+
+test("every language cards are kept in has its learning rules, in the list of languages or not", async (t) => {
+  const settings = normalizeSettings({ languages: ["de", "es"] });
+  const changes = [];
+  const view = settingsView({ settings, apiKey: "", cardLanguages: ["fr", "de"] }, { onChange: (next) => changes.push(next), onKeyChange: () => {} });
+  document.body.append(view);
+  t.after(() => view.remove());
+  const names = [...view.querySelectorAll(".learn-rules .anki-targets button")].map((node) => node.textContent);
+  assert.deepStrictEqual(names, ["Spanisch", "Französisch", "Deutsch"], "Spanish from the list, French from the cards, and the reader's own where cards were learned in it before it became theirs");
+  view.querySelectorAll(".learn-rules .anki-targets button")[1].click();
+  const rules = document.querySelector(".learn-rules");
+  rules.querySelector("select").value = "produce";
+  rules.querySelector("select").dispatchEvent(new window.Event("change"));
+  assert.deepStrictEqual(Object.keys(changes.at(-1).learn.languages), ["fr"]);
+});
+
+test("the ratio warning for reviews per day is not shown at 0, which asks for no reviews at all", async (t) => {
+  const warned = (reviewsPerDay) => {
+    const settings = normalizeSettings({ languages: ["de", "es"], learn: { languages: { es: { newPerDay: 20, reviewsPerDay } } } });
+    const view = settingsView({ settings, apiKey: "" }, { onChange: () => {}, onKeyChange: () => {} });
+    document.body.append(view);
+    t.after(() => view.remove());
+    return !!view.querySelector(".learn-rules .hint.failed");
+  };
+  assert.strictEqual(warned(30), true, "30 reviews for 20 new words pile up");
+  assert.strictEqual(warned(0), false, "0 is deliberate");
+});
+
+/* Starting at login is the system's to keep: read as the page is drawn,
+   written on the switch — in a Store copy too, whose package declares a
+   startup task for it (login.rs). */
+test("starting at login is asked of the system and set there", async () => {
+  const text = labels("de");
+  const written = [];
+  const atLogin = { read: async () => true, write: async (on) => { written.push(on); } };
+  const view = settingsView({ settings: normalizeSettings({ languages: ["de", "es"] }), apiKey: "" }, { onChange: () => {} },
+    { atLogin, storeCopy: async () => false });
+  const toggle = fieldNamed(view, text.startAtLogin).querySelector("input");
+  assert.strictEqual(toggle.disabled, true, "not to be turned before the system answered");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.strictEqual(toggle.checked, true);
+  toggle.checked = false;
+  toggle.dispatchEvent(new window.Event("change"));
+  assert.deepStrictEqual(written, [false]);
+  assert.strictEqual(fieldNamed(view, text.learnWindowButton ?? "-"), undefined, "the reading window's stack has no setting any more");
+
+  const store = settingsView({ settings: normalizeSettings({ languages: ["de", "es"] }), apiKey: "" }, { onChange: () => {} },
+    { atLogin, storeCopy: async () => true });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const kept = fieldNamed(store, text.startAtLogin).querySelector("input");
+  assert.strictEqual(kept.checked, true, "a Store copy has the switch, and it shows the package's task");
+  assert.strictEqual(kept.disabled, false);
+});
+
+test("a start-at-login switch the system refused flips back and says so under it", async () => {
+  const text = labels("de");
+  const atLogin = { read: async () => false, write: async () => { throw new Error("the Run key was not written"); } };
+  const view = settingsView({ settings: normalizeSettings({ languages: ["de", "es"] }), apiKey: "" }, { onChange: () => {} },
+    { atLogin, storeCopy: async () => false });
+  const row = fieldNamed(view, text.startAtLogin);
+  const toggle = row.querySelector("input");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  toggle.checked = true;
+  toggle.dispatchEvent(new window.Event("change"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.strictEqual(toggle.checked, false);
+  assert.ok(row.textContent.includes(text.startAtLoginFailed));
+});
+
+/* The reminder's time stands in the reminder's own box (author 2026-11-23). */
+test("on a phone the reminder's time is in the reminder's box", () => {
+  globalThis.TRIGLOSA_SYSTEM = "ios";
+  try {
+    const view = settingsView({ settings: normalizeSettings({ learn: { remind: true } }), apiKey: "" }, {});
+    const at = view.querySelector('input[type="time"]');
+    assert.ok(at.closest(".remind-at"), "on a line of its own");
+    assert.ok(at.closest(".field").querySelector(".toggle"), "in the box with the reminder's switch");
+    assert.ok(!at.closest(".remind-at").querySelector("label"), "its name no heading of its own");
+  } finally {
+    delete globalThis.TRIGLOSA_SYSTEM;
+  }
+});
+
+/* Syncing has a page of its own (author 2026-11-25): what it does, what it
+   shares as a list and what keeps it quick, then the switch; where the files meet
+   only once it is on — chosen on a Mac, a folder on Windows, nothing to
+   choose on the iPhone — and what the last sync found. */
+for (const system of ["mac", "windows", "ios"]) {
+  test(`syncing's page says what it shares, and asks where only once it is on (${system})`, async () => {
+    globalThis.TRIGLOSA_SYSTEM = system;
+    try {
+      const text = labels("de");
+      const changes = [];
+      const draw = (sync, synced = {}, chooseSyncFolder = async () => "") => settingsView(
+        { settings: normalizeSettings({ languages: ["de", "es"], sync }), apiKey: "", synced },
+        { onChange: (next) => changes.push(next), onKeyChange: () => {} }, { chooseSyncFolder });
+      let page = draw({}).querySelector('.settings-page[data-page="sync"]');
+      const lines = [...page.querySelectorAll("p.group-hint")].map((node) => node.textContent);
+      assert.deepStrictEqual(lines, [text.syncIntro]);
+      const folds = [...page.querySelectorAll("details.sync-fold")];
+      assert.deepStrictEqual(folds.map((node) => node.querySelector("summary").textContent), [text.syncWhat, text.syncTipsHead]);
+      assert.ok(folds.every((node) => !node.open), "both folds shut until opened");
+      assert.ok(folds.every((node) => !node.querySelector("summary").textContent.endsWith(":")), "a title, not a lead-in");
+      const [shared, tips] = folds.map((node) => [...node.querySelector(".sync-list").children].map((one) => one.textContent));
+      assert.strictEqual(shared[0], text.syncShared[0]);
+      assert.strictEqual(shared[0], "deine eingestellten Sprachen und Niveaus", "languages first");
+      assert.deepStrictEqual(shared, text.syncShared);
+      assert.ok(shared.includes("die Einstellung „Gelernte Vokabeln automatisch ausblenden“"));
+      const windows = system === "windows";
+      assert.deepStrictEqual(tips, windows ? text.syncFolderTips : text.syncTips);
+      assert.strictEqual(folds[1].querySelector("p.hint").textContent, windows ? text.syncFolderTimes : text.syncTimes, "when it syncs, under the tips");
+      assert.strictEqual(tips.some((one) => /Dropbox/.test(one)), windows, "a service named only where a folder syncs");
+      assert.strictEqual(tips.some((one) => /Einstellungen/.test(one)), !windows, "iCloud's settings only where iCloud syncs");
+      assert.ok(!tips.concat(text.syncTimes).some((one) => /\bdem iPhone|Das iPhone/.test(one)), "an iPhone, not the iPhone");
+      assert.deepStrictEqual([...page.querySelectorAll(".field > label")].map((node) => node.textContent), [text.syncOn]);
+      assert.ok(fieldNamed(page, text.syncOn).previousElementSibling.matches(".section-gap"), "set apart from the folds above (author 2026-12-02)");
+      const toggle = fieldNamed(page, text.syncOn).querySelector("input");
+      toggle.checked = true;
+      toggle.dispatchEvent(new window.Event("change"));
+      assert.strictEqual(changes.at(-1).sync.on, true);
+
+      page = draw({ on: true, place: "folder", folder: "" }, {}, async () => "/Users/someone/Dropbox/Triglosa")
+        .querySelector('.settings-page[data-page="sync"]');
+      /* A Mac syncing through a folder of the reader's is told about that
+         folder, not about iCloud. */
+      const folderTips = [...page.querySelectorAll("details.sync-fold")][1].querySelectorAll("li");
+      assert.deepStrictEqual([...folderTips].map((one) => one.textContent), system === "ios" ? text.syncTips : text.syncFolderTips);
+      const named = [...page.querySelectorAll(".field > label")].map((node) => node.textContent);
+      const expected = { mac: [text.syncOn, text.syncPlace, text.syncFolder, text.syncStatus],
+        windows: [text.syncOn, text.syncFolder, text.syncStatus], ios: [text.syncOn, text.syncStatus] }[system];
+      assert.deepStrictEqual(named, expected);
+      assert.strictEqual(fieldNamed(page, text.syncStatus).querySelector(".hint").textContent, text.syncPending);
+      if (system !== "ios") {
+        assert.strictEqual(fieldNamed(page, text.syncFolder).querySelector(".hint").textContent, text.syncFolderNone);
+        fieldNamed(page, text.syncFolder).querySelector("button").click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assert.strictEqual(changes.at(-1).sync.folder, "/Users/someone/Dropbox/Triglosa");
+      }
+    } finally {
+      delete globalThis.TRIGLOSA_SYSTEM;
+    }
+  });
+}
+
+test("syncing's page says when it last synced and, a line below, the other devices — or what went wrong", () => {
+  const text = labels("de");
+  const now = Date.now();
+  const status = (synced) => [...fieldNamed(settingsView(
+    { settings: normalizeSettings({ languages: ["de", "es"], sync: { on: true } }), apiKey: "", synced },
+    { onChange: () => {}, onKeyChange: () => {} }), text.syncStatus).querySelectorAll(".hint")];
+  const time = new Date(now).toLocaleTimeString("de", { hour: "2-digit", minute: "2-digit" });
+  const lines = status({ at: now, ok: true, others: [{ system: "ios", written: now }] });
+  assert.deepStrictEqual(lines.map((node) => node.textContent), [
+    `Zuletzt synchronisiert heute um ${time}.`,
+    `Weitere Geräte: iPhone, letzte Änderung von dort heute um ${time}.`,
+  ]);
+  assert.ok(lines.every((node) => !node.classList.contains("failed")));
+  assert.strictEqual(status({ at: now, ok: true, others: [] })[1].textContent, text.syncAlone);
+  const full = status({ at: now, ok: true, others: [], warning: "quota" });
+  assert.strictEqual(full[2].textContent, text.syncWarnings.quota);
+  assert.ok(full[2].classList.contains("failed"));
+  assert.strictEqual(status({ at: now, ok: true, others: [], warning: "unsent" })[2].textContent,
+    "Dieser Mac hat seine letzten Änderungen noch nicht zu iCloud hochgeladen. Bitte lass Triglosa geöffnet und prüfe in den Systemeinstellungen unter deinem Namen › iCloud, ob iCloud Drive eingeschaltet ist.");
+  const failed = status({ at: now, ok: false, fault: "icloud" });
+  assert.deepStrictEqual(failed.map((node) => node.textContent), [text.syncFaults.icloud]);
+  assert.ok(failed[0].classList.contains("failed"));
+  assert.strictEqual(status({ at: now, ok: false, fault: "write", detail: "No space left on device" })[0].textContent,
+    "Die Datei im Ordner wurde nicht gespeichert (No space left on device). Bitte versuche es noch einmal.");
+  assert.strictEqual(status({ at: now, ok: false, fault: "nofolder" })[0].textContent, text.syncFaults.nofolder);
+});
+
+test("under the first language: what becomes of the cards kept, only where there are any", async () => {
+  const { cardsHint } = await import("../../src/ui/settings-view.js");
+  const de = labels("de");
+  const settings = normalizeSettings({ languages: ["en", "es"] });
+  assert.strictEqual(cardsHint(settings, {}, labels("en")), "");
+  assert.strictEqual(cardsHint(settings, { en: 4 }, labels("en")), labels("en").firstLanguageKeeps);
+  assert.strictEqual(cardsHint(settings, { en: 4, de: 312 }, labels("en")), "312 words in your vocabulary are written in German. New ones will be written in English.");
+  assert.strictEqual(cardsHint(normalizeSettings({ languages: ["de", "es"] }), { en: 1 }, de), "Eine deiner Vokabeln ist auf Englisch geschrieben. Neue werden auf Deutsch geschrieben.");
+  const view = settingsView({ settings, apiKey: "", cardsWritten: { de: 2 } }, { onChange: () => {}, onKeyChange: () => {} });
+  assert.ok(view.textContent.includes("2 words in your vocabulary are written in German. New ones will be written in English."));
+});
+
+test("on a phone, the vocabulary's page says where words go out and come in instead", (t) => {
+  globalThis.TRIGLOSA_SYSTEM = "ios";
+  t.after(() => delete globalThis.TRIGLOSA_SYSTEM);
+  const text = labels("de");
+  const view = settingsView({ settings: normalizeSettings({ languages: ["de", "es"] }), apiKey: "" }, { onChange: () => {}, onKeyChange: () => {} });
+  const said = text.vocabularyExchangeElsewhere((word) => word).join("");
+  assert.ok(view.textContent.includes(said));
+  assert.ok(!said.includes("Windows"), "the Mac alone, which the phone syncs with");
+  const link = [...view.querySelectorAll(".group-hint .text-link")].find((node) => said.includes(node.textContent));
+  assert.ok(link?.href.startsWith("https://github.com/"), "linked to the project");
+  assert.strictEqual(view.querySelector(".vocabulary-exchange"), null);
+  delete globalThis.TRIGLOSA_SYSTEM;
+  const computer = settingsView({ settings: normalizeSettings({ languages: ["de", "es"] }), apiKey: "" }, { onChange: () => {}, onKeyChange: () => {} }, { exchange: { save: async () => {}, read: async () => null } });
+  assert.ok(!computer.textContent.includes(text.vocabularyExchangeElsewhere((word) => word).join("")));
+});
+
+test("the address and model fields are typed as they stand: no capital, no autocorrection, a URL keyboard for the address", () => {
+  const text = labels("en");
+  const view = settingsView({ settings: normalizeSettings({ languages: ["en", "es"], way: "own", endpoint: "" }), apiKey: "" },
+    { onChange: () => {}, onKeyChange: () => {} });
+  const address = fieldNamed(view, text.endpoint).querySelector("input");
+  for (const input of [address, fieldNamed(view, text.model).querySelector("input")]) {
+    assert.strictEqual(input.getAttribute("autocapitalize"), "off");
+    assert.strictEqual(input.getAttribute("autocorrect"), "off");
+    assert.strictEqual(input.spellcheck, false);
+  }
+  assert.strictEqual(address.getAttribute("inputmode"), "url");
+});

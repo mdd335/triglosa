@@ -4,11 +4,11 @@ Triglosa runs on your computer and your iPhone. It has no account, shows no adve
 
 ## What is sent, and where
 
-**The text you read goes to the AI model you connect, and nowhere else.** That is the address you enter in the settings: a provider on the internet or a model on your own computer. What the provider does with the text is governed by its own terms and privacy policy, so choose one you trust. Without a connected AI model, no text leaves your device for translating.
+**The text you read goes to the AI model you connect, and nowhere else.** That is the address you enter in the settings: a provider on the internet or a model on your own computer. The same model also gets what it needs for the flashcards and the learning you ask it for: a flashcard's word, meanings and sentence when it writes or completes one, and for practice sentences words from your vocabulary, the topic you give and the translation you type when you ask for feedback. What the provider does with the text is governed by its own terms and privacy policy, so choose one you trust. Without a connected AI model, no text leaves your device for translating.
 
 **On the iPhone, Triglosa asks before the first text goes to an AI model**, and again if you enter another address. Without your permission, Apple translates on the iPhone and no text leaves it. You can change the answer in the settings under *AI model*.
 
-**A looked-up word takes its sentence along**, at most 30 words, even though you did not select that sentence. Switch off *Send the sentence along* in the settings under *Text from other apps* if you do not want that.
+**On Windows and Mac, a looked-up word takes its sentence along**, at most 30 words, even though you did not select that sentence. If you create a flashcard from selected text, the sentence goes on the flashcard too, and is translated for it. Switch off *Send the sentence along* in the settings under *Text from other apps* if you do not want that.
 
 **Your API key** goes only to the provider it belongs to.
 
@@ -28,19 +28,22 @@ You can switch this on or off at any time in the settings under *About Triglosa*
 
 ## What stays on your device
 
-- Your readings are kept in memory while the app runs and are not written to any file.
+- Your readings, and the answers about the words you looked up, are kept in memory while the app runs and are not written to any file.
+- Your vocabulary, with its flashcards and your answers in the reviews, is kept in a file on your device. An export writes a file where you choose, and nothing else.
 - Your settings are kept in a file on your device. Your API key is kept in the Windows Credential Manager or the Apple keychain.
 - Text to speech runs on your device, and so does Apple's translation on a Mac and an iPhone.
-- Text from a screenshot, a picture or the screen under the pointer is recognized on your computer. Only the recognized text goes to the AI model, never the picture.
+- Text from a screenshot or a picture is recognized on your device. Only the recognized text goes to the AI model, never the picture.
 - Flashcards go to Anki on your device, if you switch that on.
 
 ## Other connections
 
 Triglosa connects to nothing else unless you ask it to:
 
+- A language pack for Apple's translation is downloaded from Apple when you agree to it, on a Mac and an iPhone.
 - *Check for updates* asks GitHub whether there is a newer version. A copy from the Microsoft Store or the App Store has no such button: the store brings its updates.
 - A web search or a conjugation table opens in your browser, with the word in the address.
-- *Copy diagnostics* puts a report on your clipboard and sends nothing. It holds the version, system, languages, AI model, recent errors and the app's last steps (started, window shown, shortcut pressed), never your texts or your API key. Those steps are kept in a small file on your computer for this report alone.
+- *Sync*, if you switch it on, writes your vocabulary with its flashcards and answers, your languages and levels and your learning settings into the folder “Triglosa” in your iCloud Drive or into a folder you choose, where Apple or the service that syncs that folder keeps them. Triglosa runs no server for this and cannot read them.
+- *Copy diagnostics* puts a report on your clipboard and sends nothing. It holds the version, system, languages, who translates (the AI model or your device), which AI model, recent errors and the app's last steps (started, window shown, shortcut pressed), never your texts or your API key. Those steps are kept in a small file on your device for this report alone.
 
 If you installed Triglosa from the Microsoft Store or the App Store, the store's own privacy terms apply to the store.
 

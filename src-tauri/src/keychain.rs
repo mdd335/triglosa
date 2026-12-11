@@ -35,16 +35,33 @@ pub fn account(name: &str) -> Result<&'static str, String> {
         .ok_or_else(|| format!("unknown key entry: {name}"))
 }
 
+/* What `security` answers for an entry that is not there. */
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const SECURITY_NOT_FOUND: i32 = 44;
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn not_found_or_error(code: Option<i32>, stderr: &[u8]) -> Result<String, String> {
+    if code == Some(SECURITY_NOT_FOUND) {
+        return Ok(String::new());
+    }
+    Err(format!(
+        "keychain: {}",
+        String::from_utf8_lossy(stderr).trim()
+    ))
+}
+
 #[cfg(target_os = "macos")]
 pub fn read(account: &str) -> Result<String, String> {
     let output = std::process::Command::new("security")
         .args(["find-generic-password", "-s", SERVICE, "-a", account, "-w"])
         .output()
         .map_err(|e| e.to_string())?;
-    /* Not found is the ordinary first-start case, not a failure: the app then
-    runs without a key, which is a state it is built for. */
+    /* Not found (exit status 44) is the ordinary first-start case, not a
+    failure: the app then runs without a key, which is a state it is built
+    for. Any other failure — a locked or unreadable keychain — is one, and is
+    said as such rather than as "no key". */
     if !output.status.success() {
-        return Ok(String::new());
+        return not_found_or_error(output.status.code(), &output.stderr);
     }
     Ok(String::from_utf8_lossy(&output.stdout)
         .trim_end_matches('\n')
@@ -110,10 +127,15 @@ mod credentials {
     pub fn read_from(target: &str) -> Result<String, String> {
         let name = wide(target);
         let mut found: *mut CREDENTIALW = std::ptr::null_mut();
-        /* Not found is the ordinary first start, as on macOS. */
-        if unsafe { CredReadW(PCWSTR(name.as_ptr()), CRED_TYPE_GENERIC, None, &mut found) }.is_err()
+        /* Not found (ERROR_NOT_FOUND) is the ordinary first start, as on
+        macOS; any other failure is said as one. */
+        if let Err(error) =
+            unsafe { CredReadW(PCWSTR(name.as_ptr()), CRED_TYPE_GENERIC, None, &mut found) }
         {
-            return Ok(String::new());
+            if error.code().0 as u32 == 0x8007_0490 {
+                return Ok(String::new());
+            }
+            return Err(format!("keychain: {}", error.message()));
         }
         let key = unsafe {
             let entry = &*found;
@@ -366,5 +388,21 @@ mod account_tests {
         assert_eq!(super::account("model-endpoint"), Ok("model-endpoint"));
         assert!(super::account("login.keychain").is_err());
         assert!(super::account("").is_err());
+    }
+}
+
+#[cfg(test)]
+mod store_answers {
+    use super::not_found_or_error;
+
+    #[test]
+    fn only_an_entry_that_is_not_there_reads_as_no_key() {
+        assert_eq!(not_found_or_error(Some(44), b""), Ok(String::new()));
+        let locked = not_found_or_error(Some(51), b"User interaction is not allowed.\n");
+        assert_eq!(
+            locked,
+            Err("keychain: User interaction is not allowed.".to_string())
+        );
+        assert!(not_found_or_error(None, b"").is_err());
     }
 }

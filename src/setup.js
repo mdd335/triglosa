@@ -11,7 +11,7 @@
 export const ONLINE = {
   provider: "OpenRouter",
   endpoint: "https://openrouter.ai/api/v1",
-  model: "deepseek/deepseek-v4.1-flash",
+  model: "deepseek/deepseek-v4.1-flash-1017",
   /* The model as a reader would write it. */
   title: "DeepSeek V4.1 Flash",
   /* Free of charge and without credit, but held to a few dozen questions a

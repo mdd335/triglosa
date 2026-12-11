@@ -2,56 +2,57 @@
    a computer shows in a window of its own, and the question whether texts
    may go to the AI model, which App Review asks to be put before the first
    one goes (5.1.2(i)) — once for each address, the answer changed in the
-   settings. Each is the settings sheet's shape: a bar with a button, a page
-   under it. */
+   settings. Each is the settings sheet's shape. */
 
 import { loadSettings, saveSettings } from "../platform/store.js";
 import { settingsChanged } from "../platform/windows.js";
 import { openPhoneSettings } from "../platform/env.js";
 import { modelHostOf } from "../settings.js";
 import { labels } from "./labels.js";
-import { element } from "./elements.js";
-import { icon } from "./icons.js";
+import { backButton, element } from "./elements.js";
+import { inlineIcon, lineList } from "./help-mark.js";
 import { exampleView } from "./example-view.js";
+import { settingsLink } from "./settings-link.js";
 
-function sheetWith(title, button) {
+/* A sheet of the settings sheet's shape, with no line of its own at the
+   top (author 2026-11-18): its title the page's heading, and, where it can
+   be left, a way back above it that a finger swept in from the left edge
+   presses too (edge-swipe.js). */
+function sheetWith(title, backLabel = "") {
   const sheet = element("div", "settings-sheet phone-sheet");
-  const bar = element("div", "settings-sheet-bar");
-  const done = element("button", null, button);
-  done.type = "button";
-  bar.append(element("span", null, title), done);
   const body = element("div", "phone-sheet-body");
-  sheet.append(bar, body);
+  let done = null;
+  if (backLabel) {
+    done = backButton(backLabel, null, { way: "close" });
+    const top = element("div", "sheet-top");
+    top.append(done);
+    body.append(top);
+  }
+  if (title) body.append(element("h1", "phone-sheet-title", title));
+  sheet.append(body);
   return { sheet, body, done };
 }
 
-/* What the first steps say on a phone, drawn: what to set up once, then the
-   ways a text gets in, the plus first (what was copied and a photograph are
-   behind it), then the example. On a screen this small the steps come first: the example
-   is what they lead to. */
+/* What the first steps say on a phone, drawn: what to set up once and how
+   to get started, as a computer's steps say it, then the ways a text gets
+   in, the plus first (what was copied and a photograph are behind it), then
+   the example. On a screen this small the steps come first: the example is
+   what they lead to. The plus in its sentence has the bar's colour; the
+   settings named are a link to their page (author 2026-12-08). */
 export function phoneWelcomeView(text, reader) {
   const words = text.welcomePhone;
   const view = element("div", "phone-welcome");
   view.append(element("h1", null, text.welcome.heading));
-  const inline = (name) => {
-    const node = element("span", "inline-icon");
-    node.append(icon(name));
-    return node;
-  };
-  const list = (kind, lines) => {
-    const steps = element(kind, "welcome-steps");
-    for (const line of lines) {
-      const item = element("li");
-      item.append(...[].concat(line));
-      steps.append(item);
-    }
-    return steps;
-  };
+  const list = (kind, lines) => lineList(lines, "welcome-steps", kind);
   view.append(
     element("p", "label", words.setup),
-    list("ol", [words.languages, words.model]),
+    list("ol", [
+      text.welcome.languages(settingsLink(text, "languages")),
+      words.model(settingsLink(text, "model")),
+      [text.welcome.start.title, " ", words.begin],
+    ]),
     element("p", "label", words.start),
-    list("ul", [words.plus(inline("add")), words.share, words.control]),
+    list("ul", [words.plus(inlineIcon("add", true)), words.share, words.control]),
     element("p", "welcome-example-hint", words.exampleHint),
     exampleView(text.welcome.example, reader),
   );
@@ -74,14 +75,29 @@ export function closePhoneSheets() {
 }
 
 /* At the first start, and from the settings' "show first steps". Closing
-   it is the reader having seen it: it does not come back by itself. */
-export async function openWelcomeSheet() {
+   it is the reader having seen it: it does not come back by itself. At the
+   first start there is nothing to go back to: no way back at the top, a
+   button at the foot that gets started, as the question before the model
+   ends (author 2026-12-08). It belongs to the translation's area (author
+   2026-12-08): a link to the settings, or a tap on another area, leaves it
+   standing there, found again on the translation's button. */
+export async function openWelcomeSheet({ first = false } = {}) {
+  const { areaShown, showArea } = await import("./phone-areas.js");
+  if (areaShown() !== "translation") await showArea("translation");
   if (shown) return;
   const settings = await loadSettings();
   const text = labels(settings.languages[0]);
-  const { sheet, body, done } = sheetWith(text.welcome.steps, text.welcomePhone.done);
+  const { sheet, body, done } = sheetWith("", first ? "" : text.sheetBack);
+  sheet.dataset.areaSheet = "translation";
   body.append(phoneWelcomeView(text, settings.languages[0]));
-  done.addEventListener("click", async () => {
+  let leave = done;
+  if (first) {
+    leave = element("button", "phone-consent-allow", text.welcomePhone.go);
+    const buttons = element("div", "phone-consent-buttons");
+    buttons.append(leave);
+    body.append(buttons);
+  }
+  leave.addEventListener("click", async () => {
     sheet.remove();
     shown = null;
     if ((await loadSettings()).welcome) {
@@ -97,8 +113,7 @@ export async function openWelcomeSheet() {
    twice: the app cannot see how that is set, only that it took a moment. */
 export function offerPasteSetting(settings) {
   const text = labels(settings.languages[0]);
-  const { sheet, body, done } = sheetWith(text.pasteSetting, text.pasteLater);
-  done.remove();
+  const { sheet, body } = sheetWith(text.pasteSetting);
   pasteSheet?.remove();
   pasteSheet = sheet;
   const view = element("div", "phone-consent");
@@ -126,8 +141,7 @@ export function askModelConsent(settings) {
   const text = labels(settings.languages[0]);
   const words = text.modelConsent;
   consent = new Promise((resolve) => {
-    const { sheet, body, done } = sheetWith(words.title, words.allow);
-    done.remove();
+    const { sheet, body } = sheetWith(words.title);
     const view = element("div", "phone-consent");
     view.append(element("p", null, words.body(host)));
     const answer = async (allowed) => {

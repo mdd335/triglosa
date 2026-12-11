@@ -1,79 +1,114 @@
-/* The settings on a phone: a sheet over the reading, in the same page.
+/* The settings on a phone: their area (phone-areas.js), a sheet over the
+   reading in the same page.
 
    A phone's app has one window, so the settings cannot have one of their
    own. They are the same view, read from and written to the same places,
    and a change is told to the reading the way the settings window tells it
-   (platform/windows.js). */
+   (platform/windows.js). Built the first time the area is shown and from
+   then on only hidden, so that they stay at the page the reader left them
+   on. */
 
 import { loadSettings, saveSettings } from "../platform/store.js";
+import { onSynced, syncState } from "../platform/sync.js";
 import { loadApiKey, saveApiKey } from "../platform/keychain.js";
 import { onSettingsChanged, settingsChanged } from "../platform/windows.js";
 import { labels } from "./labels.js";
 import { backToList, onPageList, openPage, settingsView } from "./settings-view.js";
-import { icon } from "./icons.js";
+import { backButton, drawnWhenNotWriting, element } from "./elements.js";
+import { createMemoryStore } from "../platform/memory.js";
+import { cardLanguagesIn, meaningLanguagesIn, withMeaningLanguages } from "../memory.js";
+import { changedOnto } from "../settings.js";
 
 let open = null;
 let shut = null;
+let turnTo = null;
 
-/* Put away as its own button does, for a reading handed over from outside,
-   which would otherwise stand unseen under the sheet. */
+export const settingsSheetBuilt = () => !!open;
+
+/* Taken away altogether: for the tests, and nothing else. */
 export function closeSettingsSheet() {
   shut?.();
 }
 
 /* Opened on the list of pages, or on the page asked for: a card's "choose a
-   deck" leads straight to the cards. */
+   deck" leads straight to the cards. Asked again while it stands, it turns
+   to that page, or with none back to the list. */
 export async function openSettingsSheet(page = "") {
-  if (open) return;
+  if (open) {
+    turnTo?.(page);
+    return;
+  }
   let settings = await loadSettings();
   let apiKey = await loadApiKey(settings);
+  /* The languages cards are kept in, for each one's rules, and the
+     languages their meanings are written in, for the first language's
+     hint. */
+  const memoryStore = createMemoryStore();
+  let kept = await memoryStore.load();
+  const cardLanguages = cardLanguagesIn(kept);
 
   const sheet = document.createElement("div");
   sheet.className = "settings-sheet";
-  const bar = document.createElement("div");
-  bar.className = "settings-sheet-bar";
-  const title = document.createElement("span");
-  /* On a page, the way back to the list in the title's place, as the
-     system's own settings have it. */
-  const back = document.createElement("button");
-  back.type = "button";
-  back.className = "settings-back";
-  const backLabel = document.createElement("span");
-  back.append(icon("previous"), backLabel);
-  const done = document.createElement("button");
-  done.type = "button";
-  bar.append(title, back, done);
+  sheet.dataset.areaSheet = "settings";
+  /* The top line and the part that scrolls under it, moved as one by a
+     finger swept from the edge (edge-swipe.js). */
+  const frame = element("div", "sheet-frame");
   const body = document.createElement("div");
   body.className = "settings-window";
-  sheet.append(bar, body);
+  frame.append(body);
+  sheet.append(frame);
 
-  /* The bar for the list or for a page; another screen starts at its top. */
-  const place = () => {
-    const listed = onPageList();
-    title.hidden = !listed;
-    back.hidden = listed;
-  };
+  /* No line of its own at the top (author 2026-11-18): a page's way back
+     leads to the list, as the system's own settings have it — and as a
+     finger swept in from the left edge does (edge-swipe.js). The list has
+     none: the areas' bar is the way elsewhere. */
+  /* Above the part that scrolls, not in it: the scroll bar runs beside
+     the page alone, never under the line (author 2026-11-24). */
+  const top = element("div", "sheet-top");
+  frame.prepend(top);
   const moved = () => {
-    place();
+    wayBack(labels(settings.languages[0]));
     body.scrollTop = 0;
   };
-  back.addEventListener("click", () => {
-    backToList();
-    moved();
-  });
+  function wayBack(text) {
+    const listed = onPageList();
+    top.hidden = listed;
+    if (listed) {
+      top.replaceChildren();
+      return;
+    }
+    const back = backButton(text.settings, () => {
+      backToList();
+      moved();
+    });
+    /* Swept back with a finger, the list lies beneath as it will stand. */
+    back.peek = () => {
+      const copy = body.cloneNode(true);
+      copy.querySelector(".settings-layout")?.classList.add("on-list");
+      return [...copy.childNodes];
+    };
+    top.replaceChildren(back);
+  }
 
   function draw() {
+    /* What the page is drawn from; what it changes is laid onto the
+       settings as they stand when it does (a sync may have come in
+       between). */
+    const drawn = settings;
     const text = labels(settings.languages[0]);
-    title.textContent = text.settings;
-    backLabel.textContent = text.settings;
-    done.textContent = text.settingsDone;
     const at = body.scrollTop;
-    body.replaceChildren(settingsView({ settings, apiKey }, {
+    wayBack(text);
+    body.replaceChildren(settingsView({ settings, apiKey, cardLanguages, cardsWritten: meaningLanguagesIn(kept, settings.languages[0]), synced }, {
       onPlace: moved,
       onChange: async (next) => {
         /* A card over the reading may have remembered its language since. */
-        const { cards } = await loadSettings();
-        settings = await saveSettings({ ...next, cards: { ...next.cards, language: cards.language } });
+        const stored = await loadSettings();
+        const laid = changedOnto(stored, drawn, next);
+        /* The cards kept say first in which language they were written. */
+        if (laid.languages[0] !== stored.languages[0]) {
+          kept = await memoryStore.change((list) => withMeaningLanguages(list, stored.languages[0]));
+        }
+        settings = await saveSettings({ ...laid, cards: { ...laid.cards, language: stored.cards.language } });
         /* Another way to the model has a key of its own. */
         apiKey = await loadApiKey(settings);
         draw();
@@ -86,7 +121,6 @@ export async function openSettingsSheet(page = "") {
       },
     }));
     body.scrollTop = at;
-    place();
   }
 
   /* Written meanwhile by a sheet over this one — the answer about the
@@ -94,13 +128,33 @@ export async function openSettingsSheet(page = "") {
      settings window does, or the next change here writes back what this
      sheet read when it opened. Its own saves come back here too, and
      change nothing. */
+  /* What the last sync found, kept current while the sheet is open. */
+  let synced = await syncState();
+  /* Drawn once the reader is out of the field they are writing in. */
+  const drawFromOutside = drawnWhenNotWriting(body, draw);
+  const stopSynced = await onSynced((state) => {
+    synced = state;
+    drawFromOutside();
+  });
   const stop = await onSettingsChanged(async () => {
     const stored = await loadSettings();
     if (JSON.stringify(stored) === JSON.stringify(settings)) return;
     settings = stored;
     apiKey = await loadApiKey(settings);
-    draw();
+    drawFromOutside();
   });
+
+  turnTo = (asked) => {
+    /* On the list already, back to its top, as a phone's apps do. */
+    if (!asked && onPageList()) {
+      body.scrollTo?.({ top: 0, behavior: "smooth" });
+      return;
+    }
+    if (asked) openPage(asked);
+    else backToList();
+    draw();
+    body.scrollTop = 0;
+  };
 
   shut = () => {
     /* A field still being written in saves as it loses the focus. */
@@ -108,10 +162,11 @@ export async function openSettingsSheet(page = "") {
     sheet.remove();
     open = null;
     shut = null;
+    turnTo = null;
     stop();
+    stopSynced();
     settingsChanged();
   };
-  done.addEventListener("click", () => shut?.());
 
   open = sheet;
   if (page) openPage(page);

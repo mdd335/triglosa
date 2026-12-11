@@ -36,11 +36,12 @@ neither needs a permission: any program in the reader's session may read
 the focused element and send keys to it. So there `trusted` is always yes
 and the clipboard-only route never runs.
 
-The clipboard goes through pbcopy and pbpaste rather than through a crate,
-the same way the keychain goes through `security`: no dependency, and the
-seam a Windows counterpart hangs on. The price is that only text survives
-the bracket — an image in the clipboard is lost where route 2 runs. The
-original had a wider version of the same limit. */
+Text goes through pbcopy and pbpaste rather than through a crate, the same
+way the keychain goes through `security`: no dependency, and the seam a
+Windows counterpart hangs on. What the reader had copied before the bracket
+— text, a picture, files — is put aside whole and put back after it
+(`Saved`): every type of every item, so Route 2 and Insert never cost the
+reader their clipboard. */
 
 use serde::Serialize;
 
@@ -56,8 +57,9 @@ pub struct Selection {
     /* Which of the two routes answered. Shown nowhere; it is what makes the
     thing measurable in the built app. */
     pub route: String,
-    /* The text around a word a force click read, so the word can be read in
-    its sentence. None wherever the text was selected. */
+    /* The text around the selection, so a word can be read in its sentence
+    and the window can step on to the next one. None where the program
+    gave none. */
     pub context: Option<Around>,
 }
 
@@ -74,7 +76,7 @@ pub struct Around {
     pub cut: bool,
 }
 
-/* A box on the screen around what a force click read, in the accessibility
+/* A box on the screen around a stretch of text that was read, in the accessibility
 tree's points: from the top left of the main display, downwards. */
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mark {
@@ -83,11 +85,6 @@ pub struct Mark {
     pub width: f64,
     pub height: f64,
 }
-
-/* What a force click hands on: the word under the pointer, or the
-selection it landed in, and the boxes it stands in — one per line. Called
-on a thread of its own. */
-pub type ForceClick = std::sync::Arc<dyn Fn(Selection, Vec<Mark>) + Send + Sync>;
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod platform {
@@ -116,12 +113,6 @@ mod platform {
     pub fn read_from_menu() -> Result<Selection, String> {
         read()
     }
-    pub fn watch_force_click(_on: bool, _sentence: bool, _act: super::ForceClick) -> bool {
-        false
-    }
-    pub fn read_under_pointer(_sentence: bool) -> Option<(Selection, Vec<super::Mark>)> {
-        None
-    }
     pub fn sentence_marks(_start: usize, _end: usize) -> Vec<super::Mark> {
         Vec::new()
     }
@@ -148,6 +139,34 @@ fn selection_near(text: &str, pointer: usize, selected: &str) -> Option<usize> {
         .min_by_key(|&at| at.abs_diff(pointer))
 }
 
+/* Whether a clipboard format is copied when the reader's clipboard is put
+aside. A bitmap, a palette and the metafiles are handles of drawing
+objects, not memory; the owner-display formats (0x80–0x8F) are shown by
+whoever owns them, and 0x200–0x3FF are private and GDI ranges whose handles
+mean what their owner says. The picture itself comes with the device-
+independent bitmaps (CF_DIB, CF_DIBV5), from which the system makes the
+rest again. */
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn put_aside_format(format: u32) -> bool {
+    !matches!(format, 2 | 3 | 9 | 14)
+        && !(0x80..=0x8F).contains(&format)
+        && !(0x200..=0x3FF).contains(&format)
+}
+
+/* Whether a window class is a terminal's. Ctrl+C there is not a copy when
+nothing is selected but the interrupt: sent to read a selection that is not
+there, it would stop whatever the reader has running in it. */
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn names_a_terminal(class: &str) -> bool {
+    [
+        "ConsoleWindowClass",
+        "CASCADIA_HOSTING_WINDOW_CLASS",
+        "mintty",
+        "VirtualConsoleClass",
+    ]
+    .contains(&class)
+}
+
 #[cfg(target_os = "windows")]
 mod platform {
     use super::Selection;
@@ -160,10 +179,12 @@ mod platform {
         CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
     };
     use windows::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
-        OpenClipboard, SetClipboardData,
+        CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
+        GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
     };
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows::Win32::System::Memory::{
+        GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
+    };
     use windows::Win32::System::Ole::CF_UNICODETEXT;
     use windows::Win32::System::Ole::{
         SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetLBound, SafeArrayGetUBound,
@@ -277,6 +298,75 @@ mod platform {
         }
     }
 
+    /* What the reader had copied — text, a picture, the files of an Explorer
+    copy — put aside before the clipboard is borrowed and put back after:
+    every format held in memory (`put_aside_format`), as its bytes. Formats
+    that exist only as a stream behind the clipboard's data object (files
+    dragged out of an archive, say) are not memory and do not come back. */
+    const MOST_BYTES: usize = 256 * 1024 * 1024;
+
+    pub struct Saved(Vec<(u32, Vec<u8>)>);
+
+    impl Saved {
+        pub fn take() -> Saved {
+            let mut formats = Vec::new();
+            if !open_clipboard() {
+                return Saved(formats);
+            }
+            unsafe {
+                let mut format = EnumClipboardFormats(0);
+                while format != 0 {
+                    if super::put_aside_format(format) {
+                        if let Ok(handle) = GetClipboardData(format) {
+                            if !handle.is_invalid() {
+                                let global = HGLOBAL(handle.0);
+                                let size = GlobalSize(global);
+                                let start = GlobalLock(global) as *const u8;
+                                if !start.is_null() {
+                                    if size > 0 && size <= MOST_BYTES {
+                                        formats.push((
+                                            format,
+                                            std::slice::from_raw_parts(start, size).to_vec(),
+                                        ));
+                                    }
+                                    let _ = GlobalUnlock(global);
+                                }
+                            }
+                        }
+                    }
+                    format = EnumClipboardFormats(format);
+                }
+                let _ = CloseClipboard();
+            }
+            Saved(formats)
+        }
+
+        /* Emptied where it held nothing, which is what "nothing arrived" is
+        told apart by. */
+        pub fn put_back(&self) {
+            if !open_clipboard() {
+                return;
+            }
+            unsafe {
+                let _ = EmptyClipboard();
+                for (format, bytes) in &self.0 {
+                    let Ok(global) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) else {
+                        continue;
+                    };
+                    let start = GlobalLock(global) as *mut u8;
+                    if start.is_null() {
+                        continue;
+                    }
+                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), start, bytes.len());
+                    let _ = GlobalUnlock(global);
+                    /* The system owns the memory once this succeeds. */
+                    let _ = SetClipboardData(*format, Some(HANDLE(global.0)));
+                }
+                let _ = CloseClipboard();
+            }
+        }
+    }
+
     fn held(key: VIRTUAL_KEY) -> bool {
         (unsafe { GetAsyncKeyState(key.0 as i32) } as u16) & 0x8000 != 0
     }
@@ -322,11 +412,13 @@ mod platform {
 
     /* Route 1: the focused element's selection, through UI Automation. On a
     thread of its own with a deadline, because the question crosses into
-    the other program and a program that is busy does not answer it. */
-    /* A selection takes the text around it along: for the sentence of one
+    the other program and a program that is busy does not answer it.
+
+    A selection takes the text around it along: for the sentence of one
     to three words, and for stepping on to the sentence after a longer one,
-    which is lit up from the range kept here. */
-    /* The text is empty where nothing is selected, and then the flag says
+    which is lit up from the range kept here.
+
+    The text is empty where nothing is selected, and then the flag says
     whether that was said plainly: a caret with no selection, or a list,
     table or tree, whose rows are what is chosen. A copy there brings what
     nobody selected: CodeMirror (Obsidian) the caret's whole line, a Qt
@@ -449,12 +541,68 @@ mod platform {
         process
     }
 
+    /* Whether the program owning a window runs with more rights than this
+    one: an administrator's window answers neither UI Automation nor the
+    keys of a program started without those rights (the system's rule
+    against a program of lower integrity steering one of higher), so the
+    reading would come back "empty" and an Insert would paste nothing
+    without a word. The token's elevation says it; a token that cannot even
+    be asked for is the same answer. Where this program is elevated itself,
+    no. */
+    fn elevated_above_us(window: HWND) -> bool {
+        use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED};
+        use windows::Win32::Security::{
+            GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+        };
+        use windows::Win32::System::Threading::{
+            GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+
+        /* Some(true) for an elevated process, and for one whose token is
+        refused to us; None where it cannot be told. */
+        fn elevated(process: HANDLE) -> Option<bool> {
+            unsafe {
+                let mut token = HANDLE::default();
+                if let Err(error) = OpenProcessToken(process, TOKEN_QUERY, &mut token) {
+                    return (error.code() == E_ACCESSDENIED).then_some(true);
+                }
+                let mut state = TOKEN_ELEVATION::default();
+                let mut returned = 0u32;
+                let asked = GetTokenInformation(
+                    token,
+                    TokenElevation,
+                    Some(&mut state as *mut TOKEN_ELEVATION as *mut std::ffi::c_void),
+                    std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+                    &mut returned,
+                );
+                let _ = CloseHandle(token);
+                asked.ok().map(|_| state.TokenIsElevated != 0)
+            }
+        }
+
+        let process = process_of(window);
+        if process == 0 || elevated(unsafe { GetCurrentProcess() }) == Some(true) {
+            return false;
+        }
+        match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process) } {
+            Ok(handle) => {
+                let answer = elevated(handle) == Some(true);
+                let _ = unsafe { CloseHandle(handle) };
+                answer
+            }
+            Err(error) => error.code() == E_ACCESSDENIED,
+        }
+    }
+
     pub fn read() -> Result<Selection, String> {
         /* The window the text is in, which is where it goes back to. A window
         handle fits in 32 bits on every version of Windows, which is what
         lets 64-bit and 32-bit programs pass them to each other. */
         let front = unsafe { GetForegroundWindow() };
         let source = front.0 as isize as i32;
+        if elevated_above_us(front) {
+            return Err("elevated".into());
+        }
 
         let mut automated = selected_by_automation();
         /* Chromium's programs (Obsidian among them) build what they tell UI
@@ -496,10 +644,16 @@ mod platform {
             }
         }
 
+        /* A terminal's Ctrl+C interrupts what runs in it where nothing is
+        selected, so it is never sent there. */
+        if super::names_a_terminal(&class_of(front)) {
+            return Err("empty".into());
+        }
+
         /* Route 2, bracketed the same way as on macOS: emptied first, so a
         copy that did nothing is not read as the reader's last one. */
         *LAST_AROUND.lock().unwrap() = None;
-        let saved = clipboard_read();
+        let saved = Saved::take();
         clipboard_write("");
         wait_for_release();
         press_with_control(VK_C);
@@ -514,7 +668,7 @@ mod platform {
                 break;
             }
         }
-        clipboard_write(&saved);
+        saved.put_back();
         note_clipboard();
 
         if let Some(path) = image {
@@ -593,11 +747,14 @@ mod platform {
         "WorkerW",
     ];
 
-    fn is_shell(window: HWND) -> bool {
+    fn class_of(window: HWND) -> String {
         let mut name = [0u16; 64];
         let length = unsafe { GetClassNameW(window, &mut name) };
-        let class = String::from_utf16_lossy(&name[..length.max(0) as usize]);
-        SHELL.contains(&class.as_str())
+        String::from_utf16_lossy(&name[..length.max(0) as usize])
+    }
+
+    fn is_shell(window: HWND) -> bool {
+        SHELL.contains(&class_of(window).as_str())
     }
 
     unsafe extern "system" fn on_front(
@@ -645,24 +802,20 @@ mod platform {
         read()
     }
 
-    /* A force click is the Mac's; Windows has nothing it could hear. */
-    pub fn watch_force_click(_on: bool, _sentence: bool, _act: super::ForceClick) -> bool {
-        false
-    }
+    /* ---- The text around a selection ----
 
-    /* ---- What is under the pointer, and the text around a word ----
+    Through UI Automation, the way the selection is read. Where it does not
+    say where the selection stands, the element at the pointer, or the
+    nearest one above it with a text pattern, is asked for the range at the
+    point, widened to its word. The word's boxes have to hold the pointer,
+    as on the Mac: a program may answer the nearest word for a point on
+    empty space. Boxes come in the screen's pixels, which is what the
+    highlight counts in here.
 
-    Through UI Automation, the way the selection is read: the element at the
-    pointer, or the nearest one above it with a text pattern, is asked for
-    the range at the point, widened to its word. The word's boxes have to
-    hold the pointer, as on the Mac: a program may answer the nearest word
-    for a point on empty space. Its boxes come in the screen's pixels, which
-    is what the highlight counts in here.
-
-    The text around a word is its range moved out by characters on either
-    side, and where the word starts in it is counted from the text between,
-    in the units a JavaScript string counts. For the sentence the range is
-    kept until the page has cut the sentence out of it (sentence_marks). */
+    The text around a selection is its range moved out by characters on
+    either side, and where it starts in it is counted from the text between,
+    in the units a JavaScript string counts. The range is kept so a sentence
+    stepped to can be lit up (sentence_marks). */
 
     struct Held(IUIAutomationTextRange);
 
@@ -956,50 +1109,8 @@ mod platform {
         })
     }
 
-    /* The word under the pointer, for its shortcut, with its boxes; or,
-    for the sentence's, the word and the text around it, the sentence's
-    boxes asked for once the window has cut it out. Nothing where there is
-    no text under the pointer. */
-    pub fn read_under_pointer(sentence: bool) -> Option<(Selection, Vec<super::Mark>)> {
-        let mut point = POINT::default();
-        unsafe { GetCursorPos(&mut point) }.ok()?;
-        let window = unsafe { GetAncestor(WindowFromPoint(point), GA_ROOT) };
-        let source = window.0 as isize as i32;
-        in_time(Duration::from_millis(1500), move || {
-            let automation = automation()?;
-            let element = unsafe { automation.ElementFromPoint(point) }.ok()?;
-            if unsafe { element.CurrentProcessId() }.ok()? as u32 == std::process::id() {
-                return None;
-            }
-            let pattern = text_pattern(&automation, element)?;
-            let (range, word, marks) = word_holding(&pattern, point)?;
-            let (context, wide) =
-                around(&range).map_or((None, None), |(around, wide)| (Some(around), Some(wide)));
-            let selection = Selection {
-                text: word,
-                source,
-                route: if sentence {
-                    "pointer-sentence"
-                } else {
-                    "pointer-word"
-                }
-                .into(),
-                context,
-            };
-            /* Kept for the word too: a program may give one character of a
-            Chinese word as the word, and the page lights up the whole word
-            it belongs to. */
-            *LAST_AROUND.lock().unwrap() = wide.map(Held);
-            if !sentence {
-                return Some((selection, marks));
-            }
-            selection.context.as_ref()?;
-            Some((selection, Vec::new()))
-        })
-    }
-
     /* The boxes of the stretch [start, end) of the text around the last
-    word or sentence read under the pointer, moved to by characters. */
+    selection read, moved to by characters. */
     pub fn sentence_marks(start: usize, end: usize) -> Vec<super::Mark> {
         /* A copy of it: the range stays for the next sentence stepped to. */
         let held = LAST_AROUND
@@ -1055,12 +1166,15 @@ mod platform {
         if !front_for_writing(source) {
             return Err("focus".into());
         }
-        let saved = clipboard_read();
+        if elevated_above_us(unsafe { GetForegroundWindow() }) {
+            return Err("elevated".into());
+        }
+        let saved = Saved::take();
         clipboard_write(text);
         wait_for_release();
         press_with_control(VK_V);
         std::thread::sleep(Duration::from_millis(400));
-        clipboard_write(&saved);
+        saved.put_back();
         note_clipboard();
         Ok(())
     }
@@ -1069,7 +1183,7 @@ mod platform {
 #[cfg(target_os = "macos")]
 mod platform {
     use super::Selection;
-    use std::ffi::c_void;
+    use std::ffi::{c_void, CStr, CString};
     use std::io::Write;
     use std::os::raw::c_char;
     use std::process::{Command, Stdio};
@@ -1177,6 +1291,225 @@ mod platform {
                 return -1;
             }
             number(board, sel_registerName(c"changeCount".as_ptr()))
+        }
+    }
+
+    /* ---- The clipboard as it was ----
+
+    What the reader had copied — a picture, files, formatted text — is put
+    aside, whole, before the clipboard is borrowed and put back after: every
+    type of every item the pasteboard holds, as the bytes it holds them in.
+    Types the system derives on demand ("dyn.…") are left out; they come back
+    with the types they derive from. */
+    type Id = *mut c_void;
+
+    fn send() -> *const () {
+        objc_msgSend as *const ()
+    }
+
+    fn class(name: &CStr) -> Id {
+        unsafe { objc_getClass(name.as_ptr()) }
+    }
+
+    /* A message with no argument that answers an object. */
+    fn ask(target: Id, selector: &CStr) -> Id {
+        let call: extern "C" fn(Id, *const c_void) -> Id = unsafe { std::mem::transmute(send()) };
+        call(target, unsafe { sel_registerName(selector.as_ptr()) })
+    }
+
+    fn ask_count(target: Id, selector: &CStr) -> usize {
+        let call: extern "C" fn(Id, *const c_void) -> usize =
+            unsafe { std::mem::transmute(send()) };
+        call(target, unsafe { sel_registerName(selector.as_ptr()) })
+    }
+
+    /* A message with one object, or one number, for its argument. */
+    fn ask_with(target: Id, selector: &CStr, argument: Id) -> Id {
+        let call: extern "C" fn(Id, *const c_void, Id) -> Id =
+            unsafe { std::mem::transmute(send()) };
+        call(
+            target,
+            unsafe { sel_registerName(selector.as_ptr()) },
+            argument,
+        )
+    }
+
+    fn ask_at(target: Id, selector: &CStr, index: usize) -> Id {
+        let call: extern "C" fn(Id, *const c_void, usize) -> Id =
+            unsafe { std::mem::transmute(send()) };
+        call(
+            target,
+            unsafe { sel_registerName(selector.as_ptr()) },
+            index,
+        )
+    }
+
+    fn string_of(text: &CStr) -> Id {
+        let call: extern "C" fn(Id, *const c_void, *const c_char) -> Id =
+            unsafe { std::mem::transmute(send()) };
+        call(
+            class(c"NSString"),
+            unsafe { sel_registerName(c"stringWithUTF8String:".as_ptr()) },
+            text.as_ptr(),
+        )
+    }
+
+    fn data_of(bytes: &[u8]) -> Id {
+        let call: extern "C" fn(Id, *const c_void, *const u8, usize) -> Id =
+            unsafe { std::mem::transmute(send()) };
+        call(
+            class(c"NSData"),
+            unsafe { sel_registerName(c"dataWithBytes:length:".as_ptr()) },
+            bytes.as_ptr(),
+            bytes.len(),
+        )
+    }
+
+    fn array_of(objects: &[Id]) -> Id {
+        let call: extern "C" fn(Id, *const c_void, *const Id, usize) -> Id =
+            unsafe { std::mem::transmute(send()) };
+        call(
+            class(c"NSArray"),
+            unsafe { sel_registerName(c"arrayWithObjects:count:".as_ptr()) },
+            objects.as_ptr(),
+            objects.len(),
+        )
+    }
+
+    fn set_data(item: Id, data: Id, kind: Id) {
+        let call: extern "C" fn(Id, *const c_void, Id, Id) -> u8 =
+            unsafe { std::mem::transmute(send()) };
+        call(
+            item,
+            unsafe { sel_registerName(c"setData:forType:".as_ptr()) },
+            data,
+            kind,
+        );
+    }
+
+    fn bytes_of(data: Id) -> Vec<u8> {
+        let length = ask_count(data, c"length");
+        let call: extern "C" fn(Id, *const c_void) -> *const u8 =
+            unsafe { std::mem::transmute(send()) };
+        let start = call(data, unsafe { sel_registerName(c"bytes".as_ptr()) });
+        if start.is_null() || length == 0 {
+            return Vec::new();
+        }
+        unsafe { std::slice::from_raw_parts(start, length) }.to_vec()
+    }
+
+    fn name_of(string: Id) -> Option<String> {
+        let call: extern "C" fn(Id, *const c_void) -> *const c_char =
+            unsafe { std::mem::transmute(send()) };
+        let chars = call(string, unsafe { sel_registerName(c"UTF8String".as_ptr()) });
+        if chars.is_null() {
+            return None;
+        }
+        Some(
+            unsafe { CStr::from_ptr(chars) }
+                .to_string_lossy()
+                .into_owned(),
+        )
+    }
+
+    /* Objects made here are freed with the pool, so that a picture copied
+    twice a second is not kept for ever. */
+    extern "C" {
+        fn objc_autoreleasePoolPush() -> *mut c_void;
+        fn objc_autoreleasePoolPop(pool: *mut c_void);
+    }
+
+    fn within_a_pool<T>(work: impl FnOnce() -> T) -> T {
+        let pool = unsafe { objc_autoreleasePoolPush() };
+        let done = work();
+        unsafe { objc_autoreleasePoolPop(pool) };
+        done
+    }
+
+    fn general_board() -> Id {
+        ask(class(c"NSPasteboard"), c"generalPasteboard")
+    }
+
+    /* What a pasteboard held: its items, each as its types with their bytes. */
+    #[derive(Default)]
+    pub struct Saved {
+        items: Vec<Vec<(String, Vec<u8>)>>,
+    }
+
+    impl Saved {
+        pub fn take() -> Saved {
+            Saved::take_from(general_board())
+        }
+
+        pub fn put_back(&self) {
+            self.put_back_to(general_board());
+        }
+
+        fn take_from(board: Id) -> Saved {
+            within_a_pool(|| {
+                let mut items = Vec::new();
+                if board.is_null() {
+                    return Saved { items };
+                }
+                let held = ask(board, c"pasteboardItems");
+                let count = if held.is_null() {
+                    0
+                } else {
+                    ask_count(held, c"count")
+                };
+                for index in 0..count {
+                    let item = ask_at(held, c"objectAtIndex:", index);
+                    let kinds = ask(item, c"types");
+                    let mut one = Vec::new();
+                    for at in 0..if kinds.is_null() {
+                        0
+                    } else {
+                        ask_count(kinds, c"count")
+                    } {
+                        let kind = ask_at(kinds, c"objectAtIndex:", at);
+                        let Some(name) = name_of(kind) else { continue };
+                        if name.starts_with("dyn.") {
+                            continue;
+                        }
+                        let data = ask_with(item, c"dataForType:", kind);
+                        if !data.is_null() {
+                            one.push((name, bytes_of(data)));
+                        }
+                    }
+                    if !one.is_empty() {
+                        items.push(one);
+                    }
+                }
+                Saved { items }
+            })
+        }
+
+        /* Emptied where it held nothing, and otherwise written as new items
+        carrying the same types. */
+        fn put_back_to(&self, board: Id) {
+            within_a_pool(|| {
+                if board.is_null() {
+                    return;
+                }
+                ask(board, c"clearContents");
+                let mut made = Vec::new();
+                for item in &self.items {
+                    let fresh = ask(ask(class(c"NSPasteboardItem"), c"alloc"), c"init");
+                    for (name, bytes) in item {
+                        let Ok(name) = CString::new(name.as_str()) else {
+                            continue;
+                        };
+                        set_data(fresh, data_of(bytes), string_of(&name));
+                    }
+                    made.push(fresh);
+                }
+                if !made.is_empty() {
+                    ask_with(board, c"writeObjects:", array_of(&made));
+                }
+                for item in made {
+                    ask(item, c"release");
+                }
+            })
         }
     }
 
@@ -1329,8 +1662,7 @@ mod platform {
         }
     }
 
-    /* One attribute of one element. The value is released here, so callers get
-    an owned Rust value and never a pointer that has to be tidied up. */
+    /* One attribute of one element, to be released by the caller. */
     fn attribute(element: AXUIElementRef, name: &str) -> Option<CFTypeRef> {
         if element.is_null() {
             return None;
@@ -1380,6 +1712,14 @@ mod platform {
         })
     }
 
+    /* The program the keystrokes of the moment would go to. */
+    fn focused_pid() -> Option<i32> {
+        let element = focused_element()?;
+        let pid = pid_of(element);
+        unsafe { CFRelease(element) };
+        Some(pid)
+    }
+
     fn pid_of(element: AXUIElementRef) -> i32 {
         let mut pid: i32 = 0;
         let status = unsafe { AXUIElementGetPid(element, &mut pid) };
@@ -1399,25 +1739,41 @@ mod platform {
 
     `AXIsProcessTrusted` reads a cache filled at its first call inside this
     process. A reader who turns the switch on while the window is open goes
-    on being told they have not, and there is no notification to listen for
-    either — so a false from it is worth nothing on its own.
+    on being told they have not, and one who takes it away goes on being
+    told they have — the shortcut then sends its keys into the system's
+    consent dialog and reads nothing. There is no notification to listen
+    for either, so neither answer of it is worth anything on its own.
 
-    The second question has to be aimed at another program. Everything
-    asked of the system-wide element answers the same either way, measured:
-    without the permission `AXRole` still succeeds, `AXFocusedUIElement`
-    and `AXFocusedApplication` both come back "no value", and only a call
-    against a window belonging to somebody else is refused outright. Asked
-    of the system-wide element, every refusal would read as a yes. */
+    The second question has to be aimed at another program, and it is the
+    one believed. Everything asked of the system-wide element answers the
+    same either way, measured: without the permission `AXRole` still
+    succeeds, `AXFocusedUIElement` and `AXFocusedApplication` both come
+    back "no value", and only a call against a window belonging to somebody
+    else is refused outright. Asked of the system-wide element, every
+    refusal would read as a yes. The cached answer decides only where no
+    other program can be asked. */
     pub fn trusted() -> bool {
-        if unsafe { AXIsProcessTrusted() != 0 } {
-            return true;
+        /* A process that was trusted once goes on being answered as such by
+        the system for as long as it lives, also by a call at another
+        program: measured, a switch taken away while the app ran changed
+        nothing for it. So the question is asked in a process of its own,
+        started afresh each time, which has nothing left from before. */
+        let Ok(exe) = std::env::current_exe() else {
+            return trusted_here();
+        };
+        match Command::new(exe).arg(super::PROBE_ARG).status() {
+            Ok(status) => status.success(),
+            Err(_) => trusted_here(),
         }
+    }
+
+    pub fn trusted_here() -> bool {
         let Some(other) = another_program() else {
-            return false;
+            return unsafe { AXIsProcessTrusted() != 0 };
         };
         let app = unsafe { AXUIElementCreateApplication(other) };
         if app.is_null() {
-            return false;
+            return unsafe { AXIsProcessTrusted() != 0 };
         }
         let key = CfString::new("AXFocusedWindow");
         let mut value: CFTypeRef = std::ptr::null();
@@ -1567,8 +1923,8 @@ mod platform {
 
         let element = focused_element();
         let source = element.map(pid_of).unwrap_or(0);
-        /* What stood under the pointer before is not where this selection's
-        sentences are. */
+        /* Where the last selection stood is not where this one's sentences
+        are. */
         *LAST_ANCHOR.lock().unwrap() = None;
 
         /* Route 1. Nothing is simulated and nothing is overwritten, so it is
@@ -1577,8 +1933,7 @@ mod platform {
         /* Chromium's programs (Obsidian among them) say nothing about their
         text until told an assistive program is reading; until then the
         copy below brings what CodeMirror copies with nothing selected, the
-        caret's whole line. Told once per program and waited for, as for
-        the word under the pointer. */
+        caret's whole line. Told once per program and waited for. */
         let program = if source > 0 { source } else { last_front() };
         if matches!(asked, None | Some(Asked::Unknown)) && program > 0 && wake(program) {
             for _ in 0..10 {
@@ -1604,7 +1959,7 @@ mod platform {
         can be told apart from "the selection happens to be what was in the
         clipboard already" — without that, a failed copy silently reads the
         reader's last copied text and translates it instead. */
-        let saved = clipboard_read();
+        let saved = Saved::take();
         clipboard_write("");
         wait_for_release();
         press_with_command(KEY_C);
@@ -1623,7 +1978,8 @@ mod platform {
         }
         let image = files.then(|| copied_image(&copied)).flatten();
 
-        clipboard_write(&saved);
+        saved.put_back();
+        note_clipboard();
         if let Some(path) = image {
             return Ok(Selection {
                 text: path,
@@ -1768,13 +2124,9 @@ mod platform {
     fn front_for_writing(source: i32) -> bool {
         let last = last_front();
         let target = if last > 0 { last } else { source };
-        if let Some(element) = focused_element() {
-            let focused = pid_of(element);
-            unsafe { CFRelease(element) };
-            if focused > 0 && focused == target {
-                std::thread::sleep(Duration::from_millis(120));
-                return true;
-            }
+        if focused_pid().is_some_and(|focused| focused > 0 && focused == target) {
+            std::thread::sleep(Duration::from_millis(120));
+            return true;
         }
         raise(target)
     }
@@ -1804,15 +2156,11 @@ mod platform {
         let deadline = Instant::now() + Duration::from_millis(1500);
         while Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(25));
-            if let Some(element) = focused_element() {
-                let focused = pid_of(element);
-                unsafe { CFRelease(element) };
-                if focused == source {
-                    /* A window that has just come forward is not always ready
-                    for the very next keystroke. */
-                    std::thread::sleep(Duration::from_millis(120));
-                    return true;
-                }
+            if focused_pid() == Some(source) {
+                /* A window that has just come forward is not always ready
+                for the very next keystroke. */
+                std::thread::sleep(Duration::from_millis(120));
+                return true;
             }
         }
         false
@@ -1842,7 +2190,7 @@ mod platform {
         Replacing is a deliberate press on a button rather than something
         that happens on every shortcut, so borrowing the clipboard for a
         moment is a fair price here in a way it is not there. */
-        let saved = clipboard_read();
+        let saved = Saved::take();
         clipboard_write(text);
         wait_for_release();
         press_with_command(KEY_V);
@@ -1851,39 +2199,22 @@ mod platform {
         what was there before, which reads as "it replaced it with the
         wrong thing". */
         std::thread::sleep(Duration::from_millis(400));
-        clipboard_write(&saved);
+        saved.put_back();
+        note_clipboard();
         Ok(())
     }
-    /* ---- A force click: the word under the pointer, or the selection it
-    lands in ----
 
-    Heard through a listening event tap, the one public way the pressure of
-    a click in another program reaches this one; a global NSEvent monitor
-    gets the ordinary clicks and never the pressure. The tap only listens —
-    it takes nothing away, so the program under the pointer does with the
-    click whatever it does anyway — and it asks for pressure events alone.
-    It needs the same permission as reading a selection, and is made only
-    once that permission is there: one made before would hear nothing.
+    /* ---- The text at the pointer ----
 
-    What is under the pointer is asked the way the reading of a selection
-    asks, through the accessibility tree, and programs answer three ways:
-    a text marker at a position (Safari), a character index at a position
-    (TextEdit, Word), or neither — then the element's own text is walked
-    word by word until one's box holds the pointer (Chrome, Firefox,
+    Read only for a selection whose place the program does not say
+    (around_pointer): the text under the pointer, which has just selected
+    it, is asked through the accessibility tree, and programs answer three
+    ways: a text marker at a position (Safari), a character index at a
+    position (TextEdit, Word), or neither — then the element's own text is
+    walked word by word until one's box holds the pointer (Chrome, Firefox,
     Preview). Every answer is checked against the pointer: several programs
     answer the start of the text, or the nearest word, for a point on empty
-    space. Words are cut by CFStringTokenizer, so no language is assumed.
-
-    The selection is looked at first, before the button comes up again —
-    a click inside a selection clears it in many programs on release.
-
-    Chrome, Firefox and Word keep their tree to themselves until told an
-    assistive program is reading. That is said to a program once, and
-    only when nothing could be read under the pointer: the programs that
-    answer anyway are never put into that mode, which some of them run
-    slower in. The tree takes a while to fill after that, so the same
-    point is asked again for two and a half seconds, which is what the
-    slowest of them was measured to need. */
+    space. Words are cut by CFStringTokenizer, so no language is assumed. */
 
     #[repr(C)]
     #[derive(Clone, Copy, Default)]
@@ -1919,16 +2250,6 @@ mod platform {
     const AX_VALUE_RANGE: u32 = 4;
     const CF_NUMBER_INDEX: i32 = 14;
     const TOKENIZER_WORD_BOUNDARY: usize = 4;
-    /* NSEventTypePressure: what AppKit calls the event, whatever kind the
-    tap was handed it as. */
-    const PRESSURE: u32 = 34;
-    /* What the tap asks for. Pressure reaches a tap as a gesture event
-    (NSEventTypeGesture, 29), measured in the built app; asked for by its
-    own bit alone, nothing came. Its own bit is asked for too. */
-    const GESTURE: u32 = 29;
-    const LISTENED: u64 = (1 << GESTURE) | (1 << PRESSURE);
-    const TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
-    const TAP_DISABLED_BY_INPUT: u32 = 0xFFFF_FFFF;
 
     #[link(name = "ApplicationServices", kind = "framework")]
     extern "C" {
@@ -1957,7 +2278,6 @@ mod platform {
     #[link(name = "CoreFoundation", kind = "framework")]
     extern "C" {
         static kCFTypeArrayCallBacks: c_void;
-        static kCFRunLoopCommonModes: CFStringRef;
         fn CFRetain(cf: CFTypeRef) -> CFTypeRef;
         fn CFEqual(first: CFTypeRef, second: CFTypeRef) -> u8;
         fn CFAttributedStringGetString(string: CFTypeRef) -> CFStringRef;
@@ -1984,42 +2304,17 @@ mod platform {
         fn CFStringTokenizerGoToTokenAtIndex(tokenizer: CFTypeRef, index: CFIndex) -> usize;
         fn CFStringTokenizerAdvanceToNextToken(tokenizer: CFTypeRef) -> usize;
         fn CFStringTokenizerGetCurrentTokenRange(tokenizer: CFTypeRef) -> CFRange;
-        fn CFMachPortCreateRunLoopSource(
-            allocator: CFAllocatorRef,
-            port: CFTypeRef,
-            order: CFIndex,
-        ) -> CFTypeRef;
-        fn CFRunLoopGetCurrent() -> CFTypeRef;
-        fn CFRunLoopAddSource(run_loop: CFTypeRef, source: CFTypeRef, mode: CFStringRef);
-        fn CFRunLoopRun();
     }
-
-    type TapCallback =
-        extern "C" fn(*const c_void, u32, *const c_void, *mut c_void) -> *const c_void;
 
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
-        fn CGEventTapCreate(
-            tap: u32,
-            place: u32,
-            options: u32,
-            events: u64,
-            callback: TapCallback,
-            user: *mut c_void,
-        ) -> CFTypeRef;
-        fn CGEventTapEnable(tap: CFTypeRef, enable: bool);
         fn CGEventGetLocation(event: *const c_void) -> CGPoint;
         fn CGEventCreate(source: *const c_void) -> *const c_void;
     }
 
-    extern "C" {
-        fn objc_autoreleasePoolPush() -> *mut c_void;
-        fn objc_autoreleasePoolPop(pool: *mut c_void);
-    }
-
     /* A CoreFoundation value this code owns, released when it goes. The
     walk below holds a good many at once, and one forgotten release on
-    every force click is a leak nobody would ever see. */
+    every reading is a leak nobody would ever see. */
     struct Owned(CFTypeRef);
 
     impl Owned {
@@ -2126,15 +2421,15 @@ mod platform {
         )
     }
 
-    /* What a force click read: the text, its box on each line, for a word
-    the text around it, and where that text stands in the program. */
+    /* What was read at a point: the text, its box on each line, the text
+    around it, and where that text stands in the program. */
     type Found = (String, Vec<CGRect>, Option<super::Around>, Option<Anchor>);
 
     /* Where the text around a word stands, so a stretch of it can be found
     on the screen again: its first character's index in the element's text,
-    or in the page's where the element belongs to one. The sentence under
-    the pointer is cut out of that text by the window (sentence.js), and
-    lit up from here once it is known. */
+    or in the page's where the element belongs to one. The sentence stepped
+    to is cut out of that text by the window (sentence.js), and lit up from
+    here once it is known. */
     struct Anchor {
         holder: Owned,
         page: bool,
@@ -2191,6 +2486,7 @@ mod platform {
             by_text: false,
         })
     }
+
     /* A word found by its character: the word, the character's index, the
     word's box, its range in the element's text and the text around it. */
     type Hit = (String, CFIndex, CGRect, CFRange, Option<super::Around>);
@@ -2235,7 +2531,7 @@ mod platform {
         found
     }
 
-    /* The text a force click takes along with a word: a little on either
+    /* The text taken along with a word: a little on either
     side, which is all a clause needs, and a string cut at a surrogate pair
     reads as none. */
     const AROUND: CFIndex = 300;
@@ -2298,9 +2594,14 @@ mod platform {
     wherever a line of the page ends (measured); headings and list items
     are pieces of their own. */
     fn pdf_page(element: AXUIElementRef) -> Option<Owned> {
+        enclosing(element, "AXPage", 60)
+    }
+
+    /* The element itself or the nearest one above it with this role. */
+    fn enclosing(element: AXUIElementRef, role: &str, levels: usize) -> Option<Owned> {
         let mut current = Owned::retained(element)?;
-        for _ in 0..60 {
-            if text_attribute(current.0, "AXRole").as_deref() == Some("AXPage") {
+        for _ in 0..levels {
+            if text_attribute(current.0, "AXRole").as_deref() == Some(role) {
                 return Some(current);
             }
             current = owned_attribute(current.0, "AXParent")?;
@@ -2312,8 +2613,7 @@ mod platform {
     its pieces do not have: PDFKit gives a link's text without the spaces
     around it. */
     fn page_text(page: AXUIElementRef) -> Option<String> {
-        let length =
-            owned_attribute(page, "AXNumberOfCharacters").and_then(|value| number(&value))?;
+        let length = character_count(page)?;
         let range = ax_range(CFRange {
             location: 0,
             length,
@@ -2479,19 +2779,22 @@ mod platform {
             .collect()
     }
 
+    /* The white space a text starts with, in UTF-16 units. */
+    fn leading_units(text: &str) -> usize {
+        text.chars()
+            .take_while(|c| c.is_whitespace())
+            .map(char::len_utf16)
+            .sum()
+    }
+
     /* A piece's place on the page for reading order: its first letter's box,
     since a piece over two lines has a frame from the paragraph's left
     edge. */
     fn first_box(element: AXUIElementRef, text: &str) -> Option<CGRect> {
-        let lead = text
-            .chars()
-            .take_while(|c| c.is_whitespace())
-            .map(char::len_utf16)
-            .sum::<usize>() as CFIndex;
         range_box(
             element,
             CFRange {
-                location: lead,
+                location: leading_units(text) as CFIndex,
                 length: 1,
             },
         )
@@ -2571,16 +2874,10 @@ mod platform {
             .collect();
         let solid_before = solid(&String::from_utf16_lossy(&before)).0.len();
         let index = *places.get(at + solid_before)? as CFIndex;
-        /* The other pieces, each at its first place past the one before it
-        going forward, and before the one after it going back. */
         /* The sentence lights up where it runs through the word's own piece:
         all of it where the piece is the whole paragraph, as in a PDF
         whose lines the page breaks, less where links cut the paragraph. */
-        let lead = own_text
-            .chars()
-            .take_while(|c| c.is_whitespace())
-            .map(char::len_utf16)
-            .sum::<usize>();
+        let lead = leading_units(&own_text);
         let parts = vec![Piece {
             element: Owned::retained(element)?,
             start: places[at] as CFIndex - lead as CFIndex,
@@ -2627,10 +2924,8 @@ mod platform {
             return block;
         };
         let length = |of: AXUIElementRef| {
-            parameterized(area.0, "AXTextMarkerRangeForUIElement", of)
-                .filter(is_marker_range)
-                .and_then(|range| parameterized(area.0, "AXStringForTextMarkerRange", range.0))
-                .and_then(|value| string_from(value.0))
+            element_range(area.0, of)
+                .and_then(|range| marker_text(area.0, &range))
                 .map(|text| text.encode_utf16().count())
         };
         let Some(own) = length(element) else {
@@ -2811,10 +3106,9 @@ mod platform {
 
     /* Where an element's text starts and ends, as the page counts. */
     fn index_range(area: AXUIElementRef, element: AXUIElementRef) -> Option<(CFIndex, CFIndex)> {
-        let own = parameterized(area, "AXTextMarkerRangeForUIElement", element)
-            .filter(is_marker_range)?;
-        let start = Owned::new(unsafe { AXTextMarkerRangeCopyStartMarker(own.0) })?;
-        let end = Owned::new(unsafe { AXTextMarkerRangeCopyEndMarker(own.0) })?;
+        let own = element_range(area, element)?;
+        let start = start_marker(&own)?;
+        let end = end_marker(&own)?;
         Some((marker_index(area, start.0)?, marker_index(area, end.0)?))
     }
 
@@ -2902,9 +3196,8 @@ mod platform {
     /* A page's selection as text, the formulas in its lines part of
     them. */
     fn selected_on_page(area: AXUIElementRef, range: &Owned) -> Option<String> {
-        let text = parameterized(area, "AXStringForTextMarkerRange", range.0)
-            .and_then(|value| string_from(value.0))?;
-        let start = Owned::new(unsafe { AXTextMarkerRangeCopyStartMarker(range.0) })?;
+        let text = marker_text(area, &range)?;
+        let start = start_marker(&range)?;
         let taken_out = char::from_u32(u32::from(TAKEN_OUT))?;
         Some(with_formulas_in_line(area, start.0, text, 0..usize::MAX).replace(taken_out, ""))
     }
@@ -2915,17 +3208,13 @@ mod platform {
     fn in_block(element: AXUIElementRef, place: CFRange) -> Option<super::Around> {
         let area = web_area(element)?;
         let block = block_of(element)?;
-        let whole = parameterized(area.0, "AXTextMarkerRangeForUIElement", block.0)
-            .filter(is_marker_range)?;
-        let own = parameterized(area.0, "AXTextMarkerRangeForUIElement", element)
-            .filter(is_marker_range)?;
-        let text = parameterized(area.0, "AXStringForTextMarkerRange", whole.0)
-            .and_then(|value| string_from(value.0))?;
-        let from = Owned::new(unsafe { AXTextMarkerRangeCopyStartMarker(whole.0) })?;
-        let to = Owned::new(unsafe { AXTextMarkerRangeCopyStartMarker(own.0) })?;
+        let whole = element_range(area.0, block.0)?;
+        let own = element_range(area.0, element)?;
+        let text = marker_text(area.0, &whole)?;
+        let from = start_marker(&whole)?;
+        let to = start_marker(&own)?;
         let before = marker_range(area.0, &from, &to)
-            .and_then(|range| parameterized(area.0, "AXStringForTextMarkerRange", range.0))
-            .and_then(|value| string_from(value.0))?
+            .and_then(|range| marker_text(area.0, &range))?
             .encode_utf16()
             .count();
         let at = before + place.location as usize;
@@ -2993,7 +3282,7 @@ mod platform {
     names ends at a link or a bold word, measured in Chrome — else the
     paragraph the program names. */
     fn around_marker(element: AXUIElementRef, word: &Owned) -> Option<super::Around> {
-        let start = Owned::new(unsafe { AXTextMarkerRangeCopyStartMarker(word.0) })?;
+        let start = start_marker(&word)?;
         let area = web_area(element);
         let asked = area.as_ref().map_or(element, |area| area.0);
         let inside = inside_marker(asked, &start);
@@ -3008,35 +3297,50 @@ mod platform {
                 parameterized(element, "AXParagraphTextMarkerRangeForTextMarker", inside.0)
                     .filter(is_marker_range)
             })?;
-        let text = parameterized(asked, "AXStringForTextMarkerRange", whole.0)
-            .and_then(|value| string_from(value.0))?;
-        let from = Owned::new(unsafe { AXTextMarkerRangeCopyStartMarker(whole.0) })?;
+        let text = marker_text(asked, &whole)?;
+        let from = start_marker(&whole)?;
         let at = marker_range(asked, &from, &start)
-            .and_then(|range| parameterized(asked, "AXStringForTextMarkerRange", range.0))
-            .and_then(|value| string_from(value.0))
+            .and_then(|range| marker_text(asked, &range))
             .map_or(0, |before| before.encode_utf16().count());
-        let length = parameterized(asked, "AXStringForTextMarkerRange", word.0)
-            .and_then(|value| string_from(value.0))
-            .map_or(0, |word| word.encode_utf16().count());
+        let length = marker_text(asked, &word).map_or(0, |word| word.encode_utf16().count());
         let text = match &area {
             Some(area) if pdf_view(area.0) => viewed_lines_joined(&text),
-            Some(area) => with_formulas_in_line(area.0, from.0, text, kept(at, length)),
+            Some(area) => {
+                with_formulas_in_line(area.0, from.0, text, kept(at, length))
+                    + &page_after(area.0, &whole)
+            }
             None => text,
         };
         Some(near(&text, at, length))
+    }
+
+    /* The page's text after a block, as far as a word's surroundings
+    reach, so the window steps on past a paragraph's end. The page's own
+    string between two of its markers, every unit where the page counts it
+    and the next sentence lit up from there. Taken only where it starts on
+    a line of its own — a block ends no sentence else — and where the page
+    gives the block's end a place: Chrome answers 0 for every one. */
+    fn page_after(area: AXUIElementRef, whole: &Owned) -> String {
+        let after = || {
+            let end = end_marker(&whole)?;
+            let index = marker_index(area, end.0).filter(|index| *index > 0)?;
+            [AHEAD, AHEAD / 4, AHEAD / 16].iter().find_map(|reach| {
+                let to =
+                    parameterized(area, "AXTextMarkerForIndex", index_number(index + reach)?.0)?;
+                (marker_index(area, to.0)? > index).then_some(())?;
+                let range = marker_range(area, &end, &to)?;
+                marker_text(area, &range)
+            })
+        };
+        after()
+            .filter(|text| text.starts_with(['\n', '\r', '\u{2028}', '\u{2029}']))
+            .unwrap_or_default()
     }
 
     /* A selection short enough to be looked up as a word: one to three
     words. A longer one is a text of its own and takes nothing along. */
     fn looked_up(selected: &str) -> bool {
         (1..=3).contains(&selected.split_whitespace().count())
-    }
-
-    /* The text around a page's selection, which the page cuts the sentence
-    out of (sentence.js): the block it stands in, as for a force-clicked
-    word. */
-    fn around_page_selection(area: AXUIElementRef, range: &Owned) -> Option<super::Around> {
-        placed_page_selection(area, range).map(|(around, _)| around)
     }
 
     /* The text around a selection and where it stands in the program, so
@@ -3047,11 +3351,11 @@ mod platform {
     const LINE: f64 = 18.0;
 
     fn placed_page_selection(area: AXUIElementRef, range: &Owned) -> Option<Placed> {
-        let start = Owned::new(unsafe { AXTextMarkerRangeCopyStartMarker(range.0) })?;
+        let start = start_marker(&range)?;
         /* What holds the selection's start, and where that is the piece
         before it — the text it stands in then ends where the selection
         begins — what holds its end. */
-        let end = Owned::new(unsafe { AXTextMarkerRangeCopyEndMarker(range.0) })?;
+        let end = end_marker(&range)?;
         let (holder, around) = [inside_marker(area, &start), end]
             .iter()
             .find_map(|marker| {
@@ -3075,11 +3379,6 @@ mod platform {
         Some((around?, placed))
     }
 
-    /* The text near an element's selection. */
-    fn around_element_selection(element: AXUIElementRef, range: CFRange) -> Option<super::Around> {
-        placed_element_selection(element, range).map(|(around, _)| around)
-    }
-
     fn placed_element_selection(element: AXUIElementRef, range: CFRange) -> Option<Placed> {
         let first = CFRange {
             location: range.location,
@@ -3098,8 +3397,7 @@ mod platform {
     }
 
     fn near_element_selection(element: AXUIElementRef, range: CFRange) -> Option<super::Around> {
-        let length =
-            owned_attribute(element, "AXNumberOfCharacters").and_then(|value| number(&value));
+        let length = character_count(element);
         let start = (range.location - AROUND).max(0);
         let end = range.location + range.length + AHEAD;
         let end = length.map_or(end, |length| end.min(length));
@@ -3125,7 +3423,7 @@ mod platform {
     /* The text around the focused element's selection, for the shortcut:
     where the selection stands — a page's marker range, the element's own
     range, or the range in the piece of a PDF holding it — and from there
-    the same text a force click on it takes along. One to three words are
+    the same text a word read at a point takes along. One to three words are
     read in their sentence; after a longer selection the window steps on
     to the next one. */
     fn selection_around(element: AXUIElementRef) -> Option<Placed> {
@@ -3206,13 +3504,12 @@ mod platform {
             let Some(rect) = marker_box(element, &range) else {
                 continue;
             };
-            let text = parameterized(element, "AXStringForTextMarkerRange", range.0)
-                .and_then(|value| string_from(value.0));
+            let text = marker_text(element, &range);
             if let Some(word) = text.filter(|word| word.chars().any(char::is_alphanumeric)) {
                 let around = around_marker(element, &range);
                 let area = web_area(element);
                 let asked = area.as_ref().map_or(element, |area| area.0);
-                let start = Owned::new(unsafe { AXTextMarkerRangeCopyStartMarker(range.0) });
+                let start = start_marker(&range);
                 let placed = start
                     .and_then(|start| marker_index(asked, start.0))
                     .and_then(|index| anchor(asked, true, index, &around, rect.size.height));
@@ -3233,12 +3530,11 @@ mod platform {
         /* Chrome does not say a range's length: the word's own then. */
         let length = marker_length(element, word)
             .or_else(|| {
-                let text = parameterized(element, "AXStringForTextMarkerRange", word.0)
-                    .and_then(|value| string_from(value.0))?;
+                let text = marker_text(element, &word)?;
                 Some(text.encode_utf16().count() as CFIndex)
             })
             .filter(|length| (2..=40).contains(length))?;
-        let start = Owned::new(unsafe { AXTextMarkerRangeCopyStartMarker(word.0) })?;
+        let start = start_marker(&word)?;
         let mut markers = vec![start];
         let mut boxes = Vec::new();
         for _ in 0..length {
@@ -3291,8 +3587,7 @@ mod platform {
         }
         /* The text around the index, not all of it: a long document's value
         is the whole document. */
-        let length =
-            owned_attribute(element, "AXNumberOfCharacters").and_then(|value| number(&value));
+        let length = character_count(element);
         let (text, start) = match length {
             Some(length) if index < length => {
                 let start = (index - 200).max(0);
@@ -3363,14 +3658,7 @@ mod platform {
 
     /* The web area a page's element belongs to, if it belongs to one. */
     fn web_area(element: AXUIElementRef) -> Option<Owned> {
-        let mut current = Owned::retained(element)?;
-        for _ in 0..40 {
-            if text_attribute(current.0, "AXRole").as_deref() == Some("AXWebArea") {
-                return Some(current);
-            }
-            current = owned_attribute(current.0, "AXParent")?;
-        }
-        None
+        enclosing(element, "AXWebArea", 40)
     }
 
     fn marker_range(area: AXUIElementRef, from: &Owned, to: &Owned) -> Option<Owned> {
@@ -3391,28 +3679,48 @@ mod platform {
         number(&parameterized(area, "AXLengthForTextMarkerRange", range.0)?)
     }
 
+    /* The string a text marker range stands for. */
+    fn marker_text(area: AXUIElementRef, range: &Owned) -> Option<String> {
+        string_from(parameterized(area, "AXStringForTextMarkerRange", range.0)?.0)
+    }
+
+    /* The text marker range an element's text takes up in a page. */
+    fn element_range(area: AXUIElementRef, element: CFTypeRef) -> Option<Owned> {
+        parameterized(area, "AXTextMarkerRangeForUIElement", element).filter(is_marker_range)
+    }
+
+    fn start_marker(range: &Owned) -> Option<Owned> {
+        Owned::new(unsafe { AXTextMarkerRangeCopyStartMarker(range.0) })
+    }
+
+    fn end_marker(range: &Owned) -> Option<Owned> {
+        Owned::new(unsafe { AXTextMarkerRangeCopyEndMarker(range.0) })
+    }
+
+    fn character_count(element: AXUIElementRef) -> Option<CFIndex> {
+        number(&owned_attribute(element, "AXNumberOfCharacters")?)
+    }
+
     /* The boxes of a stretch of a page, one per line. Its one box would
     also take in the start of its first line and the end of its last, so it
     is walked a line at a time and each line's piece asked for its own
     box. */
     fn marker_lines(area: AXUIElementRef, stretch: &Owned) -> Option<Vec<CGRect>> {
         let total = marker_length(area, stretch).filter(|length| *length > 0)?;
-        let start = Owned::new(unsafe { AXTextMarkerRangeCopyStartMarker(stretch.0) })?;
-        let end = Owned::new(unsafe { AXTextMarkerRangeCopyEndMarker(stretch.0) })?;
+        let start = start_marker(&stretch)?;
+        let end = end_marker(&stretch)?;
         let mut at = Owned::retained(start.0)?;
         let mut boxes = Vec::new();
         for number in 0..400 {
             let line = parameterized(area, "AXLineTextMarkerRangeForTextMarker", at.0)
                 .filter(is_marker_range)?;
-            let line_end = Owned::new(unsafe { AXTextMarkerRangeCopyEndMarker(line.0) })?;
+            let line_end = end_marker(&line)?;
             let done = marker_range(area, &start, &line_end)
                 .and_then(|range| marker_length(area, &range))
                 .map_or(true, |length| length >= total);
             /* A later line from its own start: the marker after the end of
             the line before stands one character into it. */
-            let from = (number > 0)
-                .then(|| Owned::new(unsafe { AXTextMarkerRangeCopyStartMarker(line.0) }))
-                .flatten();
+            let from = (number > 0).then(|| start_marker(&line)).flatten();
             let piece = marker_range(
                 area,
                 from.as_ref().unwrap_or(&at),
@@ -3427,25 +3735,6 @@ mod platform {
             at = parameterized(area, "AXNextTextMarkerForTextMarker", line_end.0)?;
         }
         Some(boxes)
-    }
-
-    /* A page's selection, where the point is inside it, and its box on each
-    line. */
-    fn selection_in_page(area: AXUIElementRef, point: CGPoint) -> Option<Found> {
-        let selected =
-            owned_attribute(area, "AXSelectedTextMarkerRange").filter(is_marker_range)?;
-        if marker_box(area, &selected).is_some_and(|rect| !holds(rect, point)) {
-            return None;
-        }
-        let boxes = marker_lines(area, &selected)?;
-        if !boxes.iter().any(|rect| holds(*rect, point)) {
-            return None;
-        }
-        let text = selected_on_page(area, &selected)?;
-        let around = looked_up(&text)
-            .then(|| around_page_selection(area, &selected))
-            .flatten();
-        Some((text, boxes, around, None))
     }
 
     fn index_number(index: CFIndex) -> Option<Owned> {
@@ -3558,51 +3847,19 @@ mod platform {
         lines
     }
 
-    /* An element's own selection, where it holds the character that was
-    clicked, and its boxes; a line is as tall as the clicked word. */
-    fn selection_in_element(
-        element: AXUIElementRef,
-        index: CFIndex,
-        word: CGRect,
-    ) -> Option<Found> {
-        let range: CFRange = ax_value(
-            &owned_attribute(element, "AXSelectedTextRange")?,
-            AX_VALUE_RANGE,
-        )?;
-        if range.length <= 0 || index < range.location || index >= range.location + range.length {
-            return None;
-        }
-        let text = text_attribute(element, "AXSelectedText").or_else(|| {
-            ax_range(range)
-                .and_then(|range| parameterized(element, "AXStringForRange", range.0))
-                .and_then(|value| string_from(value.0))
-        })?;
-        let around = looked_up(&text)
-            .then(|| around_element_selection(element, range))
-            .flatten();
-        Some((
-            text,
-            range_lines(element, range, word.size.height),
-            around,
-            None,
-        ))
-    }
-
     /* Where a piece of a page's text starts in the page. */
     fn element_index(area: AXUIElementRef, element: AXUIElementRef) -> Option<CFIndex> {
-        let own = parameterized(area, "AXTextMarkerRangeForUIElement", element)
-            .filter(is_marker_range)?;
-        let start = Owned::new(unsafe { AXTextMarkerRangeCopyStartMarker(own.0) })?;
+        let own = element_range(area, element)?;
+        let start = start_marker(&own)?;
         marker_index(area, start.0)
     }
 
-    /* The word under the point, or the element's selection where the point
-    is in it — never that where only words are wanted. */
-    fn word_at(element: AXUIElementRef, point: CGPoint, words_only: bool) -> Option<Found> {
+    /* The word under the point. */
+    fn word_at(element: AXUIElementRef, point: CGPoint) -> Option<Found> {
         if let Some(found) = word_by_marker(element, point) {
             return Some(found);
         }
-        let (word, index, rect, place, around) =
+        let (word, _, rect, place, around) =
             word_by_index(element, point).or_else(|| word_by_boxes(element, point))?;
         let line = rect.size.height;
         let (around, placed) = match in_block(element, place) {
@@ -3643,10 +3900,7 @@ mod platform {
                 }
             },
         };
-        let selected = (!words_only)
-            .then(|| selection_in_element(element, index, rect))
-            .flatten();
-        Some(selected.unwrap_or((word, vec![rect], around, placed)))
+        Some((word, vec![rect], around, placed))
     }
 
     fn frame(element: AXUIElementRef) -> Option<CGRect> {
@@ -3682,9 +3936,8 @@ mod platform {
         skip: CFTypeRef,
         depth: usize,
         budget: &mut usize,
-        words_only: bool,
     ) -> Option<Found> {
-        if let Some(word) = word_at(element, point, words_only) {
+        if let Some(word) = word_at(element, point) {
             return Some(word);
         }
         if depth == 0 {
@@ -3693,16 +3946,7 @@ mod platform {
         children_at(element, point, budget)
             .iter()
             .filter(|child| skip.is_null() || unsafe { CFEqual(child.0, skip) } == 0)
-            .find_map(|child| {
-                word_under(
-                    child.0,
-                    point,
-                    std::ptr::null(),
-                    depth - 1,
-                    budget,
-                    words_only,
-                )
-            })
+            .find_map(|child| word_under(child.0, point, std::ptr::null(), depth - 1, budget))
     }
 
     /* Chrome answers the question for a point from what it last worked out,
@@ -3713,19 +3957,13 @@ mod platform {
     answered and then from each element above it. The budget caps how many
     children are looked at, so a page of a thousand paragraphs cannot hold
     a click up. */
-    fn text_at(element: AXUIElementRef, point: CGPoint, words_only: bool) -> Option<Found> {
-        let selected = (!words_only)
-            .then(|| web_area(element).and_then(|area| selection_in_page(area.0, point)))
-            .flatten();
-        if selected.is_some() {
-            return selected;
-        }
+    fn text_at(element: AXUIElementRef, point: CGPoint) -> Option<Found> {
         let mut budget = 400;
         let mut current = Owned::retained(element)?;
         let mut searched: Option<Owned> = None;
         for _ in 0..4 {
             let skip = searched.as_ref().map_or(std::ptr::null(), |child| child.0);
-            if let Some(word) = word_under(current.0, point, skip, 8, &mut budget, words_only) {
+            if let Some(word) = word_under(current.0, point, skip, 8, &mut budget) {
                 return Some(word);
             }
             if text_attribute(current.0, "AXRole").as_deref() == Some("AXWebArea") {
@@ -3772,53 +4010,6 @@ mod platform {
         true
     }
 
-    /* What is under a point: a force click's word or selection, or with
-    `words_only` the word alone, and where its surroundings stand. */
-    fn read_at(
-        point: CGPoint,
-        route: &str,
-        words_only: bool,
-    ) -> Option<(Selection, Vec<super::Mark>, Option<Anchor>)> {
-        let system = Owned::new(unsafe { AXUIElementCreateSystemWide() })?;
-        /* Asked on the system-wide element, the wait holds for every
-        element: a program that hangs must not hold the next click up. */
-        unsafe { AXUIElementSetMessagingTimeout(system.0, 0.5) };
-        let element = element_at(&system, point)?;
-        let pid = pid_of(element.0);
-        if pid <= 0 || pid == std::process::id() as i32 {
-            return None;
-        }
-        let found = |(text, boxes, context, placed): Found| {
-            let marks = marks_of(&boxes);
-            let selection = Selection {
-                text,
-                source: pid,
-                route: route.into(),
-                context,
-            };
-            (selection, marks, placed)
-        };
-        if let Some(text) = text_at(element.0, point, words_only) {
-            return Some(found(text));
-        }
-        if !wake(pid) {
-            return None;
-        }
-        /* Measured in the built app: a second was not enough for Chrome or
-        Word, and the first click in them came to nothing. */
-        for _ in 0..10 {
-            std::thread::sleep(Duration::from_millis(250));
-            let element = element_at(&system, point)?;
-            if pid_of(element.0) != pid {
-                return None;
-            }
-            if let Some(text) = text_at(element.0, point, words_only) {
-                return Some(found(text));
-            }
-        }
-        None
-    }
-
     fn marks_of(boxes: &[CGRect]) -> Vec<super::Mark> {
         boxes
             .iter()
@@ -3862,39 +4053,10 @@ mod platform {
         if pid_of(element.0) == std::process::id() as i32 {
             return None;
         }
-        let (_, _, around, _) = text_at(element.0, point, true)?;
+        let (_, _, around, _) = text_at(element.0, point)?;
         let around = around?;
         let at = super::selection_near(&around.text, around.at, selected)?;
         Some(super::Around { at, ..around })
-    }
-
-    /* The word under the pointer, for its shortcut, with its boxes; or,
-    for the sentence's, the word and the text around it, the sentence's
-    boxes asked for once the window has cut it out (sentence_marks).
-    Nothing where there is no text under the pointer, or no permission. */
-    pub fn read_under_pointer(sentence: bool) -> Option<(Selection, Vec<super::Mark>)> {
-        if !trusted() {
-            return None;
-        }
-        under(pointer()?, sentence)
-    }
-
-    /* The same at a point: the pointer's for the shortcuts, the click's
-    for a force click that reads the sentence. */
-    fn under(point: CGPoint, sentence: bool) -> Option<(Selection, Vec<super::Mark>)> {
-        let route = if sentence {
-            "pointer-sentence"
-        } else {
-            "pointer-word"
-        };
-        let (selection, marks, placed) = read_at(point, route, true)?;
-        /* Kept for the word too, as on Windows. */
-        *LAST_ANCHOR.lock().unwrap() = placed;
-        if !sentence {
-            return Some((selection, marks));
-        }
-        selection.context.as_ref()?;
-        Some((selection, Vec::new()))
     }
 
     /* The boxes of a stretch of the text handed to the window, by the
@@ -3995,7 +4157,7 @@ mod platform {
     }
 
     /* The boxes of the stretch [start, end) of the text around the last
-    word or sentence read under the pointer, in the units a JavaScript
+    selection read, in the units a JavaScript
     string counts. */
     pub fn sentence_marks(start: usize, end: usize) -> Vec<super::Mark> {
         /* Not taken out: the window steps on to the sentences after it. */
@@ -4036,11 +4198,33 @@ mod platform {
                 index_number(index)
                     .and_then(|at| parameterized(anchor.holder.0, "AXTextMarkerForIndex", at.0))
             };
-            let lines = marker(from)
+            /* A sentence at a block's start: its first index is also the
+            end of the block before it, and a stretch from there has both
+            blocks' box (measured, Safari). The marker before its second
+            character is the block's own start. */
+            let first = marker(from + 1)
+                .and_then(|second| {
+                    parameterized(
+                        anchor.holder.0,
+                        "AXPreviousTextMarkerForTextMarker",
+                        second.0,
+                    )
+                })
+                .or_else(|| marker(from));
+            let lines = first
                 .zip(marker(to))
                 .and_then(|(from, to)| marker_range(anchor.holder.0, &from, &to))
                 .and_then(|stretch| marker_lines(anchor.holder.0, &stretch))
                 .unwrap_or_default();
+            /* The caret's sliver a block's start adds beside its first line. */
+            let lines: Vec<CGRect> = if lines.len() > 1 {
+                lines
+                    .into_iter()
+                    .filter(|rect| rect.size.width > 2.0)
+                    .collect()
+            } else {
+                lines
+            };
             /* Chrome hands out a marker for an index that belongs to the
             page as a whole, and a stretch between two such has the page's
             box (measured), so there its pieces are asked one by one. */
@@ -4068,166 +4252,31 @@ mod platform {
         marks_of(&boxes)
     }
 
-    /* The event tap, as an address so it can sit in a static; 0 until made. */
-    static TAP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    static LISTENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    /* Whether the click holding the pressure has been heard: a force click
-    is the second stage, reported once until the stage is back at 0. */
-    static HEARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    /* Whether a force click reads the sentence under it, as the sentence's
-    shortcut does, and not the word. */
-    static SENTENCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    static ON_FORCE_CLICK: std::sync::Mutex<Option<super::ForceClick>> =
-        std::sync::Mutex::new(None);
-
-    /* The stage of a pressure event, through AppKit, which is the one that
-    can say it; nothing for any other event. */
-    fn pressure_stage(event: *const c_void) -> Option<i64> {
-        let send = objc_msgSend as *const ();
-        let wrap: extern "C" fn(*mut c_void, *const c_void, *const c_void) -> *mut c_void =
-            unsafe { std::mem::transmute(send) };
-        let unsigned: extern "C" fn(*mut c_void, *const c_void) -> u64 =
-            unsafe { std::mem::transmute(send) };
-        let signed: extern "C" fn(*mut c_void, *const c_void) -> i64 =
-            unsafe { std::mem::transmute(send) };
-        unsafe {
-            let pool = objc_autoreleasePoolPush();
-            let class = objc_getClass(c"NSEvent".as_ptr());
-            let mut stage = None;
-            if !class.is_null() {
-                let ns = wrap(
-                    class,
-                    sel_registerName(c"eventWithCGEvent:".as_ptr()),
-                    event,
-                );
-                if !ns.is_null()
-                    && unsigned(ns, sel_registerName(c"type".as_ptr())) == PRESSURE as u64
-                {
-                    stage = Some(signed(ns, sel_registerName(c"stage".as_ptr())));
-                }
-            }
-            objc_autoreleasePoolPop(pool);
-            stage
-        }
-    }
-
-    extern "C" fn on_tap_event(
-        _proxy: *const c_void,
-        kind: u32,
-        event: *const c_void,
-        _user: *mut c_void,
-    ) -> *const c_void {
-        /* The system switches a tap off that was slow to answer, or while
-        secure input is on; it is switched back on while wanted. */
-        if kind == TAP_DISABLED_BY_TIMEOUT || kind == TAP_DISABLED_BY_INPUT {
-            let tap = TAP.load(Ordering::Relaxed);
-            if tap != 0 && LISTENING.load(Ordering::Relaxed) {
-                unsafe { CGEventTapEnable(tap as CFTypeRef, true) };
-            }
-            return event;
-        }
-        if event.is_null() || !LISTENING.load(Ordering::Relaxed) {
-            return event;
-        }
-        /* Pressure arrives among the trackpad's gesture events, and between
-        two of its own there are gesture events that are no pressure at
-        all. Read as stage 0, they made one held force click into dozens,
-        and the window drew the same word over and over. So only pressure
-        counts, and a force click is heard once — again only after the
-        finger has let go entirely. */
-        let Some(stage) = pressure_stage(event) else {
-            return event;
-        };
-        if stage == 0 {
-            HEARD.store(false, Ordering::Relaxed);
-            return event;
-        }
-        if stage >= 2 && !HEARD.swap(true, Ordering::Relaxed) {
-            let point = unsafe { CGEventGetLocation(event) };
-            /* Off the tap's thread: the tap is switched off by the system
-            when it answers slowly, and reading takes a while. */
-            let sentence = SENTENCE.load(Ordering::Relaxed);
-            std::thread::spawn(move || {
-                let found = if sentence {
-                    under(point, true)
-                } else {
-                    read_at(point, "force-click", false)
-                        .map(|(selection, marks, _)| (selection, marks))
-                };
-                let Some((selection, marks)) = found else {
-                    return;
-                };
-                let act = ON_FORCE_CLICK.lock().unwrap().clone();
-                if let Some(act) = act {
-                    act(selection, marks);
-                }
-            });
-        }
-        event
-    }
-
-    /* The tap, made once on a thread of its own that runs its loop for the
-    life of the app. */
-    fn make_tap() -> bool {
-        if TAP.load(Ordering::Relaxed) != 0 {
-            return true;
-        }
-        let (tell, made) = std::sync::mpsc::channel();
-        std::thread::spawn(move || unsafe {
-            const SESSION: u32 = 1;
-            const HEAD: u32 = 0;
-            const LISTEN_ONLY: u32 = 1;
-            let tap = CGEventTapCreate(
-                SESSION,
-                HEAD,
-                LISTEN_ONLY,
-                LISTENED,
-                on_tap_event,
-                std::ptr::null_mut(),
-            );
-            if tap.is_null() {
-                let _ = tell.send(false);
-                return;
-            }
-            let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0);
-            if source.is_null() {
-                CFRelease(tap);
-                let _ = tell.send(false);
-                return;
-            }
-            CFRunLoopAddSource(CFRunLoopGetCurrent(), source, kCFRunLoopCommonModes);
-            CGEventTapEnable(tap, true);
-            TAP.store(tap as usize, Ordering::Relaxed);
-            let _ = tell.send(true);
-            CFRunLoopRun();
-        });
-        made.recv().unwrap_or(false)
-    }
-
-    /* Listening switched on or off, and what a click reads. Answers whether
-    a force click will now be heard: not before the permission is there,
-    which the window asks about again whenever the permission changes. */
-    pub fn watch_force_click(on: bool, sentence: bool, act: super::ForceClick) -> bool {
-        *ON_FORCE_CLICK.lock().unwrap() = Some(act);
-        SENTENCE.store(sentence, Ordering::Relaxed);
-        LISTENING.store(on, Ordering::Relaxed);
-        let tap = TAP.load(Ordering::Relaxed);
-        if !on {
-            if tap != 0 {
-                unsafe { CGEventTapEnable(tap as CFTypeRef, false) };
-            }
-            return false;
-        }
-        if !trusted() || !make_tap() {
-            return false;
-        }
-        unsafe { CGEventTapEnable(TAP.load(Ordering::Relaxed) as CFTypeRef, true) };
-        true
-    }
-
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        fn private_board() -> Id {
+            ask(class(c"NSPasteboard"), c"pasteboardWithUniqueName")
+        }
+
+        fn clear(board: Id) {
+            ask(board, c"clearContents");
+        }
+
+        /* Items written to a board, each as its types and their bytes. */
+        fn fill(board: Id, items: &[&[(&str, &[u8])]]) {
+            let mut made = Vec::new();
+            for item in items {
+                let fresh = ask(ask(class(c"NSPasteboardItem"), c"alloc"), c"init");
+                for (name, bytes) in *item {
+                    let name = CString::new(*name).unwrap();
+                    set_data(fresh, data_of(bytes), string_of(&name));
+                }
+                made.push(fresh);
+            }
+            ask_with(board, c"writeObjects:", array_of(&made));
+        }
 
         /* A selection is taken from the text under the pointer only where
         it stands at the pointer: the nearer of two, none far away. */
@@ -4463,10 +4512,152 @@ mod platform {
             assert!(!holds(word, CGPoint { x: 42.0, y: 26.0 }));
             assert!(!holds(word, CGPoint { x: 25.0, y: 34.0 }));
         }
+
+        /* An image, a file and a text on the clipboard come back as they
+        were after the bracket the copy route and Insert put around it.
+        Tried on a board of its own: the reader's is never touched. */
+        #[test]
+        fn the_clipboard_comes_back_whole() {
+            let board = private_board();
+            let png: Vec<u8> = (0..=255u8).cycle().take(5000).collect();
+            fill(
+                board,
+                &[
+                    &[("public.png", &png), ("public.utf8-plain-text", b"caption")],
+                    &[("public.file-url", b"file:///tmp/a.txt")],
+                ],
+            );
+            let saved = Saved::take_from(board);
+            clear(board);
+            fill(board, &[&[("public.utf8-plain-text", b"the selection")]]);
+            saved.put_back_to(board);
+            let again = Saved::take_from(board);
+            assert_eq!(again.items, saved.items);
+            assert_eq!(again.items.len(), 2);
+            assert!(again.items.iter().any(|item| item
+                .iter()
+                .any(|(ty, bytes)| ty == "public.png" && *bytes == png)));
+        }
+
+        /* A clipboard that held nothing is nothing again. */
+        #[test]
+        fn an_empty_clipboard_is_empty_again() {
+            let board = private_board();
+            let saved = Saved::take_from(board);
+            assert!(saved.items.is_empty());
+            fill(board, &[&[("public.utf8-plain-text", b"the selection")]]);
+            saved.put_back_to(board);
+            assert!(Saved::take_from(board).items.is_empty());
+        }
+    }
+}
+
+/* The argument under which the app runs only to answer "is Accessibility
+permitted?" with its exit code and nothing else, before anything is built. */
+pub const PROBE_ARG: &str = "--accessibility-probe";
+
+fn probe_asked(args: impl IntoIterator<Item = String>) -> bool {
+    args.into_iter().any(|arg| arg == PROBE_ARG)
+}
+
+/* First thing in `run`: the copy started to be asked answers and ends. */
+pub fn answer_probe_and_exit() {
+    #[cfg(target_os = "macos")]
+    if probe_asked(std::env::args()) {
+        std::process::exit(if platform::trusted_here() { 0 } else { 1 });
     }
 }
 
 pub use platform::{
-    copy, note_clipboard, open_settings, read, read_from_menu, read_under_pointer, request,
-    sentence_marks, trusted, use_permission, watch_force_click, watch_front, write,
+    copy, note_clipboard, open_settings, request, sentence_marks, trusted, use_permission,
+    watch_front,
 };
+
+/* One reading or writing at a time. Both borrow the clipboard — emptied,
+copied into, put back — so a shortcut pressed twice quickly would have the
+second reading save the first one's emptied clipboard as the reader's own and
+put that back, and the reader's clipboard would be gone. The second press
+waits and then reads the selection again, which is still there. */
+static BUSY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn one_at_a_time<T>(work: impl FnOnce() -> T) -> T {
+    let _turn = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    work()
+}
+
+pub fn read() -> Result<Selection, String> {
+    one_at_a_time(platform::read)
+}
+
+pub fn read_from_menu() -> Result<Selection, String> {
+    one_at_a_time(platform::read_from_menu)
+}
+
+pub fn write(source: i32, text: &str) -> Result<(), String> {
+    one_at_a_time(|| platform::write(source, text))
+}
+
+#[cfg(test)]
+mod serial_tests {
+    use super::{names_a_terminal, one_at_a_time, put_aside_format};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /* No Ctrl+C is sent into a terminal, where it would interrupt. */
+    #[test]
+    fn terminals_are_told_by_their_window_class() {
+        assert!(names_a_terminal("CASCADIA_HOSTING_WINDOW_CLASS"));
+        assert!(names_a_terminal("ConsoleWindowClass"));
+        assert!(!names_a_terminal("Notepad"));
+    }
+
+    /* Formats whose handle is memory are copied; the ones that name a
+    drawing object, a palette or something only its owner shows are not. */
+    #[test]
+    fn only_formats_held_in_memory_are_put_aside() {
+        assert!(put_aside_format(1)); // CF_TEXT
+        assert!(put_aside_format(13)); // CF_UNICODETEXT
+        assert!(put_aside_format(8)); // CF_DIB
+        assert!(put_aside_format(17)); // CF_DIBV5
+        assert!(put_aside_format(15)); // CF_HDROP, the files of an Explorer copy
+        assert!(put_aside_format(0xC0A1)); // a registered format ("PNG")
+        for format in [2, 3, 9, 14, 0x80, 0x82, 0x8E, 0x200, 0x2FF, 0x300, 0x3FF] {
+            assert!(!put_aside_format(format), "{format}");
+        }
+    }
+
+    /* Two presses of the shortcut never run their clipboard steps
+    together. */
+    #[test]
+    fn readings_do_not_overlap() {
+        static INSIDE: AtomicUsize = AtomicUsize::new(0);
+        static MOST: AtomicUsize = AtomicUsize::new(0);
+        let threads: Vec<_> = (0..6)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    one_at_a_time(|| {
+                        let now = INSIDE.fetch_add(1, Ordering::SeqCst) + 1;
+                        MOST.fetch_max(now, Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        INSIDE.fetch_sub(1, Ordering::SeqCst);
+                    })
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        assert_eq!(MOST.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[cfg(test)]
+mod probe_tests {
+    use super::*;
+
+    #[test]
+    fn the_probe_is_asked_for_by_its_argument_only() {
+        assert!(probe_asked(["Triglosa".into(), PROBE_ARG.into()]));
+        assert!(!probe_asked(["Triglosa".into(), "--quiet".into()]));
+        assert!(!probe_asked(Vec::new()));
+    }
+}

@@ -14,13 +14,15 @@ import {
   offersCard,
   explanationsAvailable,
   levelFor,
+  learnedLanguages,
+  readerLanguages,
+  cardLanguages,
   normalizeSettings,
-  readerLanguage,
   showsSection,
 } from "../../src/settings.js";
 import { DEFAULT_HOTKEY, hotkeyFrom, hotkeyLabel, isHotkey } from "../../src/hotkey.js";
 import { keyHint } from "../../src/platform/keychain.js";
-import { phoneSettings } from "../../src/settings.js";
+import { changedOnto, phoneSettings } from "../../src/settings.js";
 
 test("a fresh install starts on two languages and nothing else", () => {
   const s = normalizeSettings(undefined);
@@ -28,7 +30,7 @@ test("a fresh install starts on two languages and nothing else", () => {
   assert.strictEqual(s.endpoint, "");
   assert.deepStrictEqual(s.levels, {}, "no level until someone sets one");
   assert.strictEqual(s.show.verbs, "foreign", "not for the reader's own language");
-  assert.strictEqual(s.cards.mode, "learned", "a card for every language being learned, and only for those");
+  assert.ok(!("mode" in s.cards), "a card is offered for every foreign word, with no setting");
   assert.strictEqual(s.cards.anki.enabled, false, "the export is a separate decision");
   assert.strictEqual(s.cards.anki.sync, false, "Anki's login window with every card for whoever has no AnkiWeb");
 });
@@ -37,7 +39,6 @@ test("a settings file that was edited by hand cannot break the app", () => {
   const s = normalizeSettings({ languages: "de", endpoint: 7, cards: "yes", unknown: 1 });
   assert.deepStrictEqual(s.languages, DEFAULTS.languages);
   assert.strictEqual(s.endpoint, "");
-  assert.strictEqual(s.cards.mode, "learned");
   assert.strictEqual(s.cards.anki.enabled, false);
   assert.ok(!("unknown" in s), "unknown keys are dropped");
 });
@@ -100,7 +101,7 @@ test("switched on is not the same as set up", () => {
   assert.strictEqual(ankiConfigured(on, "es"), false, "no field for the word yet");
   const set = { ...on, cards: { anki: { enabled: true, decks: { es: { deck: "Vokabeln", noteType: "Basic", fields: { term: "Front", meaning: "Back" } } } } } };
   assert.strictEqual(ankiConfigured(set, "es"), true);
-  assert.strictEqual(ankiConfigured({ ...set, cards: { ...set.cards, mode: "foreign" } }, "it"), false, "no other language takes the one deck");
+  assert.strictEqual(ankiConfigured(set, "it"), false, "no other language takes the one deck");
   assert.strictEqual(ankiConfigured({ ...set, cards: { anki: { ...set.cards.anki, enabled: false } } }, "es"), false);
 });
 
@@ -110,15 +111,11 @@ test("switched on is not the same as set up", () => {
    used for languages, and one taken over would file a card unasked. */
 test("each language a card is offered for has a deck of its own", () => {
   const three = { languages: ["de", "es", "fr"] };
-  assert.deepStrictEqual(ankiTargets(three), ["es", "fr"], "the default: both languages being learned");
-  assert.deepStrictEqual(ankiTargets({ ...three, cards: { mode: "foreign" } }), ["es", "fr"]);
-  assert.deepStrictEqual(ankiTargets({ ...three, cards: { mode: "second" } }), ["es"]);
-  assert.deepStrictEqual(ankiTargets({ ...three, cards: { mode: "third" } }), ["fr"]);
-  assert.deepStrictEqual(ankiTargets({ ...three, cards: { mode: "never" } }), []);
+  assert.deepStrictEqual(ankiTargets(three), ["es", "fr"], "both languages being learned");
 
   const spanish = { deck: "Spanisch", noteType: "Basic", fields: { term: "Front", meaning: "Back", note: "" } };
   const french = { deck: "Französisch", noteType: "Vokabel", fields: { term: "Französisch", meaning: "Deutsch", note: "" } };
-  const one = { ...three, cards: { mode: "foreign", anki: { enabled: true, decks: { es: spanish } } } };
+  const one = { ...three, cards: { anki: { enabled: true, decks: { es: spanish } } } };
   assert.deepStrictEqual(ankiTarget(one, "es"), spanish);
   assert.strictEqual(ankiTarget(one, "fr").deck, "", "French has none until it is given one");
   assert.strictEqual(ankiTarget(one, "it").deck, "");
@@ -127,16 +124,14 @@ test("each language a card is offered for has a deck of its own", () => {
   assert.deepStrictEqual(ankiTarget({ ...two, languages: ["de", "fr", "es"] }, "fr"), french, "a reordered list keeps its decks");
 });
 
-/* Under "foreign" a card is made in any language, and the reader adds a deck
+/* A card is made in any language, and the reader adds a deck
    for the ones they want in Anki — in the settings, or from the card's
    "choose a deck", which puts the language among them. */
 test("a language without a place in the list is added with a deck of its own", () => {
   const italian = { deck: "Italienisch", noteType: "Basic", fields: { term: "Front", meaning: "Back", note: "" } };
-  const wide = { languages: ["de", "es", "fr"], cards: { mode: "foreign", anki: { enabled: true, decks: { it: italian } } } };
+  const wide = { languages: ["de", "es", "fr"], cards: { anki: { enabled: true, decks: { it: italian } } } };
   assert.deepStrictEqual(ankiTargets(wide), ["es", "fr", "it"]);
   assert.deepStrictEqual(ankiTarget(wide, "it"), italian);
-  assert.deepStrictEqual(ankiTargets({ ...wide, cards: { ...wide.cards, mode: "learned" } }), ["es", "fr"],
-    "only where cards are made in it");
 
   const added = withAnkiTarget(wide, "pt");
   assert.deepStrictEqual(ankiTargets(added), ["es", "fr", "it", "pt"]);
@@ -156,47 +151,19 @@ test("syncing after a card is kept only where it was switched on", () => {
   assert.strictEqual(normalizeSettings({ cards: { anki: { sync: "yes" } } }).cards.anki.sync, false);
 });
 
-/* Named by their place in the reader's list: the second language is usually
-   the one being worked at, the third often read rather than learned. */
-test("a card is offered for the languages the reader named", () => {
+/* Every language but the reader's own, a text in one they never set
+   included: no setting decides it (author 2026-11-28). */
+test("a card is offered for every word not in the reader's own language", () => {
   const three = { languages: ["de", "es", "en"] };
-  const forMode = (mode, code) => offersCard({ ...three, cards: { mode } }, code);
-
-  assert.strictEqual(forMode("both", "de"), false, "never the reader's own");
-  assert.strictEqual(forMode("both", "es"), true);
-  assert.strictEqual(forMode("both", "en"), true);
-  assert.strictEqual(forMode("second", "es"), true);
-  assert.strictEqual(forMode("second", "en"), false);
-  assert.strictEqual(forMode("third", "es"), false);
-  assert.strictEqual(forMode("third", "en"), true);
-  assert.strictEqual(forMode("learned", "es"), true);
-  assert.strictEqual(forMode("learned", "en"), true);
-  assert.strictEqual(forMode("learned", "de"), false);
-  for (const code of ["de", "es", "en"]) assert.strictEqual(forMode("never", code), false);
+  assert.strictEqual(offersCard(three, "de"), false, "never the reader's own");
+  for (const code of ["es", "en", "fr", "nl"]) assert.strictEqual(offersCard(three, code), true, code);
+  assert.strictEqual(offersCard(three, ""), false, "nor a language nobody could name");
+  /* An older file's answer, "never" included, decides nothing any more. */
+  assert.strictEqual(offersCard({ ...three, cards: { mode: "never" } }, "es"), true);
+  assert.ok(!("mode" in normalizeSettings({ ...three, cards: { mode: "second" } }).cards));
 });
 
-/* A text in a language the reader never configured takes a panel of its own,
-   and has no place in the list to be ruled out by. Under "both" they want a
-   card for everything foreign; a narrower answer names which of their own
-   languages, and this is not one of them. */
-test("a language with no place in the list follows the widest answer only", () => {
-  const three = { languages: ["de", "es", "en"] };
-  assert.strictEqual(offersCard({ ...three, cards: { mode: "foreign" } }, "fr"), true);
-  assert.strictEqual(offersCard({ ...three, cards: { mode: "second" } }, "fr"), false);
-  assert.strictEqual(offersCard({ ...three, cards: { mode: "learned" } }, "fr"), false);
-});
 
-test("an older file that said yes or no keeps its answer", () => {
-  assert.strictEqual(normalizeSettings({ cards: { enabled: true } }).cards.mode, "foreign");
-  assert.strictEqual(normalizeSettings({ cards: { mode: "both" } }).cards.mode, "foreign", "both was every foreign language");
-  assert.strictEqual(normalizeSettings({ cards: { enabled: false } }).cards.mode, "never");
-});
-
-test("a card is improved by the model unless that was switched off", () => {
-  assert.strictEqual(normalizeSettings({}).cards.improve, true);
-  assert.strictEqual(normalizeSettings({ cards: { improve: false } }).cards.improve, false);
-  assert.strictEqual(normalizeSettings({ cards: { improve: "no" } }).cards.improve, true, "only a plain no is a no");
-});
 
 test("a settings file that only ever named Anki keeps its deck", () => {
   /* The note type and the mapping were not questions that file could answer;
@@ -226,7 +193,7 @@ test("the one deck of an older file goes to the language it names", () => {
 test("the one deck of an older file is the first learned language's", () => {
   const older = {
     languages: ["de", "es", "fr"],
-    cards: { mode: "foreign", anki: { enabled: true, deck: "Vokabeln", noteType: "Basic", fields: { term: "Front", meaning: "Back", note: "" } } },
+    cards: { anki: { enabled: true, deck: "Vokabeln", noteType: "Basic", fields: { term: "Front", meaning: "Back", note: "" } } },
   };
   const s = normalizeSettings(older);
   assert.deepStrictEqual(Object.keys(s.cards.anki.decks), ["es"]);
@@ -238,11 +205,6 @@ test("the one deck of an older file is the first learned language's", () => {
 test("without an endpoint the explanations are locked, not broken", () => {
   assert.strictEqual(explanationsAvailable({}), false);
   assert.strictEqual(explanationsAvailable({ endpoint: "http://127.0.0.1:1234/v1" }), true);
-});
-
-test("the reader's language is the first one", () => {
-  assert.strictEqual(readerLanguage({ languages: ["de", "es"] }), "de");
-  assert.strictEqual(readerLanguage({}), "en");
 });
 
 /* The key is the one thing the user configures that must not travel with the
@@ -361,28 +323,32 @@ test("never shows nothing, and no answer shows the reader's own language", () =>
   assert.strictEqual(showsSection(off, "terms", "de"), false);
 });
 
-test("a section follows the reader's list by place", () => {
-  const three = { languages: ["de", "es", "en"] };
-  const at = (mode, code) => showsSection(normalizeSettings({ ...three, show: { verbs: mode } }), "verbs", code);
-  assert.strictEqual(at("second", "es"), true);
-  assert.strictEqual(at("second", "en"), false);
-  assert.strictEqual(at("third", "en"), true);
-  assert.strictEqual(at("third", "es"), false);
-  assert.strictEqual(at("second", "fr"), false, "a language with no place is named only by the widest answer");
+test("a section follows the languages the reader learns, further ones included", () => {
+  const four = { languages: ["de", "es", "en"], moreLanguages: ["it"] };
+  const at = (mode, code) => showsSection(normalizeSettings({ ...four, show: { verbs: mode } }), "verbs", code);
+  for (const code of ["es", "en", "it"]) assert.strictEqual(at("learned", code), true, code);
+  assert.strictEqual(at("learned", "de"), false);
+  assert.strictEqual(at("learned", "fr"), false, "a language not learned is named only by the widest answer");
   assert.strictEqual(at("foreign", "fr"), true);
+  /* An older file's places name the languages learned. */
+  assert.strictEqual(normalizeSettings({ ...four, show: { verbs: "second", terms: "third" } }).show.verbs, "learned");
+  assert.strictEqual(normalizeSettings({ ...four, show: { terms: "third" } }).show.terms, "learned");
 });
 
-test("an older always becomes every language, the reader's own included", () => {
-  assert.strictEqual(normalizeSettings({ show: { verbs: "always" } }).show.verbs, "all");
+test("an older always becomes every language for the terms, every foreign one for the verbs", () => {
+  assert.strictEqual(normalizeSettings({ show: { terms: "always" } }).show.terms, "all");
+  assert.strictEqual(normalizeSettings({ show: { verbs: "always" } }).show.verbs, "foreign");
+  assert.strictEqual(normalizeSettings({ show: { verbs: "all" } }).show.verbs, "foreign", "no verb table of the reader's own");
 });
 
-test("all includes the reader's own language, and only the terms reach a language with no pack", () => {
+test("all includes the reader's own language for the terms, and only the terms reach a language with no pack", () => {
   const s = (mode) => normalizeSettings({ languages: ["de", "es"], show: { verbs: mode, terms: mode } });
-  assert.strictEqual(showsSection(s("all"), "verbs", "de"), true);
+  assert.strictEqual(showsSection(s("all"), "terms", "de"), true);
+  assert.strictEqual(showsSection(s("all"), "verbs", "de"), false);
   assert.strictEqual(showsSection(s("foreign"), "verbs", "de"), false);
   assert.strictEqual(showsSection(s("foreign"), "terms", ""), true);
-  assert.strictEqual(showsSection(s("all"), "verbs", ""), false, "a verb table needs a pack");
-  assert.strictEqual(showsSection(s("second"), "terms", ""), false, "no place in the list");
+  assert.strictEqual(showsSection(s("foreign"), "verbs", ""), false, "a verb table needs a pack");
+  assert.strictEqual(showsSection(s("learned"), "terms", ""), false, "not a language learned"); 
 });
 
 test("the model translates first unless the reader hands the panels to the device", () => {
@@ -416,29 +382,27 @@ test("the window is not pinned and the app sits in the menu bar unless told othe
   assert.strictEqual(normalizeSettings({ search: "altavista" }).search, "system");
   assert.strictEqual(normalizeSettings({ fitWindow: false }).fitWindow, false);
   assert.strictEqual(normalizeSettings({ fitWindow: "no" }).fitWindow, true);
+  /* Light, dark or as the system is; a phone's start. */
+  assert.strictEqual(normalizeSettings({}).scheme, "system");
+  assert.strictEqual(normalizeSettings({ scheme: "dark" }).scheme, "dark");
+  assert.strictEqual(normalizeSettings({ scheme: "blue" }).scheme, "system");
+  assert.strictEqual(normalizeSettings({}).phoneArea, "translation");
+  assert.strictEqual(normalizeSettings({ phoneArea: "settings" }).phoneArea, "settings");
+  assert.strictEqual(normalizeSettings({ phoneArea: "cards" }).phoneArea, "translation");
+  /* What an earlier version was set to open on, until an area is shown. */
+  assert.strictEqual(normalizeSettings({ phoneStart: "vocabulary" }).phoneArea, "vocabulary");
   assert.strictEqual(normalizeSettings({}).kept, 5);
   assert.strictEqual(normalizeSettings({ kept: 10 }).kept, 10);
   assert.strictEqual(normalizeSettings({ kept: 20 }).kept, 20);
   assert.strictEqual(normalizeSettings({ kept: 0 }).kept, 0);
   assert.strictEqual(normalizeSettings({ kept: 7 }).kept, 5);
   assert.strictEqual(normalizeSettings({ kept: "10" }).kept, 5);
-  assert.strictEqual(normalizeSettings({}).forceClick, false);
-  assert.strictEqual(normalizeSettings({ forceClick: "word" }).forceClick, "word");
-  assert.strictEqual(normalizeSettings({ forceClick: "sentence" }).forceClick, "sentence");
-  assert.strictEqual(normalizeSettings({ forceClick: "yes" }).forceClick, false);
-  /* The switch it was meant the word; a combination set for the same thing
-     stays, and the click goes. */
-  const keys = { accelerator: "Control+Alt+KeyW", label: "W" };
-  assert.strictEqual(normalizeSettings({ forceClick: true }).forceClick, "word");
-  assert.strictEqual(normalizeSettings({ forceClick: true, wordHotkey: keys }).forceClick, false);
-  assert.strictEqual(normalizeSettings({ forceClick: true, sentenceHotkey: keys }).forceClick, "word");
-  assert.strictEqual(normalizeSettings({ forceClick: "sentence", sentenceHotkey: keys }).forceClick, false);
   assert.strictEqual(normalizeSettings({}).withSentence, true);
   assert.strictEqual(normalizeSettings({ withSentence: false }).withSentence, false);
   assert.strictEqual(normalizeSettings({ withSentence: 0 }).withSentence, true);
-  assert.strictEqual(normalizeSettings({}).nextSentence, false);
-  assert.strictEqual(normalizeSettings({ nextSentence: true }).nextSentence, true);
-  assert.strictEqual(normalizeSettings({ nextSentence: "yes" }).nextSentence, false);
+  assert.strictEqual(normalizeSettings({}).nextSentence, true);
+  assert.strictEqual(normalizeSettings({ nextSentence: false }).nextSentence, false);
+  assert.strictEqual(normalizeSettings({ nextSentence: "no" }).nextSentence, true);
   /* A file from before the switch says nothing, and that is kept apart
      from an explicit no. */
   assert.strictEqual(normalizeSettings({}).directSelection, null);
@@ -447,6 +411,13 @@ test("the window is not pinned and the app sits in the menu bar unless told othe
   assert.strictEqual(normalizeSettings({}).appIcon, "menubar");
   assert.strictEqual(normalizeSettings({ appIcon: "both" }).appIcon, "both");
   assert.strictEqual(normalizeSettings({ appIcon: "taskbar" }).appIcon, "menubar");
+  globalThis.TRIGLOSA_SYSTEM = "windows";
+  try {
+    assert.strictEqual(normalizeSettings({}).appIcon, "both", "Windows: a taskbar button too");
+    assert.strictEqual(normalizeSettings({ appIcon: "menubar" }).appIcon, "menubar", "a choice made is kept");
+  } finally {
+    delete globalThis.TRIGLOSA_SYSTEM;
+  }
 });
 
 test("a first start reads English with Spanish and no third language", () => {
@@ -455,28 +426,36 @@ test("a first start reads English with Spanish and no third language", () => {
 
 test("the further shortcuts start empty, and are kept or cleared like the first", async () => {
   const { HOTKEYS } = await import("../../src/settings.js");
-  assert.deepStrictEqual(HOTKEYS, ["hotkey", "screenHotkey", "freshHotkey", "cardHotkey", "screenCardHotkey", "screenCopyHotkey", "wordHotkey", "sentenceHotkey"]);
+  assert.deepStrictEqual(HOTKEYS, ["hotkey", "screenHotkey", "freshHotkey", "cardHotkey", "screenCardHotkey", "screenCopyHotkey"]);
   const first = normalizeSettings({});
   for (const key of HOTKEYS.slice(1)) assert.strictEqual(first[key], null, key);
   const kept = { accelerator: "Control+Alt+KeyK", label: "⌃⌥K" };
   assert.deepStrictEqual(normalizeSettings({ cardHotkey: kept }).cardHotkey, kept);
   assert.strictEqual(normalizeSettings({ cardHotkey: "junk" }).cardHotkey, null);
-  assert.deepStrictEqual(normalizeSettings({ sentenceHotkey: kept }).sentenceHotkey, kept);
+  assert.deepStrictEqual(normalizeSettings({ screenCopyHotkey: kept }).screenCopyHotkey, kept);
   assert.deepStrictEqual(normalizeSettings({ freshHotkey: null }).hotkey, DEFAULT_HOTKEY, "the first keeps its preset");
 });
 
-test("a card from the shortcut is offered in the learned languages, starting at the one last chosen on a card", async () => {
+test("a card from the shortcut is offered in the learned languages first, starting at the one last chosen on a card", async () => {
   const { cardLanguages } = await import("../../src/settings.js");
   const three = { languages: ["de", "en", "es"] };
-  assert.deepStrictEqual(cardLanguages(three, "de"), { choices: ["en", "es"], preset: "en" }, "own language: the first learned");
-  assert.deepStrictEqual(cardLanguages(three, "es"), { choices: ["en", "es"], preset: "es" }, "a learned language: that one");
-  assert.deepStrictEqual(cardLanguages({ ...three, cards: { mode: "third" } }, "").preset, "en", "the card setting no longer decides");
+  const first = (one) => ({ choices: one.choices.slice(0, 2), preset: one.preset });
+  assert.deepStrictEqual(first(cardLanguages(three, "de")), { choices: ["en", "es"], preset: "en" }, "own language: the first learned");
+  assert.deepStrictEqual(first(cardLanguages(three, "es")), { choices: ["en", "es"], preset: "es" }, "a learned language: that one");
   assert.deepStrictEqual(cardLanguages({ ...three, cards: { language: "es" } }, "").preset, "es", "a blank card: the language last chosen");
   assert.deepStrictEqual(cardLanguages({ ...three, cards: { language: "es" } }, "de").preset, "es", "the reader's own text: likewise");
   assert.deepStrictEqual(cardLanguages({ ...three, cards: { language: "es" } }, "en").preset, "en", "a text found in a language: that one");
-  assert.deepStrictEqual(cardLanguages({ ...three, cards: { language: "fr" } }, "").preset, "en", "one no longer learned is forgotten");
-  assert.deepStrictEqual(cardLanguages(three, "fr"), { choices: ["en", "es", "fr"], preset: "fr" }, "what the text is in joins");
+  const found = cardLanguages({ ...three, cards: { language: "es" } }, "fr");
+  assert.deepStrictEqual({ choices: found.choices.slice(0, 3), preset: found.preset }, { choices: ["en", "es", "fr"], preset: "es" },
+    "what the text is in comes next, but sets nothing where it is not learned");
   assert.strictEqual(normalizeSettings({ cards: { language: "xx-nonsense" } }).cards.language, "");
+  assert.strictEqual(cardLanguages(three, "ca").preset, "en", "a neighbour of a learned one named for a word: nothing set");
+  assert.strictEqual(cardLanguages({ ...three, moreLanguages: ["nl"], languages: ["de", "en", "es"] }, "nl").preset, "nl", "a learned language without a pack: that one");
+  assert.strictEqual(cardLanguages({ ...three, cards: { language: "es" } }, "xx").preset, "es", "no language at all: the last chosen");
+  const every = cardLanguages({ ...three, cards: { language: "fr" } }, "");
+  assert.deepStrictEqual(every.choices.slice(0, 2), ["en", "es"], "every foreign language, the reader's learned first");
+  assert.ok(every.choices.includes("fr") && every.choices.includes("nl") && !every.choices.includes("de"), "then all the others, never the reader's own");
+  assert.strictEqual(every.preset, "fr", "and the last chosen is kept though not learned");
 });
 
 test("a language without a pack can be set as a learned one, never as the reader's own", () => {
@@ -508,13 +487,13 @@ test("the first steps are shown until the reader says not to", () => {
 });
 
 test("a phone uses the model only with its reader's yes, and says when it was a no", () => {
-  const set = { endpoint: "https://api.anthropic.com/v1", model: "m", glance: false, nextSentence: true, forceClick: true };
+  const set = { endpoint: "https://api.anthropic.com/v1", model: "m", glance: false, nextSentence: true };
   const host = "api.anthropic.com";
   const allowed = phoneSettings({ ...set, modelConsent: { host, allowed: true } });
   assert.strictEqual(allowed.endpoint, set.endpoint);
   assert.ok(!allowed.modelDeclined);
   /* The hover is a finger held on a word there, always on. */
-  assert.deepStrictEqual([allowed.glance, allowed.nextSentence, allowed.forceClick], [false, false, false]);
+  assert.deepStrictEqual([allowed.glance, allowed.nextSentence], [false, false]);
   for (const modelConsent of [{ host, allowed: false }, { host: "openrouter.ai", allowed: true }, undefined]) {
     const withheld = phoneSettings({ ...set, modelConsent });
     assert.strictEqual(withheld.endpoint, "", JSON.stringify(modelConsent));
@@ -522,4 +501,57 @@ test("a phone uses the model only with its reader's yes, and says when it was a 
   }
   const none = phoneSettings({ ...set, endpoint: "" });
   assert.ok(!none.modelDeclined, "nothing set up is nothing declined");
+});
+
+test("each learned language has its own rules for its reviews, any whole number a day", async () => {
+  const { LEARN_RULES, learnRules } = await import("../../src/settings.js");
+  const s = normalizeSettings({ learn: { languages: { es: { newPerDay: 12, reviewsPerDay: 150, direction: "produce" },
+    fr: { newPerDay: -3, reviewsPerDay: 2.5, direction: "up" } } } });
+  assert.deepStrictEqual(learnRules(s, "es"), { direction: "produce", newPerDay: 12, reviewsPerDay: 150 });
+  assert.deepStrictEqual(learnRules(s, "fr"), LEARN_RULES, "what is no rule falls back");
+  assert.deepStrictEqual(learnRules(normalizeSettings({}), "it"), LEARN_RULES);
+  assert.deepStrictEqual([LEARN_RULES.newPerDay, LEARN_RULES.reviewsPerDay], [3, 30]);
+  /* New cards may be preset not to be learned at all (author 2026-11-19). */
+  assert.strictEqual(learnRules(normalizeSettings({ learn: { languages: { es: { direction: "off" } } } }), "es").direction, "off");
+});
+
+test("the vocabulary's reminders are on unless switched off, each on its own", () => {
+  const fresh = normalizeSettings({});
+  assert.strictEqual(fresh.learn.trayCount, true);
+  /* Example sentences on a card made as it comes in (author 2026-12-06). */
+  assert.strictEqual(fresh.learn.cardExamples, true);
+  assert.strictEqual(normalizeSettings({ learn: { cardExamples: false } }).learn.cardExamples, false);
+  const off = normalizeSettings({ learn: { trayCount: false } });
+  assert.strictEqual(off.learn.trayCount, false);
+  /* Words said aloud in the reviews (author 2026-11-23), on unless
+     switched off. */
+  assert.strictEqual(fresh.learn.speak, true);
+  assert.strictEqual(normalizeSettings({ learn: { speak: false } }).learn.speak, false);
+});
+
+test("a field written in while a sync came keeps the reader's value and what the sync brought", () => {
+  const drawn = { learn: { autoHide: true, languages: { es: { fresh: 10, reviews: 100 } } }, scheme: "auto" };
+  const now = { learn: { autoHide: false, languages: { es: { fresh: 10, reviews: 100 } } }, scheme: "auto", sync: { stamps: { learning: 9 } } };
+  const next = { learn: { autoHide: true, languages: { es: { fresh: 25, reviews: 100 } } }, scheme: "auto" };
+  assert.deepStrictEqual(changedOnto(now, drawn, next),
+    { learn: { autoHide: false, languages: { es: { fresh: 25, reviews: 100 } } }, scheme: "auto", sync: { stamps: { learning: 9 } } });
+  /* Nothing changed on the page: the settings as they stand. */
+  assert.strictEqual(changedOnto(now, drawn, drawn), now);
+  /* A list is one value. */
+  assert.deepStrictEqual(changedOnto({ languages: ["de", "es"] }, { languages: ["de", "en"] }, { languages: ["de", "fr"] }), { languages: ["de", "fr"] });
+});
+
+/* Further languages (author 2026-11-28): learned, never a panel. */
+test("further learned languages follow the third, are never one of the three, and get cards where every learned one does", () => {
+  const four = normalizeSettings({ languages: ["de", "es", "en"], moreLanguages: ["fr", "EN", "fr", "xx", "it", "de"] });
+  assert.deepStrictEqual(four.languages, ["de", "es", "en"], "the panels as before");
+  assert.deepStrictEqual(four.moreLanguages, ["fr", "it"]);
+  assert.deepStrictEqual(learnedLanguages(four), ["es", "en", "fr", "it"]);
+  assert.deepStrictEqual(readerLanguages(four), ["de", "es", "en", "fr", "it"]);
+  assert.deepStrictEqual(normalizeSettings({ languages: ["de", "es"], moreLanguages: ["fr"] }).moreLanguages, [], "not without a third");
+  assert.deepStrictEqual(normalizeSettings(undefined).moreLanguages, []);
+  assert.strictEqual(offersCard(four, "fr"), true);
+  assert.deepStrictEqual(cardLanguages(four).choices.slice(0, 4), ["es", "en", "fr", "it"], "a blank card offers them first");
+  assert.deepStrictEqual(ankiTargets(four), ["es", "en", "fr", "it"]);
+  assert.strictEqual(levelFor({ ...four, levels: { fr: "A2" } }, "fr"), "A2");
 });

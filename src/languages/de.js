@@ -77,7 +77,7 @@ export default {
       "Konjunktiv I", "Konjunktiv II", "Imperativ", "Infinitiv", "Partizip I",
       "Partizip II",
     ],
-    /* The forms among them that carry no person. */
+    /* The forms among them that carry no person, the infinitive first. */
     nonFinite: ["Infinitiv", "Partizip I", "Partizip II"],
     /* The genders a noun can have, by their English names: what a word's
        class line may say, and nothing else. */
@@ -97,8 +97,8 @@ export default {
      detection, but never bycatch: in a copula sentence the auxiliary is the
      only right spot to highlight. */
   auxiliaries:
-    "ist sind bin bist seid war waren gewesen wird werden wurde wurden worden "
-    + "hat haben habe hast habt hatte hatten "
+    "ist sind bin bist seid war waren gewesen ware warst waret wird wirst werden wurde wurdest wurden worden "
+    + "hat haben habe hast habt hatte hattest hatten "
     + "kann kannst konnen konnte konnten muss musst mussen musste mussten "
     + "will willst wollen wollte wollten soll sollen sollte sollten "
     + "darf durfen durfte mag mochte mogen",

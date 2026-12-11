@@ -28,6 +28,10 @@ export function readProtocol(answer) {
 
 export const TRANSLATE_TIMEOUT_MS = 120000;
 export const PROBE_TIMEOUT_MS = 2000;
+/* A translation refused within this long is asked once more after the
+   pause (see translate). */
+const RETRY_WITHIN_MS = 3000;
+const RETRY_AFTER_MS = 800;
 
 /* What is sent through a pair to open it. Anything does — measured, a single
    full stop warms a pair exactly as well as a real word does — so it is a
@@ -172,9 +176,8 @@ export function readShares(answer) {
 const trimSlash = (s) => String(s || "").replace(/\/+$/, "");
 
 /* The helper's answer to /recognize, as lines: "left top right bottom" and
-   the line's slope (pixels of drop in a thousand across), a tab, the text,
-   and after another tab each character's "left right", comma-separated —
-   one a line, after a first one with the piece's "width height", which
+   the line's slope (pixels of drop in a thousand across), a tab and the
+   text — one a line, after a first one with the piece's "width height", which
    each line then carries as `f`. */
 export function readRecognized(answer) {
   const lines = [];
@@ -185,10 +188,9 @@ export function readRecognized(answer) {
       frame = [Number(size[1]), Number(size[2])];
       continue;
     }
-    const match = row.match(/^(-?\d+) (-?\d+) (-?\d+) (-?\d+)(?: (-?\d+))?\t([^\t]*)(?:\t(.*))?$/);
+    const match = row.match(/^(-?\d+) (-?\d+) (-?\d+) (-?\d+)(?: (-?\d+))?\t([^\t]*)(?:\t.*)?$/);
     if (!match || !match[6].trim()) continue;
-    const c = (match[7] || "").split(",").filter(Boolean).map((pair) => pair.split(" ").map(Number));
-    const line = { t: match[6], b: match.slice(1, 5).map(Number), c };
+    const line = { t: match[6], b: match.slice(1, 5).map(Number) };
     if (match[5] !== undefined) line.s = Number(match[5]);
     if (frame) line.f = frame;
     lines.push(line);
@@ -218,6 +220,7 @@ const RECOGNIZE_TIMEOUT_MS = 30000;
    say what is missing. */
 const ABSENT = {
   running: async () => false,
+  tooOld: () => false,
   current: () => false,
   forget: () => {},
   retire: async () => {},
@@ -282,14 +285,19 @@ export function createTranslationBackend({ helperUrl, system = currentSystem() }
   }
 
   let spoken = 0;
+  /* A phone whose system has no translation without a view: iOS before 26
+     answers every route with 503 (Translation.swift). */
+  let tooOld = false;
 
   async function running() {
     if (available === true) return true;
     try {
       spoken = readProtocol(await ask("/ping"));
       available = true;
-    } catch {
+      tooOld = false;
+    } catch (error) {
       available = false;
+      tooOld = error?.message === "503";
     }
     return available;
   }
@@ -300,7 +308,13 @@ export function createTranslationBackend({ helperUrl, system = currentSystem() }
     const key = `${from}>${to}`;
     if (!pairs.has(key)) {
       try {
-        pairs.set(key, readPairStatus(await ask(`/available?from=${from}&to=${to}`)));
+        const status = readPairStatus(await ask(`/available?from=${from}&to=${to}`));
+        /* Only an answer a download cannot change is kept. A pack is fetched
+           in the settings, a window of its own, while this one lives on — on
+           the iPhone for days — and a "supported" kept from before said the
+           pack was missing long after it was there. */
+        if (status === PAIR_DOWNLOADABLE) return status;
+        pairs.set(key, status);
       } catch {
         /* Nothing known, not "it cannot". The helper answers one client at a
            time, so this question can simply have been standing behind a long
@@ -317,6 +331,10 @@ export function createTranslationBackend({ helperUrl, system = currentSystem() }
 
   return {
     running,
+
+    /* Whether running() came back false because the system is too old for
+       Apple's translation, which no waiting helps. */
+    tooOld: () => tooOld,
 
     /* Whether the helper that answered speaks this version's protocol. Only
        meaningful once running() has been asked. */
@@ -343,8 +361,9 @@ export function createTranslationBackend({ helperUrl, system = currentSystem() }
       warmed = 0;
     },
 
-    /* What the device can do with a pair. Asked once per pair and kept, so
-       the settings window may ask for all six of them without cost.
+    /* What the device can do with a pair. An installed or impossible pair is
+       asked once and kept, so the settings window may ask for all six of
+       them without cost; one a download away is asked every time.
 
        Without the helper the answer is an empty string rather than
        "unsupported": nothing was asked, so nothing is known, and the window
@@ -394,13 +413,25 @@ export function createTranslationBackend({ helperUrl, system = currentSystem() }
 
     async translate(from, to, text) {
       if (!(await running())) return "";
-      try {
-        const answer = await ask(`/translate?from=${from}&to=${to}`,
-          { body: text, timeout: TRANSLATE_TIMEOUT_MS });
-        const cleaned = stripModelWrapping(answer);
-        return cleaned ? keepParagraphShape(text, cleaned) : "";
-      } catch {
-        return "";
+      /* A refusal that comes at once is asked once more, a moment later,
+         from a new session (the helper drops a session that failed): on
+         the iPhone a reading opened from Safari came back empty with its
+         packs there (author 2026-11-30). One that took its time is not
+         asked again. */
+      for (let attempt = 0; ; attempt += 1) {
+        const began = Date.now();
+        try {
+          const answer = await ask(`/translate?from=${from}&to=${to}`,
+            { body: text, timeout: TRANSLATE_TIMEOUT_MS });
+          const cleaned = stripModelWrapping(answer);
+          return cleaned ? keepParagraphShape(text, cleaned) : "";
+        } catch {
+          /* What an empty panel says is decided by this pair's status next,
+             and it must be the device's answer now, not one from before. */
+          pairs?.delete(`${from}>${to}`);
+          if (attempt > 0 || Date.now() - began > RETRY_WITHIN_MS) return "";
+          await new Promise((resolve) => setTimeout(resolve, RETRY_AFTER_MS));
+        }
       }
     },
 

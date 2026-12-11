@@ -15,7 +15,7 @@ const { renderReading } = await import("../../src/ui/reading-view.js");
 const { GLANCE_DELAY, watchGlance } = await import("../../src/ui/glance-view.js");
 const { glancePairs, placeThird, placeUnits } = await import("../../src/glance.js");
 const { unitsFromLinks, unitsOfThird } = await import("../../src/parse/glance.js");
-const { parseGlance, parseGlanceWide } = await import("../glance-answers.mjs");
+const { parseGlance, parseGlanceWide } = await import("./hover-lines.js");
 
 const SETTINGS = {
   languages: ["de", "es", "en"],
@@ -24,7 +24,7 @@ const SETTINGS = {
   endpoint: "http://model.invalid/v1",
   model: "a-model",
   glance: true,
-  cards: { mode: "foreign", anki: { enabled: false, decks: {} } },
+  cards: { anki: { enabled: false, decks: {} } },
 };
 const TOOLS = { reader: "de", copy: async () => {}, open: async () => {}, search: async () => {},
                 card: null, cardFor: () => false, insert: null };
@@ -77,13 +77,13 @@ function reading(over = {}) {
   };
 }
 
-function view(state, signs = () => true) {
+function view(state, signs = () => true, presses = undefined) {
   const root = document.getElementById("app");
   root.textContent = "";
   const sheet = document.createElement("div");
   root.append(sheet);
   let current = state;
-  const glance = watchGlance({ sheet, layer: root, reading: () => ({ state: current, reader: "de" }), signs });
+  const glance = watchGlance({ sheet, layer: root, reading: () => ({ state: current, reader: "de" }), signs, presses });
   const draw = () => {
     renderReading(sheet, current, {
       settings: SETTINGS, tools: TOOLS,
@@ -106,6 +106,10 @@ function view(state, signs = () => true) {
         runs[runs.length - 1] += node.textContent;
       }
       return runs;
+    },
+    press(index, text) {
+      word(index, text).dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+      document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
     },
     async hover(index, text) {
       word(index, text).dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
@@ -419,58 +423,42 @@ test("a word picked and its answer not in yet keeps its places lit in the other 
   assert.deepStrictEqual(v.lit(1), []);
 });
 
-test("on a phone a word tapped is marked alone, its group lit round it and the sign saying what the group became", () => {
+test("on a phone a word marked alone has its group lit round it, and no sign over it", () => {
   /* author 2026-11-12: "el" tapped marks "el", but "el gobierno" is what
      the hover knows; the group stands faintly lit round the mark in every
-     panel, and the sign is about it. */
+     panel. No sign on a phone (author 2026-12-09). */
   globalThis.TRIGLOSA_SYSTEM = "ios";
   try {
     const v = view(reading());
     const el = [...v.sheet.querySelectorAll('.words[data-panel="0"] .w')].find((node) => node.textContent === "el");
     const touch = (type) => {
       const event = new dom.window.Event(type, { bubbles: true, cancelable: true });
-      Object.defineProperty(event, "touches", { value: type === "touchend" ? [] : [{ clientX: 10, clientY: 10, target: el }] });
+      Object.defineProperty(event, "touches", { value: type === "touchend" ? [] : [{ clientX: type === "touchmove" ? 40 : 10, clientY: 10, target: el }] });
       el.dispatchEvent(event);
     };
+    /* Swept over alone: marked (a tap would look it up at once). */
+    const fromPoint = document.elementFromPoint;
+    document.elementFromPoint = () => el;
     touch("touchstart");
+    touch("touchmove");
     touch("touchend");
+    document.elementFromPoint = fromPoint;
     const marked = [...v.sheet.querySelectorAll(".w.touch-marked")].map((node) => node.textContent);
     assert.deepStrictEqual(marked, ["el"], "what is looked up is the word tapped");
     assert.deepStrictEqual(v.lit(0), ["el gobierno"], "its group lit round it");
     assert.deepStrictEqual(v.lit(1), ["die Regierung"]);
-    assert.strictEqual(v.sign.textContent, "die Regierung");
+    assert.ok(!v.sign.classList.contains("shown"), "no sign under a finger");
     document.querySelector(".touch-pick").dispatchEvent(new dom.window.Event("touchstart", { cancelable: true }));
   } finally {
     delete globalThis.TRIGLOSA_SYSTEM;
   }
 });
 
-test("on a phone the sign goes while its word lies out of sight, under the bar or scrolled off, and comes back with it", () => {
-  globalThis.TRIGLOSA_SYSTEM = "ios";
-  const fromPoint = document.elementFromPoint;
-  const rectOf = dom.window.HTMLElement.prototype.getBoundingClientRect;
-  dom.window.HTMLElement.prototype.getBoundingClientRect = () => ({ top: 300, bottom: 320, left: 40, right: 100, width: 60, height: 20 });
-  try {
-    const v = view(reading());
-    const gobierno = [...v.sheet.querySelectorAll('.words[data-panel="0"] .w')].find((node) => node.textContent === "gobierno");
-    let atPoint = document.body;
-    document.elementFromPoint = () => atPoint;
-    const touch = (type) => {
-      const event = new dom.window.Event(type, { bubbles: true, cancelable: true });
-      Object.defineProperty(event, "touches", { value: type === "touchend" ? [] : [{ clientX: 10, clientY: 10, target: gobierno }] });
-      gobierno.dispatchEvent(event);
-    };
-    touch("touchstart");
-    touch("touchend");
-    assert.strictEqual(v.sign.textContent, "die Regierung");
-    assert.strictEqual(v.sign.style.visibility, "hidden", "something else stands where the word is");
-    atPoint = gobierno;
-    document.dispatchEvent(new dom.window.Event("scroll"));
-    assert.strictEqual(v.sign.style.visibility, "");
-    document.querySelector(".touch-pick").dispatchEvent(new dom.window.Event("touchstart", { cancelable: true }));
-  } finally {
-    document.elementFromPoint = fromPoint;
-    dom.window.HTMLElement.prototype.getBoundingClientRect = rectOf;
-    delete globalThis.TRIGLOSA_SYSTEM;
-  }
+test("a press where nothing is picked leaves the lights as they are", async () => {
+  const drawn = view(reading(), () => false, () => false);
+  await drawn.hover(1, "Regierung");
+  assert.deepStrictEqual(drawn.lit(0), ["el gobierno"]);
+  drawn.press(1, "Regierung");
+  assert.deepStrictEqual(drawn.lit(0), ["el gobierno"]);
+  assert.deepStrictEqual(drawn.lit(1), ["die Regierung"]);
 });

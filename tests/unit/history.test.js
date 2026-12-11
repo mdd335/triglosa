@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert";
-import { dropOldest, keptReading, lastPlace, readingKey } from "../../src/history.js";
+import { carriedState, dropOldest, keptReading, lastPlace, orphanedLater, readingKey } from "../../src/history.js";
 
 const settings = { languages: ["de", "en", "es"], levels: { es: "B1" },
   show: { verbs: "foreign", terms: "foreign" }, endpoint: "http://x", model: "m",
@@ -104,4 +104,34 @@ test("a blank sheet written in and stepped back from is one step forward", () =>
   assert.strictEqual(lastPlace(kept, "  "), 1);
   assert.strictEqual(lastPlace(kept, "Buenas"), 2);
   assert.strictEqual(lastPlace([], "Buenas"), 0);
+});
+
+test("a handed-over reading keeps its folded sections as a set and carries no gates", async () => {
+  const { handOver, takeOver } = await import("../../src/history.js");
+  const done = entry("Hola.", { panels: [], status: { words: "", verbs: "" }, folded: new Set(["verbs", "panel:en"]) });
+  done.gates = { verbs: { promise: Promise.resolve(), open() {} } };
+  const [taken] = takeOver(handOver([done], 0)).readings;
+  assert.ok(taken.state.folded instanceof Set, "a Set, or the window cannot ask it `has`");
+  assert.deepStrictEqual([...taken.state.folded], ["verbs", "panel:en"]);
+  assert.strictEqual(taken.gates, undefined, "a gate does not survive JSON and would never open");
+});
+
+test("a run's next piece keeps the picked word, its trail and its place in it", () => {
+  const before = { selection: { term: "a" }, marked: { text: "a" }, markedStatus: "", more: 1,
+    markedTrail: [{ text: "a" }, { text: "b" }], markedPlace: 1, folded: new Set(["verbs"]) };
+  const next = carriedState({ panels: [{}] }, before, new Set());
+  assert.deepStrictEqual(next.markedTrail, before.markedTrail);
+  assert.strictEqual(next.markedPlace, 1);
+  assert.strictEqual(next.marked, before.marked);
+  assert.strictEqual(next.folded, before.folded);
+  assert.ok(carriedState({ panels: [] }, null, new Set(["x"])).folded.has("x"));
+});
+
+test("a section left on 'later' by a run that is gone is told from one a live run waits on", () => {
+  const gone = entry("Hola.", { panels: [{}], status: { words: "later", verbs: "" }, folded: new Set(["terms"]) });
+  assert.strictEqual(orphanedLater(gone, "terms"), true);
+  assert.strictEqual(orphanedLater(gone, "verbs"), false, "nothing was held back there");
+  gone.gates = { terms: { promise: Promise.resolve(), open() {} } };
+  assert.strictEqual(orphanedLater(gone, "terms"), false, "its run is still waiting on the gate");
+  assert.strictEqual(orphanedLater(null, "terms"), false);
 });

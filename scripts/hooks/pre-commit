@@ -1,3 +1,5 @@
 #!/bin/sh
-# Links between the Markdown files, and a reminder about the changelog.
+# npm run check on what is staged: Markdown links, what the public export
+# would refuse, rustfmt, DEVELOPMENT.md naming every file, the prompts in
+# behind-a-translation.md, and a reminder about the changelog.
 exec node scripts/check.mjs --staged

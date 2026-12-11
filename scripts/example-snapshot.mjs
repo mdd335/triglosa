@@ -133,31 +133,17 @@ function placeOf(text, spot, near) {
   return [found.reduce((best, range) => (distance(range) < distance(best) ? range : best))];
 }
 
-/* A word without an entry of its own takes that of the marked term it
-   stands in, the whole term then picked. */
-function around(example, choice) {
-  const text = example.text.toLocaleLowerCase();
-  for (const pick of example.picks || []) {
-    const words = pick.text.trim();
-    const at = text.indexOf(words.toLocaleLowerCase());
-    if (at === -1 || !/\s/.test(words)) continue;
-    const end = at + words.length;
-    if (choice.start >= at && choice.end <= end) return { entry: pick, start: at, end };
-  }
-  return null;
-}
-
+/* Every word of the original has an entry of its own, as a click in a
+   reading looks up the word under the pointer, never the whole term it
+   stands in (author 2026-11-05). A word that stands twice with two
+   meanings says by `at`, its first character, which place an entry is
+   for; one without `at` serves every other place. */
 function pickedState(example, state, choice) {
-  let term = example.text.slice(choice.start, choice.end).trim();
-  let entry = (example.picks || []).find((pick) => folded(pick.text) === folded(term));
-  if (!entry) {
-    const whole = around(example, choice);
-    if (!whole) return null;
-    choice = { ...choice, start: whole.start, end: whole.end };
-    term = example.text.slice(whole.start, whole.end).trim();
-    entry = whole.entry;
-  }
-  const { in: spots = [], ...said } = entry;
+  const term = example.text.slice(choice.start, choice.end).trim();
+  const same = (example.picks || []).filter((pick) => folded(pick.text) === folded(term));
+  const entry = same.find((pick) => pick.at === choice.start) || same.find((pick) => pick.at == null);
+  if (!entry) return null;
+  const { in: spots = [], at: _at, ...said } = entry;
   const near = choice.start / example.text.length;
   const ranges = {};
   spots.forEach((spot, at) => { ranges[at + 1] = placeOf(state.panels[at + 1].text, spot, near); });

@@ -8,9 +8,7 @@
    same code (`readRecognized` in src/platform/translation.js) and puts them
    in order the same way (src/screen-text.js): the picture's "width height"
    first, then a line each, "left top right bottom" in the picture's pixels
-   and the line's slope, a tab, the line's text, a tab.
-   Where each character stands is left out: only the word under a pointer
-   needs it. */
+   and the line's slope, a tab and the line's text. */
 
 import CoreGraphics
 import ImageIO
@@ -66,7 +64,7 @@ func recognizedLines(_ picture: CGImage, _ wanted: [String]) async throws -> Str
     let box = observation.boundingBox.cgRect
     let left = Int(box.minX * width), right = Int(box.maxX * width)
     let top = Int((1 - box.maxY) * height), bottom = Int((1 - box.minY) * height)
-    return "\(left) \(top) \(right) \(bottom) \(slope(observation, width, height))\t\(candidate.string.replacingOccurrences(of: "\n", with: " "))\t"
+    return "\(left) \(top) \(right) \(bottom) \(slope(observation, width, height))\t\(candidate.string.replacingOccurrences(of: "\n", with: " "))"
   }.joined(separator: "\n")
 }
 

@@ -1,67 +1,25 @@
 import { test } from "node:test";
 import assert from "node:assert";
-import { parseExample, parseFactVerdicts, parseMore } from "../../src/parse/more.js";
-import { explainMore } from "../../src/ask.js";
+import { parseExample, parseMore, rightWayRound } from "../../src/parse/more.js";
+import { exampleMeaning, explainMore } from "../../src/ask.js";
 import { exampleSentenceInput, exampleSentencePrompt, explainMorePrompt } from "../../src/prompts/marked.js";
+import { cardNotesPrompt } from "../../src/prompts/card.js";
 
-test("a longer explanation comes back as a paragraph and its examples", () => {
+test("a longer explanation comes back as its paragraph alone", () => {
   assert.deepStrictEqual(parseMore("**Anfechten** heißt,\n\netwas *förmlich* zu bestreiten."),
-    { text: "Anfechten heißt, etwas förmlich zu bestreiten.", examples: [] });
-  assert.deepStrictEqual(parseMore("## Erklärung\n- Ein Satz."), { text: "Erklärung Ein Satz.", examples: [] });
-  assert.deepStrictEqual(parseMore("„Ein Absatz.“"), { text: "Ein Absatz.", examples: [] });
+    { text: "Anfechten heißt, etwas förmlich zu bestreiten." });
+  assert.deepStrictEqual(parseMore("## Erklärung\n- Ein Satz."), { text: "Erklärung Ein Satz." });
+  assert.deepStrictEqual(parseMore("„Ein Absatz.“"), { text: "Ein Absatz." });
   assert.strictEqual(parseMore("  \n "), null);
 });
 
-test("an example line is a kind, a sentence and a translation", () => {
-  const answer = parseMore([
-    "Ein Absatz über das Wort.",
-    "EXAMPLE: Rechtssprache | Impugnó la sentencia. | Er focht das Urteil an.",
-    "- **EXAMPLE:**  | Voy a impugnar. | Ich werde Einspruch einlegen.",
-  ].join("\n"));
-  assert.strictEqual(answer.text, "Ein Absatz über das Wort.");
-  assert.deepStrictEqual(answer.examples, [
-    { kind: "Rechtssprache", sentence: "Impugnó la sentencia.", translation: "Er focht das Urteil an." },
-    { kind: "", sentence: "Voy a impugnar.", translation: "Ich werde Einspruch einlegen." },
-  ]);
-});
-
-test("an example marked with the field separator instead of a colon is an example", () => {
-  /* Gemma 4 26B wrote the marker this way in 25 of 25 longer explanations,
-     inside the paragraph, and the reader saw "EXAMPLE | …" in the text. */
-  const answer = parseMore(
-    "It functions as a quick apology. EXAMPLE | Slang | sry, ich habe dein Handy vergessen. | sorry, I forgot your phone.",
-  );
-  assert.strictEqual(answer.text, "It functions as a quick apology.");
-  assert.deepStrictEqual(answer.examples, [
-    { kind: "Slang", sentence: "sry, ich habe dein Handy vergessen.", translation: "sorry, I forgot your phone." },
-  ]);
-  const two = parseMore("Ein Absatz. EXAMPLE | Ich gebe dir morgen Bescheid. | I will let you know tomorrow.");
-  assert.strictEqual(two.text, "Ein Absatz.");
-  assert.strictEqual(two.examples[0].sentence, "Ich gebe dir morgen Bescheid.");
-});
-
-test("a word in the reader's own language has nothing to translate into", () => {
-  assert.deepStrictEqual(parseExample("EXAMPLE: im Alltag | Nach Feierabend lese ich. |"),
-    { kind: "im Alltag", sentence: "Nach Feierabend lese ich.", translation: "" });
-  assert.strictEqual(parseExample("EXAMPLE: | | "), null);
-  /* Asked for one line and nothing else, a model leaves the marker off. */
-  assert.deepStrictEqual(parseExample("Literarisch | Sa flânerie durait. | Sein Schlendern dauerte."),
-    { kind: "Literarisch", sentence: "Sa flânerie durait.", translation: "Sein Schlendern dauerte." });
-  assert.strictEqual(parseExample("Ein Absatz ohne Beispiel."), null);
-  /* The translation written where the kind belongs, the sentence after it:
-     a kind is a word or two, and a sentence is not. */
-  assert.deepStrictEqual(
-    parseExample("EXAMPLE: Die Tauben gelten als Wahrzeichen der Stadt. | The pigeons are symbols of the city. |"),
-    { kind: "", sentence: "The pigeons are symbols of the city.",
-      translation: "Die Tauben gelten als Wahrzeichen der Stadt." });
-  /* The separator written in front of an empty first field. */
-  assert.deepStrictEqual(parseExample("| | سأفعل ذلك إن شاء الله | Ich werde das tun."),
-    { kind: "", sentence: "سأفعل ذلك إن شاء الله", translation: "Ich werde das tun." });
-  assert.deepStrictEqual(parseExample("| Alltag | He tried to gaslight her. | Er manipulierte sie."),
-    { kind: "Alltag", sentence: "He tried to gaslight her.", translation: "Er manipulierte sie." });
-  /* The fields shifted by one: one word is no sentence. */
-  assert.deepStrictEqual(parseExample("EXAMPLE: | Formal | Ella reclamó su derecho."),
-    { kind: "Formal", sentence: "Ella reclamó su derecho.", translation: "" });
+test("an example a model writes after the paragraph although none was asked for is taken off", () => {
+  assert.deepStrictEqual(parseMore("Ein Absatz über das Wort.\nEXAMPLE: Rechtssprache | Impugnó la sentencia. | Er focht das Urteil an."),
+    { text: "Ein Absatz über das Wort." });
+  /* Gemma 4 26B wrote the marker inside the paragraph, with the separator for a colon. */
+  assert.deepStrictEqual(parseMore("It functions as a quick apology. EXAMPLE | Slang | sry, ich habe dein Handy vergessen. | sorry."),
+    { text: "It functions as a quick apology." });
+  assert.strictEqual(parseMore("EXAMPLE: | Voy a impugnar. | Ich werde Einspruch einlegen."), null);
 });
 
 test("the prompt names the level only for a language being learned", () => {
@@ -70,81 +28,83 @@ test("the prompt names the level only for a language being learned", () => {
   assert.match(explainMorePrompt({ source: "Spanish", reader: "German", level: "C1", inText: false }), /There is no text/);
 });
 
-test("both prompts ask for the example in the one shape, and for no language by name", () => {
-  const more = explainMorePrompt({ source: "Spanish", reader: "German", level: "B1" });
-  assert.match(more, /EXAMPLE: <kind> \| <a short natural Spanish sentence> \| <its German translation>/);
+test("one more example comes as its sentence and its translation, labelled or bare", () => {
+  assert.deepStrictEqual(parseExample("EXAMPLE: Me cuesta madrugar.\nTRANSLATION: Mir fällt das Frühaufstehen schwer."),
+    { sentence: "Me cuesta madrugar.", translation: "Mir fällt das Frühaufstehen schwer." });
+  /* The local model leaves both labels off (run 139). */
+  assert.deepStrictEqual(parseExample("Llevo chaqueta porque hace frío.\nI wear a jacket because it is cold."),
+    { sentence: "Llevo chaqueta porque hace frío.", translation: "I wear a jacket because it is cold." });
+  assert.deepStrictEqual(parseExample("**EXAMPLE:** „Nach Feierabend lese ich.“"), { sentence: "Nach Feierabend lese ich.", translation: "" });
+  assert.strictEqual(parseExample("EXAMPLE: \nTRANSLATION: "), null);
+  assert.deepStrictEqual(parseExample("EXAMPLE: Wir fahren. TRANSLATION: We drive."), { sentence: "Wir fahren.", translation: "We drive." });
+  assert.strictEqual(parseExample(""), null);
+  /* The translation written out as the sentence over again says nothing. */
+  assert.strictEqual(parseExample("EXAMPLE: Terminal-Bench v2 misst Agenten.\nTRANSLATION: Terminal-Bench v2 misst Agenten.").translation, "");
+});
+
+test("one question writes every example: one meaning, unlike the ones there, naming no language", () => {
   const one = exampleSentencePrompt({ source: "Spanish", reader: "German", level: "B1" });
-  assert.match(one, /EXAMPLE: <kind> \| <the Spanish sentence> \| <its German translation>/);
-  assert.match(one, /At most 9 words/);
+  assert.match(one, /EXAMPLE: <the sentence in Spanish>\nTRANSLATION: <its translation into German>/);
+  assert.match(one, /level B1/);
+  assert.match(one, /in the meaning given and never in another sense/);
+  assert.match(one, /The same frame with other words filled in is the same sentence/);
+  assert.match(one, /a question or a request where they are statements/);
+  assert.match(one, /The translation is natural German, as a native speaker would say it\. Where it reads naturally, it renders the word with the meaning given\./);
   /* A word in the reader's own language is not translated back into it. */
-  assert.doesNotMatch(exampleSentencePrompt({ source: "German", reader: "German", level: "B1" }), /translation/);
+  const own = exampleSentencePrompt({ source: "German", reader: "German", level: "B1" });
+  assert.doesNotMatch(own, /TRANSLATION|level/);
+  for (const reader of ["German", "Spanish"]) {
+    const more = explainMorePrompt({ source: "Spanish", reader, level: "B1" });
+    assert.match(more, /no example sentence/);
+    assert.doesNotMatch(more, /EXAMPLE:/);
+  }
+  assert.doesNotMatch(cardNotesPrompt({ term: "Spanish", reader: "German" }), /EXAMPLES:/, "nor the card's notes");
 });
 
-test("the examples already shown go with the question for another one", () => {
-  const input = exampleSentenceInput({
-    source: "Spanish", term: "impugnar", meaning: "anfechten", note: "Rechtssprache.",
-    examples: [{ sentence: "Impugnó la sentencia." }],
-  });
-  assert.match(input, /Examples already shown:\n- Impugnó la sentencia\./);
-  assert.match(exampleSentenceInput({ source: "Spanish", term: "impugnar" }), /No example has been shown yet/);
+test("the examples already there and the one meaning go with the question", () => {
+  const input = exampleSentenceInput({ source: "Spanish", term: "impugnar", meaning: "anfechten", examples: [{ sentence: "Impugnó la sentencia." }] });
+  assert.strictEqual(input, "Word (Spanish): impugnar\nMeaning: anfechten\nExamples already there:\n- Impugnó la sentencia.");
+  assert.match(exampleSentenceInput({ source: "Spanish", term: "impugnar" }), /No example yet/);
 });
 
-test("a kind written in brackets in front of the sentence is still the kind", () => {
-  assert.deepStrictEqual(
-    parseExample("[Besitz] У меня есть своя дача. | Ich habe mein eigenes Sommerhaus."),
-    { kind: "Besitz", sentence: "У меня есть своя дача.", translation: "Ich habe mein eigenes Sommerhaus." },
-  );
-  assert.deepStrictEqual(
-    parseExample("EXAMPLE: [Alltag] Wir fahren. | We drive."),
-    { kind: "Alltag", sentence: "Wir fahren.", translation: "We drive." },
-  );
-});
-
-test("one more example is told the kinds already shown, on a line of their own", () => {
-  const input = exampleSentenceInput({
-    source: "Spanish", term: "impugnar", meaning: "anfechten", note: "",
-    examples: [{ kind: "formell", sentence: "La empresa impugnó la multa." }, { kind: "", sentence: "Impugnó el testamento." }],
-  });
-  assert.ok(input.includes("- La empresa impugnó la multa."), "the sentence without its kind in front of it");
-  assert.ok(input.includes("Kinds already shown: formell"));
-  assert.ok(!exampleSentenceInput({ source: "Spanish", term: "x", examples: [] }).includes("Kinds"));
-  const system = exampleSentencePrompt({ source: "Spanish", reader: "German", level: "B1" });
-  assert.ok(system.includes("same sentence frame"), "unlike in how it is built, not only in what it shows");
-});
-
-test("a translation that is the sentence over again is not a translation", () => {
-  const one = parseExample("EXAMPLE: Bewertung | Terminal-Bench v2 misst Agenten. | Terminal-Bench v2 misst Agenten.");
-  assert.strictEqual(one.sentence, "Terminal-Bench v2 misst Agenten.");
-  assert.strictEqual(one.translation, "");
+test("each example shows the next of the word's meanings", () => {
+  assert.strictEqual(exampleMeaning("halten; unterstützen", 0), "halten");
+  assert.strictEqual(exampleMeaning("halten; unterstützen", 1), "unterstützen");
+  assert.strictEqual(exampleMeaning("halten; unterstützen", 2), "halten");
+  /* The reading window's two meanings, and a note in brackets with a comma. */
+  assert.strictEqual(exampleMeaning("Bank, Sitzbank", 1), "Sitzbank");
+  assert.strictEqual(exampleMeaning("Flur (im Haus, oben); Gang", 0), "Flur (im Haus, oben)");
+  assert.strictEqual(exampleMeaning("", 1), "");
 });
 
 test("an example written in the reader's language is turned round or dropped", () => {
-  /* Both models write the reader's own language under a term that is a name:
-     "Terminal-Bench v2 ist viel zu schwer" under an English word. */
-  assert.strictEqual(
-    parseExample("EXAMPLE:  | Terminal-Bench v2 ist viel zu schwer für uns. | ", { source: "en", reader: "de" }),
-    null,
-  );
-  /* The local model fills the two fields the other way round, which is the
-     same answer with its labels crossed. */
-  const swapped = parseExample(
-    "EXAMPLE:  | Dein Fehlen bereitet mir eine große Sehnsucht. | A tua falta causa-me uma grande saudade.",
-    { source: "pt", reader: "de" },
-  );
+  const turn = (raw, source, reader) => rightWayRound(parseExample(raw), source, reader);
+  /* Both models write the reader's own language under a term that is a name. */
+  assert.strictEqual(turn("EXAMPLE: Terminal-Bench v2 ist viel zu schwer für uns.", "en", "de"), null);
+  /* The local model writes the two the other way round. */
+  const swapped = turn("EXAMPLE: Dein Fehlen bereitet mir eine große Sehnsucht.\nTRANSLATION: A tua falta causa-me uma grande saudade.", "pt", "de");
   assert.strictEqual(swapped.sentence, "A tua falta causa-me uma grande saudade.");
   assert.strictEqual(swapped.translation, "Dein Fehlen bereitet mir eine große Sehnsucht.");
-  /* And a sentence really in the word's language is left alone. */
-  const kept = parseExample(
-    "EXAMPLE: formell | El abogado impugnó la decisión. | Der Anwalt focht die Entscheidung an.",
-    { source: "es", reader: "de" },
-  );
-  assert.strictEqual(kept.sentence, "El abogado impugnó la decisión.");
+  assert.strictEqual(turn("EXAMPLE: El abogado impugnó la decisión.\nTRANSLATION: Der Anwalt focht die Entscheidung an.", "es", "de").sentence,
+    "El abogado impugnó la decisión.");
+  /* The reader's sentence with the term dropped in (author 2026-11-22). */
+  for (const [sentence, translation] of [
+    ["Es war reine locura, so viel Geld auszugeben.", "Es war reiner Wahnsinn, so viel Geld auszugeben."],
+    ["Es ist doch locura esperar que cambie.", "Es ist doch Wahnsinn zu erwarten, dass er sich ändert."],
+    ["Es wäre eine locura dejar pasar esta oportunidad.", "Es wäre Wahnsinn, diese Gelegenheit verstreichen zu lassen."],
+    ["Es wäre eine locura no intentarlo.", "Es wäre verrückt, es nicht zu versuchen."],
+  ]) assert.strictEqual(turn(`EXAMPLE: ${sentence}\nTRANSLATION: ${translation}`, "es", "de"), null, sentence);
+  for (const [sentence, translation, reader] of [
+    ["Fue una locura enamorarse de él tan rápido.", "Es war Wahnsinn, sich so schnell in ihn zu verlieben.", "de"],
+    ["La casa es grande.", "A casa é grande.", "pt"],
+    ["El gato duerme en la cama de los niños.", "Il gatto dorme nel letto dei bambini.", "it"],
+  ]) assert.ok(turn(`EXAMPLE: ${sentence}\nTRANSLATION: ${translation}`, "es", reader), sentence);
 });
 
 /* In the reader's own language the paragraph is about the thing and comes
    without an example; a learner's question stays as it was, numbered
    through (run 80). */
-test("the longer explanation in the reader's own language has no example", () => {
+test("the longer explanation has no example, in any language", () => {
   const own = explainMorePrompt({ source: "German", reader: "German", level: "B1" });
   assert.doesNotMatch(own, /EXAMPLE/);
   assert.match(own, /no example sentence/);
@@ -156,49 +116,45 @@ test("the longer explanation in the reader's own language has no example", () =>
   for (const text of [own, learner]) {
     assert.deepStrictEqual(numbers(text), numbers(text).map((_, i) => i + 1));
   }
-  assert.strictEqual(numbers(learner).length, 11);
+  assert.strictEqual(numbers(learner).length, 9);
+  assert.match(learner, /no example sentence/);
 });
 
-/* In the reader's own language the paragraph's sentences are checked one by
-   one, and only those called TRUE stand (run 80). */
-test("a paragraph in the reader's own language keeps only the sentences called true", async () => {
+/* Asked with thinking, the rules are followed to the letter: a learner's
+   comparison names its word and is written in the language learnt, and
+   the paragraph does not hang on the note (run 150). */
+test("a learner's longer explanation names the word it compares with and stands on its own", () => {
+  const learner = explainMorePrompt({ source: "Spanish", reader: "German", level: "B1" });
+  assert.match(learner, /only where a learner would easily confuse it with another word, how the two differ, that word named/);
+  assert.match(learner, /apart from the term itself and the word it is compared with/);
+  assert.match(learner, /every word you refer to named/);
+  const own = explainMorePrompt({ source: "German", reader: "German", level: "B1" });
+  assert.doesNotMatch(own, /compared with/);
+  for (const text of [learner, own]) {
+    assert.match(text, /in a paragraph that stands on its own/);
+    assert.doesNotMatch(text, /as its continuation/);
+  }
+});
+
+/* The longer explanation is one question, asked with thinking and never
+   checked (run 142); an example the model wrote anyway is taken off. */
+test("a longer explanation is one question with thinking, its paragraph shown as written", async () => {
   const asked = [];
   const model = {
-    async chat({ system, user }) {
-      asked.push(system);
-      if (system.startsWith("You check")) {
-        assert.match(user, /^1\. Er tagt nicht öffentlich\.$/m);
-        assert.match(user, /^2\. Er wurde 1950 gegründet\.$/m);
-        assert.match(user, /^3\. Den Vorsitz hat abwechselnd eine Seite, laut Art\. 77 Abs\. 2 GG\.$/m);
-        return "1. TRUE\n2. FALSE\n3) true";
-      }
-      return "Er tagt nicht öffentlich. Er wurde 1950 gegründet. Den Vorsitz hat abwechselnd eine Seite, laut Art. 77 Abs. 2 GG.";
-    },
-  };
-  const own = await explainMore(model, { term: "Vermittlungsausschuss", text: "Der Bundesrat rief ihn an.", source: "de", reader: "de", meaning: "", note: "" });
-  assert.strictEqual(own.text, "Er tagt nicht öffentlich. Den Vorsitz hat abwechselnd eine Seite, laut Art. 77 Abs. 2 GG.");
-  assert.strictEqual(asked.length, 2);
-});
-
-/* A learner's paragraph is checked too, its examples with it: numbered after
-   the sentences, and dropped by their own verdicts (run 81). */
-test("a learner's paragraph and its examples keep only the lines called true", async () => {
-  const model = {
-    async chat({ system, user }) {
-      if (system.startsWith("You check")) {
-        assert.match(system, /for a learner of Spanish whose own language is German/);
-        assert.match(user, /^3\. Un steak bien pressé\. \(Ein Steak\.\)$/m);
-        return "1. TRUE\n2. UNSURE\n3. FALSE\n4. TRUE";
-      }
-      return "Es klingt förmlich. Es heißt auch braten.\nEXAMPLE: | Un steak bien pressé. | Ein Steak.\nEXAMPLE: formell | Impugnó la sentencia. | Er focht das Urteil an.";
+    async chat(question) {
+      asked.push(question);
+      return "Es klingt förmlich. Es heißt auch braten.\nEXAMPLE: | Un steak bien pressé. | Ein Steak.";
     },
   };
   const more = await explainMore(model, { term: "impugnó", text: "Impugnó el acuerdo.", source: "es", reader: "de", level: "B1", meaning: "", note: "" });
-  assert.strictEqual(more.text, "Es klingt förmlich.");
-  assert.deepStrictEqual(more.examples.map((one) => one.sentence), ["Impugnó la sentencia."]);
+  assert.deepStrictEqual(more, { text: "Es klingt förmlich. Es heißt auch braten.", plain: null });
+  assert.strictEqual(asked.length, 1);
+  assert.strictEqual(asked[0].think, "low");
+  assert.ok(asked[0].maxTokens > 400);
 });
 
-test("a verdict is read by its number, and a sentence without one is not kept", () => {
-  assert.deepStrictEqual(parseFactVerdicts("1. TRUE\n2: unsure\n- 4 TRUE", 4), [true, false, false, true]);
-  assert.deepStrictEqual(parseFactVerdicts("", 2), [false, false]);
+test("a longer explanation written without thinking after all says why", async () => {
+  const model = { async chat({ onPlain }) { onPlain({ kind: "unsupported" }); return "Er tagt nicht öffentlich."; } };
+  const own = await explainMore(model, { term: "Vermittlungsausschuss", text: "Der Bundesrat rief ihn an.", source: "de", reader: "de", meaning: "", note: "" });
+  assert.deepStrictEqual(own, { text: "Er tagt nicht öffentlich.", plain: { kind: "unsupported" } });
 });

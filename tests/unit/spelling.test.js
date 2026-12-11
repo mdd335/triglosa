@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert";
-import { checkerOffer, inAnotherLanguage, translationWords, languageByDictionaries, mayBeMisspelled, nearTyped, readSpelling, spellingLanguages, spellingWords, typoDistance, readWordLanguage, wordLanguage, learnedLanguageKnowing } from "../../src/spelling.js";
+import { checkerOffer, inAnotherLanguage, translationWords, languageByDictionaries, mayBeMisspelled, nearTyped, readSpelling, spellingLanguages, spellingWords, typoDistance, readWordLanguage, wordLanguage, learnedLanguageKnowing, cardSlip } from "../../src/spelling.js";
 import { spellingPrompt } from "../../src/prompts/spelling.js";
 
 const unknown = (correction = null, guesses = []) => ({ there: true, known: false, correction, guesses });
@@ -203,4 +203,25 @@ test("a short text is the one learned language whose dictionaries alone know it"
   assert.strictEqual(learnedLanguageKnowing("pronto", missing, ["es", "en"]), "",
     "a learned language without dictionaries: English alone may not claim it");
   assert.strictEqual(learnedLanguageKnowing("pronto", {}, []), "");
+});
+
+test("a card's word or meaning in another language is said only where the dictionaries are sure", () => {
+  /* author 2026-11-19: no model asked, rather too seldom than too often. */
+  const of = (map) => Object.fromEntries(Object.entries(map).map(([word, codes]) =>
+    [word, Object.fromEntries(["es", "de", "fr"].map((code) => [code, { there: true, known: codes.includes(code) }]))]));
+  const card = { termLanguage: "es", meaningLanguage: "de", languages: ["de", "es", "fr"] };
+  const verdicts = of({ Hund: ["de"], perro: ["es"], chien: ["fr"], casa: ["es", "fr"], Haus: ["de"], brazo: ["es"], Arm: ["de"] });
+  assert.deepStrictEqual(cardSlip({ ...card, term: "Hund", meaning: "perro" }, verdicts), { side: "both", language: "de", swap: true });
+  assert.deepStrictEqual(cardSlip({ ...card, term: "Hund", meaning: "" }, verdicts), { side: "word", language: "de", swap: true });
+  assert.deepStrictEqual(cardSlip({ ...card, term: "Hund", meaning: "Arm" }, verdicts), { side: "word", language: "de", swap: false });
+  assert.deepStrictEqual(cardSlip({ ...card, term: "", meaning: "perro" }, verdicts), { side: "meaning", language: "es", swap: true });
+  assert.deepStrictEqual(cardSlip({ ...card, term: "chien", meaning: "Hund" }, verdicts), { side: "word", language: "fr", swap: false });
+  assert.strictEqual(cardSlip({ ...card, term: "brazo", meaning: "Arm" }, verdicts), null, "nothing wrong");
+  assert.strictEqual(cardSlip({ ...card, term: "casa", meaning: "Haus" }, verdicts), null);
+  /* A word the side's language does not know and two others do: no word. */
+  const two = of({ gato: ["fr", "de"] });
+  assert.strictEqual(cardSlip({ ...card, term: "gato", meaning: "" }, two), null);
+  /* A dictionary missing: nothing said. */
+  const missing = { Hund: { de: { there: true, known: true }, es: { there: false, known: false } } };
+  assert.strictEqual(cardSlip({ ...card, term: "Hund", meaning: "" }, missing), null);
 });

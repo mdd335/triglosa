@@ -71,6 +71,6 @@ test("on a phone Apple's translation answers the helper's routes inside the app"
     assert.strictEqual(text.noDevice, labels(code, "mac").noDevice);
     assert.match(text.deviceIntro, /iOS/);
     assert.doesNotMatch(`${text.deviceIntro} ${text.pairsOnTheirWay}`, /macOS/);
-    assert.ok(text.paste && text.settingsDone);
+    assert.ok(text.paste && text.sheetBack);
   }
 });

@@ -79,18 +79,51 @@ export async function closeSettings() {
   return true;
 }
 
-/* The first steps, in a window of their own: opened at a start until the
-   reader says not to, and from the settings. A second call brings the one
-   already there to the front. */
-export async function openWelcome(title) {
-  if (!insideApp()) return false;
-  await shell("open_welcome_window", { title });
+/* The reader's vocabulary, in a window of its own; a second call brings the
+   one already there to the front. `word` is the entry it opens at (its id
+   in the memory); without one it opens where it was left. */
+export async function openLearn(word = "") {
+  if (!onDesktop()) return false;
+  await shell("open_learn_window", { word: word || null });
   return true;
 }
 
-export async function closeWelcome() {
-  if (!insideApp()) return false;
-  await shell("close_welcome_window");
+/* The entry the window was asked to open at, once; and being told of
+   another while it stands open. */
+export async function takeLearnWord() {
+  if (!onDesktop()) return "";
+  return (await shell("take_learn_word").catch(() => "")) || "";
+}
+
+export async function onLearnWord(handler) {
+  if (!onDesktop()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen("learn-word", () => handler());
+}
+
+export async function closeLearn() {
+  if (!onDesktop()) return false;
+  await shell("close_learn_window");
+  return true;
+}
+
+/* What the home's buttons ask of the reading window: a new translation
+   ("fresh") or a blank card ("card"). */
+export async function homeAction(what) {
+  if (!onDesktop()) return false;
+  await shell("home_action", { what });
+  return true;
+}
+
+/* Whether the app starts as the reader logs in, quietly (login.rs). */
+export async function startsAtLogin() {
+  if (!onDesktop()) return false;
+  return !!(await shell("start_at_login").catch(() => false));
+}
+
+export async function setStartAtLogin(on) {
+  if (!onDesktop()) return false;
+  await shell("set_start_at_login", { on });
   return true;
 }
 
@@ -132,6 +165,12 @@ export async function takeCard() {
   } catch {
     return null;
   }
+}
+
+/* The card window shown once its page has fitted it. */
+export async function showCard() {
+  if (!onDesktop()) return;
+  await shell("show_card_window");
 }
 
 export async function closeCard() {
@@ -197,6 +236,15 @@ export function frameChromeOf(outerHeight, pageHeight) {
      without a height: kept as no frame at all, every fit came out a frame
      too short and the page scrolled. */
   return pageHeight > 0 && chrome >= -2 && chrome <= MOST_CHROME ? Math.max(0, chrome) : null;
+}
+
+/* This window's title as the system shows it: the page's own title does not
+   reach it, so an open window keeps the old words when the language changes. */
+export async function setWindowTitle(title) {
+  document.title = title;
+  if (!onDesktop()) return;
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  await getCurrentWindow().setTitle(title).catch(() => {});
 }
 
 async function measureReadingFrame() {
@@ -274,6 +322,21 @@ export async function applyPresence({ pinned, appIcon }) {
   await shell("apply_presence", { pinned, icon: appIcon });
 }
 
+/* Light or dark for the whole app, or as the system is (`scheme`, author
+   2026-11-19). The system's own parts follow too — menus, pickers, the
+   phone's clock — and the pages with them, through prefers-color-scheme:
+   on a computer the app's theme, on a phone the windows' style. */
+export async function applyScheme({ scheme }) {
+  if (!insideApp()) return;
+  const chosen = scheme === "light" || scheme === "dark" ? scheme : null;
+  if (onPhone()) {
+    await shell("apple_translation", { route: `/scheme?style=${chosen || "system"}`, body: "" }).catch(() => {});
+    return;
+  }
+  const { setTheme } = await import("@tauri-apps/api/app");
+  await setTheme(chosen).catch(() => {});
+}
+
 /* `shortcuts` names the combination beside each of the entries a shortcut
    sets off — capture, fresh, card and the three for a screenshot — and
    leaves out what is unset. */
@@ -291,6 +354,14 @@ export async function applyTray(words, shortcuts = {}) {
     },
   });
   return true;
+}
+
+/* What is due today, beside the menu bar symbol (the shell's show_due):
+   the number, whether the reader wants it there, and the words for it under
+   the pointer where the symbol has no room for a number. */
+export async function showDueCount(count, shown, name) {
+  if (!onDesktop()) return;
+  await shell("show_due", { count, shown, name });
 }
 
 /* Two windows now hold the same settings, so a change in one has to reach the

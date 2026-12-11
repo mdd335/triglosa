@@ -59,7 +59,14 @@ pub fn recent(count: usize) -> Vec<String> {
 
 /* What the page notes for itself, from a short list: the page says only
 which of these happened, so nothing else can reach the file through it. */
-const FROM_THE_PAGE: [&str; 3] = ["page ready", "page shown", "page put away"];
+const FROM_THE_PAGE: [&str; 6] = [
+    "page ready",
+    "page shown",
+    "page put away",
+    "page stalled",
+    "sync slow",
+    "sync failed",
+];
 
 #[tauri::command]
 pub fn note_journal(what: String) {
@@ -133,6 +140,8 @@ mod tests {
         note_journal("the text the reader read".into());
         let last = recent(1);
         assert!(last[0].ends_with(" page ready"), "{last:?}");
+        note_journal("page stalled".into());
+        assert!(recent(1)[0].ends_with(" page stalled"));
         let _ = fs::remove_dir_all(&folder);
     }
 }

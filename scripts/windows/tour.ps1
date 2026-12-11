@@ -1,11 +1,10 @@
 # The short tour in the desktop session (tour.sh starts it): each way a text
-# comes in or goes out, tried once for real in Notepad, Edge's PDF view, over a
-# full-screen Edge and into Anki. One line a try, what Triglosa took read from
+# comes in or goes out, tried once for real in Notepad, over a full-screen
+# Edge and into Anki. One line a try, what Triglosa took read from
 # its trace, what it wrote from the program it wrote to.
 $dir = "C:\triglosa-tools\capture"
 $trace = "C:\triglosa-tools\trace.log"
 $answer = "Inserted by the tour"
-$word = "sentence"
 $line = "A tour sentence in a plain text editor."
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -Namespace Native -Name Tour -MemberDefinition @'
@@ -56,9 +55,14 @@ if (-not (Test-Path $trace)) { New-Item $trace -ItemType File | Out-Null }
 
 # Firefox comes back by itself at login, over everything.
 Get-Process firefox, chrome, msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+# Started by hand, Triglosa opens its home window, which would stand over
+# every program tried; closed, it is only hidden.
+$first = WindowOf (Triglosa)
+if ($first) { try { $first.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close() } catch {} }
+Start-Sleep 1
 
-# A plain text editor: the word under the pointer, the selection by shortcut,
-# and what Insert writes back.
+# A plain text editor: the selection by shortcut, and what Insert writes
+# back.
 function CloseNotepad {
   Get-Process Notepad -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Sleep 1
@@ -75,18 +79,12 @@ Start-Sleep 1
 $root = $ua::FromHandle($pad.MainWindowHandle)
 $document = $root.FindFirst($tree::Descendants, (New-Object Windows.Automation.PropertyCondition($ua::IsTextPatternAvailableProperty, $true)))
 $pattern = $document.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
-$found = $pattern.DocumentRange.FindText($word, $false, $false)
-$box = $found.GetBoundingRectangles()[0]
-$x, $y = Middle $box
+# A click into the text: the home window Triglosa opens with may hold the
+# foreground, which SetForegroundWindow alone does not take from it.
+$x, $y = Middle $pattern.DocumentRange.GetBoundingRectangles()[0]
 [void][Native.Tour]::SetCursorPos($x, $y)
-Start-Sleep -Milliseconds 400
-$before = Traced
-Press ([byte[]](0x11, 0x12, 0x57))
-$got = Taken $before
-Report "editor word" ($got.text -eq $word) "$($got.by) $($got.text)"
-Away
-
-[void][Native.Tour]::SetForegroundWindow($pad.MainWindowHandle)
+[Native.Tour]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+[Native.Tour]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
 Start-Sleep -Milliseconds 500
 $pattern.DocumentRange.FindText($line, $false, $false).Select()
 Start-Sleep -Milliseconds 300
@@ -129,34 +127,22 @@ Report "screenshot" ($got.route -eq "screen" -and $text -like "*tour*") "$($got.
 Away
 CloseNotepad
 
-# A PDF in Edge's own view, then Edge in full screen under the reading window.
-Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Sleep 1
-Remove-Item C:\triglosa-tools\edge -Recurse -Force -ErrorAction SilentlyContinue
+# Edge in full screen under the reading window, from the page's text
+# selected whole.
 $edge = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-[void](Invoke-CimMethod Win32_Process -MethodName Create -Arguments @{ CommandLine = "`"$edge`" --user-data-dir=C:\triglosa-tools\edge --no-first-run --no-default-browser-check --window-position=0,0 --window-size=1100,940 file:///C:/triglosa-tools/capture/tour.pdf" })
-Start-Sleep 7
-$view = Get-Process msedge | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
-$root = $ua::FromHandle($view.MainWindowHandle)
-# The view gives its text to no search: the first line stands where tour.pdf and this window's size put it.
-$rect = $root.Current.BoundingRectangle
-[void][Native.Tour]::SetCursorPos([int]($rect.X + $rect.Width * 0.45), [int]($rect.Y + $rect.Height * 0.255))
-Start-Sleep -Milliseconds 500
-$before = Traced
-Press ([byte[]](0x11, 0x12, 0x4A))
-$got = Taken $before
-Report "pdf" ($got.text -eq "The tour reads a word in a document.") "$($got.by) $($got.text)"
-Away
-
 Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep 1
 Remove-Item C:\triglosa-tools\edge -Recurse -Force -ErrorAction SilentlyContinue
 [void](Invoke-CimMethod Win32_Process -MethodName Create -Arguments @{ CommandLine = "`"$edge`" --user-data-dir=C:\triglosa-tools\edge --no-first-run --no-default-browser-check --start-fullscreen file:///C:/triglosa-tools/capture/page.html" })
 Start-Sleep 7
 [void][Native.Tour]::SetCursorPos(320, 162)
+[Native.Tour]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+[Native.Tour]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+Start-Sleep -Milliseconds 300
+Press ([byte[]](0x11, 0x41))
 Start-Sleep -Milliseconds 500
 $before = Traced
-Press ([byte[]](0x11, 0x12, 0x57))
+Press ([byte[]](0x11, 0xDE))
 $got = Taken $before
 Start-Sleep 1
 $app = WindowOf (Triglosa)

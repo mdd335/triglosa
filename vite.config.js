@@ -7,7 +7,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 /* Tauri serves the frontend from this dev server and, in a release build, from
    the files in dist/. The fixed port is what src-tauri/tauri.conf.json expects.
 
-   Six pages, because the settings, a flashcard, the first steps, the
+   Seven pages, because the settings, a flashcard, the vocabulary, the first steps, the
    frame over a screen and a note are each a window of their own: the shell opens them
    by name, in the dev server and in the built app alike, so each has to
    survive the build as a page of its own rather than being rolled into the
@@ -27,7 +27,7 @@ export default defineConfig({
         main: resolve(here, "index.html"),
         settings: resolve(here, "settings.html"),
         card: resolve(here, "card.html"),
-        welcome: resolve(here, "welcome.html"),
+        learn: resolve(here, "learn.html"),
         screen: resolve(here, "screen.html"),
         note: resolve(here, "note.html"),
       },

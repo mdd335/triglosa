@@ -34,7 +34,7 @@ export default {
       "настоящее время", "прошедшее время", "будущее время", "повелительное наклонение",
       "сослагательное наклонение", "инфинитив", "причастие", "деепричастие",
     ],
-    /* The forms among them that carry no person. */
+    /* The forms among them that carry no person, the infinitive first. */
     nonFinite: ["инфинитив", "причастие", "деепричастие"],
     genders: ["masculine", "feminine", "neuter"],
   },

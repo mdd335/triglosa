@@ -24,7 +24,7 @@ export default {
     tenses: [
       "الماضي", "المضارع", "الأمر", "المصدر", "اسم الفاعل", "اسم المفعول",
     ],
-    /* The forms among them that carry no person. */
+    /* The forms among them that carry no person, the infinitive first. */
     nonFinite: ["المصدر", "اسم الفاعل", "اسم المفعول"],
     genders: ["masculine", "feminine"],
   },

@@ -31,7 +31,6 @@ const LINE_END: &str = "</s>";
 
 pub struct Identifier {
     dim: usize,
-    words_before: usize,
     buckets: u32,
     minn: usize,
     maxn: usize,
@@ -102,7 +101,9 @@ impl Identifier {
             return Err("not the identifier's file".into());
         }
         let dim = bytes.u32()?;
-        let words_before = bytes.u32()?;
+        /* The words of context a line was trained with: not needed to
+        identify one. */
+        bytes.u32()?;
         let buckets = bytes.u32()?;
         let minn = bytes.u32()?;
         let maxn = bytes.u32()?;
@@ -151,7 +152,6 @@ impl Identifier {
         }
         Ok(Identifier {
             dim,
-            words_before,
             buckets: buckets as u32,
             minn,
             maxn,

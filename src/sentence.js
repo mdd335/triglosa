@@ -11,9 +11,9 @@
    longer sentence is cut at its semicolons, colons and dashes, and only
    where a clause is itself too long to a window of words around the word.
 
-   The same cut makes the sentence under the pointer, which is read as a
-   text of its own (author 2026-09-25): the whole sentence, not a clause,
-   up to POINTER_SENTENCE_MAX words. */
+   The same cut makes the next sentence stepped to, which is read as a text
+   of its own: the whole sentence, not a clause, up to WHOLE_SENTENCE_MAX
+   words. */
 
 import { stripDiacritics, wordPieces } from "./text.js";
 import { SUPPORTED, wordSet } from "./languages/index.js";
@@ -21,14 +21,14 @@ import { SUPPORTED, wordSet } from "./languages/index.js";
 /* The most words that go along. */
 export const SENTENCE_MAX = 30;
 
-/* The most words of a sentence read under the pointer. It is what the
+/* The most words of a sentence read as a text of its own. It is what the
    reader asked for, so more than goes along with a word; the bound is for
    text that has no sentence ends at all, such as a list or a table. */
-export const POINTER_SENTENCE_MAX = 60;
+export const WHOLE_SENTENCE_MAX = 60;
 
 /* Where a sentence ends: after a stop and before the next text or a line
-   break, with the exception `toSentences` in text.js makes too: a stop after
-   a single letter is an abbreviation ("z. B.", "e. g."). A stop before a
+   break, except that a stop after a single letter is an abbreviation
+   ("z. B.", "e. g."). A stop before a
    word in small letters ends nothing either ("bzw. etwas", "e.g. apples",
    "dann … kam"); in a script without small letters this asks nothing.
    Closing quotation marks and brackets after the stop belong to the
@@ -102,6 +102,29 @@ const FULL_STOP = /[。！？][”’」』）》]*$/u;
 const startsAfterFullStop = (text, i) =>
   i > 0 && /[^\s。！？”’」』）》]/u.test(text[i] || "") && FULL_STOP.test(text.slice(Math.max(0, i - 8), i));
 
+/* The most characters one reading takes: past it only the beginning is read
+   and the reader is told. Two translations and the annotations of a
+   hundred thousand characters cost more than anyone waits for or a local
+   model holds. The same number stands in the iPhone's share extension
+   (`mostCharacters` in ShareViewController.swift; a test keeps them equal). */
+export const MOST_CHARACTERS = 20000;
+
+/* The beginning of a text that is too long, cut where a sentence ends — by
+   the same shape a reading cuts by, never by a list of abbreviations — in
+   the last tenth of what is allowed; failing that at a space, and where
+   there is none at the limit itself (never between the halves of a pair). */
+export function beginningOf(text, max = MOST_CHARACTERS) {
+  const all = String(text || "");
+  if (all.length <= max) return { text: all, cut: false };
+  for (let i = max; i > max * 0.9; i--) {
+    if (boundary(all, i)) return { text: all.slice(0, i).trimEnd(), cut: true };
+  }
+  const space = all.slice(0, max + 1).search(/\s\S*$/u);
+  if (space > max * 0.9) return { text: all.slice(0, space).trimEnd(), cut: true };
+  const end = /[\ud800-\udbff]/.test(all[max - 1]) ? max - 1 : max;
+  return { text: all.slice(0, end), cut: true };
+}
+
 /* A text cut into its sentences by the same bounds a reading uses: a stop
    that shortens a word ("Abs. 2", "Nr. 5") cuts nothing. For a paragraph a
    model wrote, whose sentences are checked one by one. */
@@ -126,27 +149,6 @@ export function sentencesOf(text) {
 const AFTER_REFERENCE = /\p{L}[.!?…]["'”’»“‘›]*(?:\[[^[\]\s]{1,10}\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]+)+$/u;
 const startsAfterReference = (text, i) =>
   /[\p{Lu}\p{Lt}]/u.test(text[i] || "") && AFTER_REFERENCE.test(text.slice(Math.max(0, i - 40), i));
-
-/* Two blocks of a page given as one text, with nothing between them. What
-   the screen shows is then the better reading. Three ways it shows:
-   - two sentences ("thirteen.Un");
-   - an address glued to the word before it ("Basecamphttps://"), and
-   - a sentence glued to the line before it ("lstmDas Ziel"): a word in
-     small letters running into a capital that starts a function word of
-     one of the languages — both from a search result in Chrome (author
-     2026-10-31), its name, address and text as one.
-   A name with a capital inside ("JavaScript", "PowerPoint") starts no
-   function word; one that does ("LinkedIn ist") is read off the screen
-   too, which costs only the time. */
-const GLUED = /\p{Ll}{2}(\p{Lu}\p{Ll}*)(?=[\s,;:])/gu;
-let functionWords = null;
-const isFunctionWord = (word) => {
-  functionWords ||= new Set(SUPPORTED.flatMap((code) => [...wordSet(code, "functionWords")]));
-  return functionWords.has(stripDiacritics(word).toLowerCase());
-};
-export const runsTogether = (text) => /\p{Ll}[.!?]\p{Lu}\p{Ll}/u.test(text)
-  || /\p{L}https?:\/\//u.test(text)
-  || [...String(text).matchAll(GLUED)].some((glued) => isFunctionWord(glued[1]));
 
 /* A word broken over two lines, joined again with its hyphen: "Fahr-rad"
    rather than guessing whether the hyphen was the word's own. A word
@@ -294,19 +296,11 @@ export function sentenceAround(text, word, at = 0) {
   };
 }
 
-/* The sentence under the pointer, cut out of the text around the word the
-   pointer was on: `{ text, start, end }`, where start and end are its place
-   in that text, for lighting it up. Null where the text holds none. */
-export function sentenceUnder(around, length) {
-  if (!around?.text) return null;
-  const span = sentenceSpan(around.text, around.at, length, POINTER_SENTENCE_MAX);
-  return span && { text: joined(around.text.slice(span.start, span.end)), ...span };
-}
-
 /* The sentence after text[after), for stepping on through a text from a
    sentence or a selection read in a program (author 2026-10-07): cut out of
    the text that came along with it, never asked of the program again.
-   `{ text, start, end }` as `sentenceUnder` answers, or null where the text
+   `{ text, start, end }`, where start and end are its place in that text,
+   for lighting it up, or null where the text
    holds no further one. A sentence running to the end of a text the shell
    cut short (`cut`) may go on beyond it and is none; a line without a
    letter — a list's number, a rule — is passed over. */
@@ -317,7 +311,7 @@ export function sentenceAfter(around, after) {
     const first = rest.search(/[\p{L}\p{N}]/u);
     if (first === -1) return null;
     if (around.cut !== false && bounds(rest, first, first + 1).end === rest.length) return null;
-    const span = sentenceSpan(rest, first, 1, POINTER_SENTENCE_MAX, true);
+    const span = sentenceSpan(rest, first, 1, WHOLE_SENTENCE_MAX, true);
     if (!span) return null;
     /* A sentence too long to be read in one step ends its first part at
        the last comma or clause mark among its words that stands outside a

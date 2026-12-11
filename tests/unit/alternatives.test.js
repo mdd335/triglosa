@@ -24,7 +24,7 @@ test("the word itself is the first translation where the other language uses it 
     [{ text: "easy", note: "umgangssprachlich" }, { text: "einfach", note: "= leicht" }]);
   assert.deepStrictEqual(parseAlternatives("Wiedergabeliste | üblich\nPlaylist | Musik", "playlist", "de", "de", "es"),
     [{ text: "Wiedergabeliste", note: "üblich" }], "further down it is still the word again");
-  assert.deepStrictEqual(parseAlternatives("easy | -\nfácil | -", "easy", "de", "de", "de"), [{ text: "fácil", note: "-" }],
+  assert.deepStrictEqual(parseAlternatives("easy | -\nfácil | -", "easy", "de", "de", "de"), [{ text: "fácil", note: "" }],
     "not where the list is in the word's own language");
 });
 
@@ -60,6 +60,46 @@ test("an English note is put into the reader's language where the pack knows how
 test("markup the model wraps around a field is not part of it", () => {
   const out = parseAlternatives("<target>ungeduldig</target> | <note>häufigste Entsprechung</note>", "بفارغ الصبر", "de");
   assert.deepStrictEqual(out, [{ text: "ungeduldig", note: "häufigste Entsprechung" }]);
+});
+
+test("a tag opened in the first field and closed in the last is taken off both", () => {
+  /* A card made from what was copied, "scold" for a German reader (author
+     2026-11-29): its meanings came as "translation>schimpfen" and
+     "translation>ausschelten", the note "veraltet, förmlich</translation". */
+  const raw = "<translation>schimpfen | </translation>\n<translation>ausschelten | veraltet, förmlich</translation>\n<translation>rügen | förmlich, tadelnd</translation>";
+  assert.deepStrictEqual(parseAlternatives(raw, "scold", "de", "de", "en"), [
+    { text: "schimpfen", note: "" },
+    { text: "ausschelten", note: "veraltet, förmlich" },
+    { text: "rügen", note: "förmlich, tadelnd" },
+  ]);
+  /* Opened only, or around lines of their own. */
+  assert.deepStrictEqual(parseAlternatives("<translation>schimpfen |\n<translation>ausschelten | veraltet", "scold", "de", "de", "en"), [
+    { text: "schimpfen", note: "" },
+    { text: "ausschelten", note: "veraltet" },
+  ]);
+  assert.deepStrictEqual(parseAlternatives("<translation>\nschimpfen | <note></note>\n</translation>", "scold", "de", "de", "en"), [
+    { text: "schimpfen", note: "" },
+  ]);
+  /* The cloud model's own answer for "sgridare" and a German reader
+     (run 136), which made a card's meanings "translation>schimpfen;
+     translation>ausschimpfen (/translation)". */
+  const kept = "<translation>schimpfen | </translation>\n<translation>ausschimpfen | </translation>\n<translation>anbrüllen | umgangssprachlich</translation>";
+  assert.deepStrictEqual(parseAlternatives(kept, "sgridare", "de", "de", "it"), [
+    { text: "schimpfen", note: "" },
+    { text: "ausschimpfen", note: "" },
+    { text: "anbrüllen", note: "umgangssprachlich" },
+  ]);
+});
+
+test("the shape written back is no translation and no note", () => {
+  /* The cloud model's whole answer for a rare Russian word, and for
+     "sgridare" and a German reader, whose card then had "translation" for
+     its meaning (run 136). */
+  assert.deepStrictEqual(parseAlternatives("<translation>", "сподручно", "de", "de", "ru"), []);
+  assert.deepStrictEqual(parseAlternatives("<translation> | <note>", "sgridare", "de", "de", "it"), []);
+  assert.deepStrictEqual(parseAlternatives("schelten | <note>", "scold", "de", "de", "en"), [{ text: "schelten", note: "" }]);
+  /* A word in the field's brackets is still that word. */
+  assert.deepStrictEqual(parseAlternatives("<Arbeit> | <Alltag>", "work", "de", "de", "en"), [{ text: "Arbeit", note: "Alltag" }]);
 });
 
 test("a translation of a word in lower case is written in lower case", () => {
@@ -106,4 +146,56 @@ test("the same word under another article, or without one, is one entry", () => 
   assert.deepStrictEqual(
     parseAlternatives("pasarse por | umgangssprachlich\npasar por | neutral", "swing by", "de", "es", "en").map((e) => e.text),
     ["pasarse por", "pasar por"]);
+});
+
+test("a dash in front of a note is taken off, a hyphenated note kept", () => {
+  assert.deepStrictEqual(parseAlternatives("arc | - arme\noignon | – légume", "лук", "fr"), [
+    { text: "arc", note: "arme" }, { text: "oignon", note: "légume" },
+  ]);
+  assert.strictEqual(parseAlternatives("e-mail | E-Mail-Sprache", "Mail", "de")[0].note, "E-Mail-Sprache");
+});
+
+test("a dash alone is a note left empty", () => {
+  /* "nuez | -" brought a card's meaning a note of one dash. */
+  assert.deepStrictEqual(parseAlternatives("nuez | -\nnueces | – \ncoco | — tropical", "Nuss", "de", "es", "de"),
+    [{ text: "nuez", note: "" }, { text: "nueces", note: "" }, { text: "coco", note: "tropical" }]);
+});
+
+test("a note of up to six words stays whole, its comma included", () => {
+  assert.deepStrictEqual(parseAlternatives("guay | familier, Espagne\nspring | in this sentence, a water source", "cool", "fr", "es", "en"),
+    [{ text: "guay", note: "familier, Espagne" }, { text: "spring", note: "in this sentence, a water source" }]);
+});
+
+test("a longer note keeps what stands before its first comma or semicolon", () => {
+  assert.deepStrictEqual(parseAlternatives(
+    "prophecy | förmlicher, religious or eher schriftlich, a divinely inspired foretelling\n"
+    + "la cuenta | en restaurantes y bares, la cuenta a pagar\nbonito | eher für Sichtbares, Schönes; in Lateinamerika häufig",
+    "Vorhersage", "de", "en", "de"),
+  [{ text: "prophecy", note: "förmlicher" }, { text: "la cuenta", note: "en restaurantes y bares" },
+    { text: "bonito", note: "eher für Sichtbares" }]);
+});
+
+test("a comma inside a bracket does not cut a note", () => {
+  assert.deepStrictEqual(parseAlternatives("diriger | to manage (a business, a team), more formal", "run", "en", "fr", "en"),
+    [{ text: "diriger", note: "to manage (a business, a team)" }]);
+});
+
+test("a note still longer than six words goes, the line stays", () => {
+  assert.deepStrictEqual(parseAlternatives(
+    "forecast | usually used for weather or economic predictions, neutral\nthe nut | the usual word for the fruit or kernel",
+    "Vorhersage", "en", "en", "de"),
+  [{ text: "forecast", note: "" }, { text: "the nut", note: "" }]);
+});
+
+test("a note where the model thinks aloud goes, the line stays", () => {
+  const raw = [
+    "legal | Spanish-Portuguese? No — the input is Portuguese",
+    "la banco | banco de dinero o entidad financiera... no, wait.",
+    "the nuisance | … no",
+    "el coche | Correct output:",
+    "auto | sí — en América",
+  ].join("\n");
+  assert.deepStrictEqual(parseAlternatives(raw, "x", "es", "es", "pt").map((one) => one.note), ["", "", ""]);
+  assert.deepStrictEqual(parseAlternatives("el coche | Correct output:\nauto | sí — en América", "x", "es", "es", "pt"),
+    [{ text: "el coche", note: "" }, { text: "auto", note: "" }]);
 });

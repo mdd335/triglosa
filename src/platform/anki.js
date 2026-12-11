@@ -110,15 +110,18 @@ export function createAnkiBackend(post = ankiPost) {
     /* Started in the background, then asked for until it answers. Anki has a
        collection to open before it listens, so the first few tries fail even
        on a machine where everything is right. */
-    async start(wait = (ms) => new Promise((done) => setTimeout(done, ms))) {
+    async start(wait = (ms) => new Promise((done) => setTimeout(done, ms)), launch = launchAnki) {
       if (await this.answering()) return true;
+      let started = true;
       try {
-        await launchAnki();
+        await launch();
       } catch {
-        /* Not installed, or macOS refused. The next twenty tries say so
-           without a second message. */
+        /* Not installed, or macOS refused. Anki may still have been started
+           by hand a moment ago, so a few more tries (about two seconds)
+           and then it is said, instead of fourteen seconds of waiting. */
+        started = false;
       }
-      for (let attempt = 0; attempt < 20; attempt++) {
+      for (let attempt = 0; attempt < (started ? 20 : 3); attempt++) {
         await wait(700);
         if (await this.answering()) return true;
       }
@@ -173,6 +176,34 @@ export function createAnkiBackend(post = ankiPost) {
       }
     },
 
+    /* Where a note's cards lie, and moved into the deck chosen where they
+       do not. An AnkiConnect from before its rework of 2026 names the deck
+       in a way Anki 26 no longer reads, and every note lands in "Default"
+       (author 2026-12-06). Moving touches the new note's own cards and
+       nothing else; a check that cannot be made leaves the card as Anki
+       placed it and says nothing, one that cannot be put right says where
+       it lies. Anki's deck names know no case. */
+    async placed(note, deck) {
+      const same = (name) => String(name || "").normalize("NFC").toLowerCase() === deck.normalize("NFC").toLowerCase();
+      const elsewhere = async (cards) => (await listing("cardsInfo", { cards })).filter((one) => !same(one.deckName));
+      let cards;
+      let wrong;
+      try {
+        cards = await listing("findCards", { query: `nid:${note}` });
+        wrong = cards.length ? await elsewhere(cards) : [];
+      } catch {
+        return null;
+      }
+      if (!wrong.length) return null;
+      try {
+        await call("changeDeck", { cards: wrong.map((one) => one.cardId), deck });
+        const still = await elsewhere(cards);
+        return still.length ? { kind: "misplaced", detail: "", lies: still[0].deckName } : null;
+      } catch {
+        return { kind: "misplaced", detail: "", lies: wrong[0].deckName };
+      }
+    },
+
     /* Duplicates are Anki's own business: it compares the note type's first
        field, whichever of the three the reader put there. */
     async add(card, { deck, noteType, fields }) {
@@ -194,17 +225,17 @@ export function createAnkiBackend(post = ankiPost) {
         order = [];
       }
       try {
-        return readAddResult(
-          await call("addNote", {
-            note: {
-              deckName: deck,
-              modelName: noteType,
-              fields: noteFields(card, fields, order),
-              tags: [CARD_TAG],
-              options: { allowDuplicate: false, duplicateScope: "deck" },
-            },
-          }),
-        );
+        const answer = await call("addNote", {
+          note: {
+            deckName: deck,
+            modelName: noteType,
+            fields: noteFields(card, fields, order),
+            tags: [CARD_TAG],
+            options: { allowDuplicate: false, duplicateScope: "deck" },
+          },
+        });
+        const added = readAddResult(answer);
+        return added.kind === "saved" ? (await this.placed(answer.result, deck)) || added : added;
       } catch (error) {
         /* Not an answer from Anki but the request itself failing — the port
            closed mid-question, or a reply this end could not read. */

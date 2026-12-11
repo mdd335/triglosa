@@ -6,9 +6,13 @@
    not the address's path, not a word of what was read. The reader sees the
    whole of it before pasting it anywhere. */
 
+/* What the shell and the service say may carry the address that was asked,
+   path and all; the report names the host and nothing after it. */
+const withoutPaths = (detail) => String(detail).replace(/\bhttps?:\/\/[^\s/?#)]+[^\s)]*/gi, (url) => url.match(/^https?:\/\/[^\s/?#)]+/i)[0]);
+
 /* One failure of the reading window, as the diagnostics keep it. */
 export function faultLine(fault, when = new Date()) {
-  const parts = [when.toISOString(), fault?.kind || "unknown", fault?.status || "", fault?.detail || ""];
+  const parts = [when.toISOString(), fault?.kind || "unknown", fault?.status || "", withoutPaths(fault?.detail || "")];
   return parts.filter((part) => part !== "").join(" ").slice(0, 300);
 }
 

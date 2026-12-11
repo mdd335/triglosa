@@ -65,13 +65,19 @@ mod platform {
     use super::{collection_behavior, Spaces};
 
     extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
         fn sel_registerName(name: *const c_char) -> *const c_void;
         fn objc_msgSend();
     }
 
-    fn selector(name: &str) -> *const c_void {
+    pub(super) fn selector(name: &str) -> *const c_void {
         let name = CString::new(name).expect("a selector with no zero byte in it");
         unsafe { sel_registerName(name.as_ptr()) }
+    }
+
+    pub(super) fn class_named(name: &str) -> *mut c_void {
+        let name = CString::new(name).expect("a class name");
+        unsafe { objc_getClass(name.as_ptr()) }
     }
 
     /* Must run on the main thread, like everything else that touches a
@@ -166,6 +172,10 @@ mod platform {
     pub struct Finish {
         pub mark: String,
         pub shortcuts: Vec<(String, String, u64)>,
+        /* Entries with a few grey words at their right edge, where a
+        shortcut stands on others: the title, then the words. Greyed or
+        not, these stay entries, never headings. */
+        pub badges: Vec<(String, String)>,
     }
 
     static FINISH: std::sync::Mutex<Option<Finish>> = std::sync::Mutex::new(None);
@@ -184,7 +194,6 @@ mod platform {
 
     fn watch_menus() {
         extern "C" {
-            fn objc_getClass(name: *const c_char) -> *mut c_void;
             fn objc_allocateClassPair(
                 superclass: *mut c_void,
                 name: *const c_char,
@@ -215,11 +224,10 @@ mod platform {
         ) = unsafe { std::mem::transmute(send) };
 
         let name = CString::new("TriglosaMenuWatch").expect("a class name");
-        let base = CString::new("NSObject").expect("a class name");
         let types = CString::new("v@:@").expect("a method type");
         let began = selector("menuBegan:");
         let class = unsafe {
-            let class = objc_allocateClassPair(objc_getClass(base.as_ptr()), name.as_ptr(), 0);
+            let class = objc_allocateClassPair(class_named("NSObject"), name.as_ptr(), 0);
             if class.is_null() {
                 return;
             }
@@ -229,9 +237,8 @@ mod platform {
         };
         /* Never released: it watches for as long as the app runs. */
         let watcher = object(class, selector("new"));
-        let center_class = CString::new("NSNotificationCenter").expect("a class name");
         let center = object(
-            unsafe { objc_getClass(center_class.as_ptr()) },
+            class_named("NSNotificationCenter"),
             selector("defaultCenter"),
         );
         if watcher.is_null() || center.is_null() {
@@ -261,23 +268,23 @@ mod platform {
         if menu.is_null() || entry_titled(menu, &finish.mark).is_null() {
             return;
         }
-        greyed_entries_as_headings(menu);
+        greyed_entries_as_headings(menu, &finish.badges);
         for (title, key, mask) in &finish.shortcuts {
             key_equivalent(menu, title, key, *mask);
+        }
+        /* A language line with nothing due keeps its place among the
+        others (it is no heading) but has nothing at its right. */
+        for (title, words) in finish.badges.iter().filter(|(_, words)| !words.is_empty()) {
+            badge(menu, title, words);
         }
     }
 
     fn ns_string(text: &str) -> *mut c_void {
-        extern "C" {
-            fn objc_getClass(name: *const c_char) -> *mut c_void;
-        }
         let send = objc_msgSend as *const ();
         let from_utf8: extern "C" fn(*mut c_void, *const c_void, *const c_char) -> *mut c_void =
             unsafe { std::mem::transmute(send) };
-        let class = CString::new("NSString").expect("a class name");
-        let (string_class, Ok(text)) =
-            (unsafe { objc_getClass(class.as_ptr()) }, CString::new(text))
-        else {
+        let string_class = class_named("NSString");
+        let Ok(text) = CString::new(text) else {
             return std::ptr::null_mut();
         };
         if string_class.is_null() {
@@ -304,11 +311,9 @@ mod platform {
     /* Every greyed entry drawn as a section heading — the small grey bold
     line macOS writes over a group of entries. muda has no such item, so a
     greyed one is built and swapped for AppKit's own, with the same title.
-    The menu has no other greyed entry. */
-    fn greyed_entries_as_headings(menu: *mut c_void) {
-        extern "C" {
-            fn objc_getClass(name: *const c_char) -> *mut c_void;
-        }
+    An entry with words at its right edge is greyed only for having nothing
+    to do now, and stays an entry. */
+    fn greyed_entries_as_headings(menu: *mut c_void, badges: &[(String, String)]) {
         let send = objc_msgSend as *const ();
         let object: extern "C" fn(*mut c_void, *const c_void) -> *mut c_void =
             unsafe { std::mem::transmute(send) };
@@ -325,8 +330,7 @@ mod platform {
         let insert: extern "C" fn(*mut c_void, *const c_void, *mut c_void, i64) =
             unsafe { std::mem::transmute(send) };
 
-        let class = CString::new("NSMenuItem").expect("a class name");
-        let item_class = unsafe { objc_getClass(class.as_ptr()) };
+        let item_class = class_named("NSMenuItem");
         if item_class.is_null() {
             return;
         }
@@ -340,7 +344,11 @@ mod platform {
                 continue;
             }
             let title = object(entry, selector("title"));
-            if title.is_null() {
+            if title.is_null()
+                || badges
+                    .iter()
+                    .any(|(named, _)| entry_titled(menu, named) == entry)
+            {
                 continue;
             }
             let heading = with(item_class, selector("sectionHeaderWithTitle:"), title);
@@ -350,6 +358,33 @@ mod platform {
             remove(menu, selector("removeItemAtIndex:"), index);
             insert(menu, selector("insertItem:atIndex:"), heading, index);
         }
+    }
+
+    /* A few grey words at the right edge of the entry with this title, in
+    the place and colour of a shortcut: AppKit's badge for a menu entry
+    (macOS 14 on), which greys with its entry. */
+    fn badge(menu: *mut c_void, title: &str, words: &str) {
+        let send = objc_msgSend as *const ();
+        let object: extern "C" fn(*mut c_void, *const c_void) -> *mut c_void =
+            unsafe { std::mem::transmute(send) };
+        let with: extern "C" fn(*mut c_void, *const c_void, *mut c_void) -> *mut c_void =
+            unsafe { std::mem::transmute(send) };
+        let set_object: extern "C" fn(*mut c_void, *const c_void, *mut c_void) =
+            unsafe { std::mem::transmute(send) };
+        let entry = entry_titled(menu, title);
+        let badge_class = class_named("NSMenuItemBadge");
+        let words = ns_string(words);
+        if entry.is_null() || badge_class.is_null() || words.is_null() {
+            return;
+        }
+        let made = object(badge_class, selector("alloc"));
+        let badge = with(made, selector("initWithString:"), words);
+        if badge.is_null() {
+            return;
+        }
+        /* The entry holds it from here; the one this call made goes. */
+        set_object(entry, selector("setBadge:"), badge);
+        object(badge, selector("release"));
     }
 
     /* A key equivalent written beside the entry with this title. */
@@ -395,19 +430,12 @@ mod platform {
     /* The program macOS counts as the one in front. A panel that comes
     forward without bringing this app along leaves it where it was. */
     pub fn front_program() -> i32 {
-        extern "C" {
-            fn objc_getClass(name: *const c_char) -> *mut c_void;
-        }
         let send = objc_msgSend as *const ();
         let object: extern "C" fn(*mut c_void, *const c_void) -> *mut c_void =
             unsafe { std::mem::transmute(send) };
         let number: extern "C" fn(*mut c_void, *const c_void) -> i32 =
             unsafe { std::mem::transmute(send) };
-        let class = CString::new("NSWorkspace").expect("a class name");
-        let workspace = object(
-            unsafe { objc_getClass(class.as_ptr()) },
-            selector("sharedWorkspace"),
-        );
+        let workspace = shared("NSWorkspace", "sharedWorkspace");
         if workspace.is_null() {
             return 0;
         }
@@ -416,6 +444,68 @@ mod platform {
             return 0;
         }
         number(front, selector("processIdentifier"))
+    }
+
+    /* An app that turns ordinary while it is active keeps the menu bar of
+    the program before it until it is activated anew: Finder is made the
+    active program for a moment (`hand_over`), and this app takes it back
+    a little later (`take_back`) — at once, nothing changed (tried in the
+    Mac VM; the Dock does not count as a program in front). */
+    fn shared(class_name: &str, getter: &str) -> *mut c_void {
+        let send = objc_msgSend as *const ();
+        let object: extern "C" fn(*mut c_void, *const c_void) -> *mut c_void =
+            unsafe { std::mem::transmute(send) };
+        object(class_named(class_name), selector(getter))
+    }
+
+    pub fn hand_over() {
+        let send = objc_msgSend as *const ();
+        let object: extern "C" fn(*mut c_void, *const c_void) -> *mut c_void =
+            unsafe { std::mem::transmute(send) };
+        let with: extern "C" fn(*mut c_void, *const c_void, *const c_char) -> *mut c_void =
+            unsafe { std::mem::transmute(send) };
+        let given: extern "C" fn(*mut c_void, *const c_void, *mut c_void) -> *mut c_void =
+            unsafe { std::mem::transmute(send) };
+        let options: extern "C" fn(*mut c_void, *const c_void, u64) -> bool =
+            unsafe { std::mem::transmute(send) };
+        let finder = CString::new("com.apple.finder").expect("an identifier");
+        let name = with(
+            class_named("NSString"),
+            selector("stringWithUTF8String:"),
+            finder.as_ptr(),
+        );
+        let found = given(
+            class_named("NSRunningApplication"),
+            selector("runningApplicationsWithBundleIdentifier:"),
+            name,
+        );
+        let first = if found.is_null() {
+            found
+        } else {
+            object(found, selector("firstObject"))
+        };
+        if !first.is_null() {
+            options(first, selector("activateWithOptions:"), 0);
+        }
+    }
+
+    /* Whether this app is the one in front, its menu bar the one shown. */
+    pub fn app_active() -> bool {
+        let send = objc_msgSend as *const ();
+        let ask: extern "C" fn(*mut c_void, *const c_void) -> bool =
+            unsafe { std::mem::transmute(send) };
+        let app = shared("NSApplication", "sharedApplication");
+        !app.is_null() && ask(app, selector("isActive"))
+    }
+
+    pub fn take_back() {
+        let send = objc_msgSend as *const ();
+        let flag: extern "C" fn(*mut c_void, *const c_void, bool) =
+            unsafe { std::mem::transmute(send) };
+        let app = shared("NSApplication", "sharedApplication");
+        if !app.is_null() {
+            flag(app, selector("activateIgnoringOtherApps:"), true);
+        }
     }
 
     /* Seconds since a mouse button last went down anywhere. The system's own
@@ -619,8 +709,8 @@ it where the caller points — what Rust's C calling convention does for a
 return value of that size anyway. */
 #[cfg(target_os = "macos")]
 mod animate {
-    use std::ffi::{c_void, CString};
-    use std::os::raw::c_char;
+    use super::platform::{class_named, selector};
+    use std::ffi::c_void;
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -632,16 +722,9 @@ mod animate {
     }
 
     extern "C" {
-        fn sel_registerName(name: *const c_char) -> *const c_void;
-        fn objc_getClass(name: *const c_char) -> *mut c_void;
         fn objc_msgSend();
         #[cfg(target_arch = "x86_64")]
         fn objc_msgSend_stret();
-    }
-
-    fn selector(name: &str) -> *const c_void {
-        let name = CString::new(name).expect("a selector with no zero byte in it");
-        unsafe { sel_registerName(name.as_ptr()) }
     }
 
     pub const DURATION: f64 = 0.18;
@@ -675,8 +758,7 @@ mod animate {
             set_frame(ns_window, selector("setFrame:display:"), wanted, true);
             return;
         }
-        let name = CString::new("NSAnimationContext").expect("a class name");
-        let context_class = unsafe { objc_getClass(name.as_ptr()) };
+        let context_class = class_named("NSAnimationContext");
         plain(context_class, selector("beginGrouping"));
         let context = object(context_class, selector("currentContext"));
         duration(context, selector("setDuration:"), DURATION);
@@ -769,7 +851,29 @@ pub fn in_live_resize(window: &tauri::WebviewWindow) -> bool {
             .map(animate::in_live_resize)
             .unwrap_or(false)
     }
-    #[cfg(not(target_os = "macos"))]
+    /* The window's thread is in the system's move-or-size loop while an
+    edge or the title bar is held; a fit then fights the hand, and the
+    window flickers between the two heights. */
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetGUIThreadInfo, GetWindowThreadProcessId, GUITHREADINFO, GUI_INMOVESIZE,
+        };
+        let Ok(handle) = window.hwnd() else {
+            return false;
+        };
+        let mut info = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        unsafe {
+            let thread = GetWindowThreadProcessId(handle, None);
+            thread != 0
+                && GetGUIThreadInfo(thread, &mut info).is_ok()
+                && (info.flags.0 & GUI_INMOVESIZE.0) != 0
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = window;
         false
@@ -924,6 +1028,26 @@ pub fn without_window_buttons(window: &tauri::WebviewWindow) {
     let _ = window;
 }
 
+/* After the app turned ordinary: its own menu bar shown (see
+platform::hand_over). Each must be called on the main thread, the second a
+moment after the first. */
+pub fn hand_over() {
+    #[cfg(target_os = "macos")]
+    platform::hand_over();
+}
+
+pub fn take_back() {
+    #[cfg(target_os = "macos")]
+    platform::take_back();
+}
+
+pub fn app_active() -> bool {
+    #[cfg(target_os = "macos")]
+    return platform::app_active();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 /* The window in front and focused, on Windows.
 
 Windows lets a program take the foreground only while it is the one the
@@ -976,8 +1100,16 @@ pub fn bring_to_front(window: &tauri::WebviewWindow) {
             return;
         }
     }
+    /* An ordinary window (the card's) the same: the window made key is not
+    the page being first responder. A page that took its caret while the
+    window was still hidden showed it and swallowed the typing until a Tab
+    moved the focus. */
     #[allow(unreachable_code)]
-    let _ = window.set_focus();
+    {
+        let _ = window.set_focus();
+        #[cfg(target_os = "macos")]
+        let _ = AsRef::<tauri::Webview>::as_ref(window).set_focus();
+    }
 }
 
 /* How far the window's frame reaches past what can be seen of it, in
@@ -1060,7 +1192,11 @@ its greyed entries drawn as section headings, and each shortcut beside the
 entry it belongs to. `mark` is the title of one of its entries, which tells
 it from every other menu. Left as muda built it where AppKit does not
 answer. */
-pub fn finish_tray_menu(mark: &str, shortcuts: Vec<(String, String)>) {
+pub fn finish_tray_menu(
+    mark: &str,
+    shortcuts: Vec<(String, String)>,
+    badges: Vec<(String, String)>,
+) {
     #[cfg(target_os = "macos")]
     platform::finish_menu_on_open(platform::Finish {
         mark: mark.to_string(),
@@ -1070,9 +1206,10 @@ pub fn finish_tray_menu(mark: &str, shortcuts: Vec<(String, String)>) {
                 key_and_mask(&accelerator).map(|(key, mask)| (title, key, mask))
             })
             .collect(),
+        badges,
     });
     #[cfg(not(target_os = "macos"))]
-    let _ = (mark, shortcuts);
+    let _ = (mark, shortcuts, badges);
 }
 
 #[cfg(test)]

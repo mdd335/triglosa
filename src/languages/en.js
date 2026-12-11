@@ -20,7 +20,7 @@ export default {
       "present perfect", "past perfect", "future", "conditional", "imperative",
       "infinitive", "gerund", "participle",
     ],
-    /* The forms among them that carry no person. */
+    /* The forms among them that carry no person, the infinitive first. */
     nonFinite: ["infinitive", "gerund", "participle"],
     genders: [],
   },

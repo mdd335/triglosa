@@ -14,9 +14,8 @@ import { onDesktop, shell } from "./env.js";
 
 /* Register the combinations, or give up the ones held before — `hotkey`,
    `freshHotkey`, `cardHotkey`, the three for a screenshot
-   (`screenHotkey`, `screenCopyHotkey`, `screenCardHotkey`), `wordHotkey` and
-   `sentenceHotkey` as the settings name them; the last two on the Mac only where the permission is
-   used, the one way there to what is under the pointer. A combination
+   (`screenHotkey`, `screenCopyHotkey`, `screenCardHotkey`) as the settings
+   name them. A combination
    left out, or null, is not held: that is how a reader who cleared a field
    is honoured, and how the recorder lets go of all of them at once.
 
@@ -37,8 +36,6 @@ export async function registerShortcuts(hotkeys = {}) {
         capture: accelerator(hotkeys.hotkey),
         fresh: accelerator(hotkeys.freshHotkey),
         card: accelerator(hotkeys.cardHotkey),
-        word: accelerator(hotkeys.wordHotkey),
-        sentence: accelerator(hotkeys.sentenceHotkey),
         screen: accelerator(hotkeys.screenHotkey),
         screenCopy: accelerator(hotkeys.screenCopyHotkey),
         screenCard: accelerator(hotkeys.screenCardHotkey),
@@ -50,23 +47,8 @@ export async function registerShortcuts(hotkeys = {}) {
   }
 }
 
-/* A force click on the Mac's trackpad, listened for or not, and whether it
-   reads the word under the pointer ("word") or the sentence ("sentence").
-   What it reads arrives the way a shortcut's selection does (onCapture).
-   Answers whether clicks are heard now — not before the permission is
-   there, so it is asked again when that changes. */
-export async function listenForForceClick(mode) {
-  if (!onDesktop()) return false;
-  try {
-    return await shell("set_force_click", { on: !!mode, sentence: mode === "sentence" });
-  } catch {
-    return false;
-  }
-}
-
-/* The stretch of the text around the word under the pointer that was cut
-   out as its sentence, or grown to the whole word, lit up where it stands
-   on the screen — [start, end) in that text. */
+/* A stretch of the text a selection came with — the sentence stepped to —
+   lit up where it stands on the screen: [start, end) in that text. */
 export async function lightUp(start, end) {
   if (!onDesktop()) return;
   await shell("light_up", { start, end }).catch(() => {});

@@ -5,10 +5,11 @@ opener for dictionary links. The window itself is described in
 tauri.conf.json. */
 
 use std::fs;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use crate::journal;
-use crate::settings::settings_file;
+use crate::login;
 use crate::{
     align, capture, diagnostics, highlight, identify, keyboard, keychain, model, overlay, screen,
     settings, spelling, update,
@@ -45,6 +46,11 @@ impl Default for SettingsName {
     }
 }
 
+/* The word the vocabulary window was asked to open at, until its page has
+taken it: a page still loading hears no event. */
+#[derive(Default)]
+struct LearnAsked(Mutex<Option<String>>);
+
 /* The card each card window holds, by the window's label.
 
 Handed over here rather than through an event, because there is no moment
@@ -57,7 +63,72 @@ of a card still being written. */
 #[derive(Default)]
 struct PendingCard {
     cards: Mutex<std::collections::HashMap<String, String>>,
-    next: std::sync::atomic::AtomicUsize,
+    next: AtomicUsize,
+    /* Each open window's kind of card (`card_kind`), for the height it
+    settles on. */
+    kinds: Mutex<std::collections::HashMap<String, String>>,
+}
+
+/* What decides a card window's height before its page has drawn: a blank
+card, or one with only its word written, always comes out alike. A card
+with a meaning or a sentence is as tall as they are, and has no kind. */
+fn card_kind(card: &str) -> Option<&'static str> {
+    let value: serde_json::Value = serde_json::from_str(card).ok()?;
+    let filled = |key: &str| {
+        value
+            .get(key)
+            .and_then(|field| field.as_str())
+            .is_some_and(|text| !text.trim().is_empty())
+    };
+    let sentence = value
+        .get("context")
+        .and_then(|context| context.get("sentence"))
+        .and_then(|text| text.as_str())
+        .is_some_and(|text| !text.trim().is_empty());
+    if filled("meaning") || sentence {
+        None
+    } else if filled("term") {
+        Some("term")
+    } else {
+        Some("blank")
+    }
+}
+
+/* The height, in points, each kind of card settled on last, kept beside
+window.json: a window of that kind opens at it and shows at once. */
+fn card_heights_file(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    window_file(app)
+        .ok()
+        .map(|path| path.with_file_name("card-heights.json"))
+}
+
+fn card_heights(app: &tauri::AppHandle) -> std::collections::HashMap<String, f64> {
+    card_heights_file(app)
+        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|contents| serde_json::from_str(&contents).ok())
+        .unwrap_or_default()
+}
+
+fn remember_card_height(window: &tauri::WebviewWindow) {
+    let app = window.app_handle();
+    let Some(kind) = app
+        .try_state::<PendingCard>()
+        .and_then(|state| state.kinds.lock().unwrap().get(window.label()).cloned())
+    else {
+        return;
+    };
+    let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else {
+        return;
+    };
+    let height = f64::from(size.height) / scale;
+    let mut heights = card_heights(app);
+    if heights.get(&kind) == Some(&height) {
+        return;
+    }
+    heights.insert(kind, height);
+    if let (Some(path), Ok(contents)) = (card_heights_file(app), serde_json::to_string(&heights)) {
+        let _ = fs::write(path, contents);
+    }
 }
 
 /* Where a new card window stands: a step down and to the right of the last
@@ -69,6 +140,13 @@ whole frame — what it is on its way to while it animates, which its frame
 cannot say yet. See fit_reading_window. */
 #[derive(Default)]
 struct ReadingHeight(Mutex<f64>);
+
+/* What the window is now is where the next fit counts from. */
+fn remember_reading_height(window: &tauri::WebviewWindow) {
+    if let (Ok(outer), Some(height)) = (window.outer_size(), window.try_state::<ReadingHeight>()) {
+        *height.0.lock().unwrap() = f64::from(outer.height) / window.scale_factor().unwrap_or(1.0);
+    }
+}
 
 /* When the reading window was last shown. A fit in the first moments after
 that is not animated: what the page had queued while hidden — a reading
@@ -87,14 +165,14 @@ menu bar symbol or both. Read from the settings file at
 start, before any window is shown, and told again by the window whenever
 the settings change. */
 struct Presence {
-    pinned: std::sync::atomic::AtomicBool,
+    pinned: AtomicBool,
     icon: Mutex<String>,
 }
 
 impl Default for Presence {
     fn default() -> Self {
         Self {
-            pinned: std::sync::atomic::AtomicBool::new(false),
+            pinned: AtomicBool::new(false),
             icon: Mutex::new("menubar".into()),
         }
     }
@@ -129,56 +207,163 @@ fn direct_from(contents: &str) -> bool {
 
 fn is_pinned(app: &tauri::AppHandle) -> bool {
     app.try_state::<Presence>()
-        .map(|presence| presence.pinned.load(std::sync::atomic::Ordering::Relaxed))
+        .map(|presence| presence.pinned.load(Ordering::Relaxed))
         .unwrap_or(false)
 }
 
-/* Whether a window stays above every other program's. All of them do while
-the reading window is pinned, but for the first steps, which never stand in
-front of a reading (author 2026-11-01) — and the settings while the first
-steps are open, which would otherwise stand over them (author 2026-11-06). */
-fn stays_above(label: &str, pinned: bool, welcome_open: bool) -> bool {
+/* Whether a window stays above every other program's. The reading window
+and a card do while the reading window is pinned; the home and the settings
+are ordinary windows, which stand where the reader put them (author
+2026-11-24). */
+fn stays_above(label: &str, pinned: bool) -> bool {
     match label {
-        "welcome" => false,
-        "settings" => pinned && !welcome_open,
+        HOME | "settings" => false,
         _ => pinned,
     }
 }
 
-fn welcome_open(app: &tauri::AppHandle) -> bool {
-    app.get_webview_window("welcome").is_some()
+/* The home: the vocabulary, the window an opening by hand shows. */
+const HOME: &str = "learn";
+
+/* Whether the app shows itself in the Dock: always where the reader asked
+for it, and otherwise while one of its ordinary windows is open — the home
+or the settings. Without, those windows are not in ⌘-Tab, have no menu bar
+and fell behind at a change of Space with nothing to lead back to them; an
+ordinary app's windows are the ones everybody knows how to find. */
+fn in_dock(icon: &str, ordinary_open: bool) -> bool {
+    icon != "menubar" || ordinary_open
 }
 
-/* The settings' level again, once the first steps came or went. */
-fn restack_settings(app: &tauri::AppHandle, welcome_open: bool) {
-    if let Some(settings) = app.get_webview_window("settings") {
-        let _ = settings.set_always_on_top(stays_above("settings", is_pinned(app), welcome_open));
+/* Quitting: the windows closing on the way out leave the app an ordinary
+one, or the Dock drops it at once instead of keeping it among the recent
+programs. */
+static QUITTING: AtomicBool = AtomicBool::new(false);
+/* The menu's restart, which starts the app again quietly. */
+static RESTART_QUIETLY: AtomicBool = AtomicBool::new(false);
+
+/* A home or settings window on its way counts as open. Opened by hand,
+the home is on its way from the first moment: the app stays the ordinary
+one it starts as rather than turning accessory and back — a program that
+turns ordinary later stood in the Dock twice when it was kept there, and
+outside its place. Asked from the menu bar symbol, the app turns ordinary
+before the system brings it forward (`open_ordinary`). */
+static ORDINARY_COMING: AtomicBool = AtomicBool::new(false);
+
+/* Whether the app is an ordinary one now, as last set. */
+static REGULAR: AtomicBool = AtomicBool::new(false);
+
+/* The policy again, after a home or settings window came or went —
+`leaving` is one that is going and still counted by Tauri. */
+fn refresh_policy(app: &tauri::AppHandle, leaving: Option<&str>) {
+    refresh_policy_then(app, leaving, None);
+}
+
+/* A home or settings window being shown: once the app is an ordinary one
+and in front, never before. Shown while the app was still an accessory
+one, it stood on another program's full screen, as a menu bar program's
+windows do, rather than on the desktop as every program's (author
+2026-11-25). */
+fn show_ordinary(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
+    let target = window.clone();
+    let show = move || {
+        fit_on_screen(&target);
+        let _ = target.show();
+        overlay::bring_to_front(&target);
+    };
+    if !refresh_policy_then(app, None, Some(Box::new(show.clone()))) {
+        let _ = window.run_on_main_thread(show);
     }
+}
+
+/* `after` runs on the main thread once the app has turned ordinary and
+been brought forward; the answer says whether it will (else the caller
+does it now). */
+fn refresh_policy_then(
+    app: &tauri::AppHandle,
+    leaving: Option<&str>,
+    after: Option<Box<dyn FnOnce() + Send>>,
+) -> bool {
+    #[cfg(target_os = "macos")]
+    if !QUITTING.load(Ordering::SeqCst) {
+        let icon = app
+            .try_state::<Presence>()
+            .map(|presence| presence.icon.lock().unwrap().clone())
+            .unwrap_or_else(|| "menubar".into());
+        let open = ORDINARY_COMING.load(Ordering::SeqCst)
+            || [HOME, "settings"]
+                .iter()
+                .any(|label| Some(*label) != leaving && app.get_webview_window(label).is_some());
+        let regular = in_dock(&icon, open);
+        /* The last of them closed while the app is in front: it stays an
+        ordinary one, its menu bar shown, until another program is brought
+        forward, as any program's does when its last window closes. Made
+        an accessory one at once, the menu bar shook before the next
+        program's came (author 2026-11-25). */
+        if !regular && REGULAR.load(Ordering::SeqCst) && overlay::app_active() {
+            let app = app.clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                let (answer, asked) = std::sync::mpsc::channel();
+                let _ = app.run_on_main_thread(move || {
+                    let _ = answer.send(overlay::app_active());
+                });
+                if asked.recv().unwrap_or(false) {
+                    continue;
+                }
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || refresh_policy(&handle, None));
+                return;
+            });
+            return false;
+        }
+        let was = REGULAR.swap(regular, Ordering::SeqCst);
+        let _ = app.set_activation_policy(if regular {
+            tauri::ActivationPolicy::Regular
+        } else {
+            tauri::ActivationPolicy::Accessory
+        });
+        /* Turned ordinary while active, the app showed the menu bar of the
+        program before it: handed to Finder and taken back a moment later,
+        the menu bar is its own (tried in the Mac VM). Turned ordinary
+        before it is brought forward, it needs nothing of the kind — and
+        Finder's front window, brought along, stood right behind the app's
+        own (`open_ordinary`). */
+        if regular && !was && open && overlay::app_active() {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                let _ = app.run_on_main_thread(overlay::hand_over);
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                let _ = app.run_on_main_thread(move || {
+                    overlay::take_back();
+                    if let Some(after) = after {
+                        after();
+                    }
+                });
+            });
+            return true;
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, leaving, after);
+    false
 }
 
 fn apply_presence_to(app: &tauri::AppHandle, pinned: bool, icon: &str) {
     let Some(presence) = app.try_state::<Presence>() else {
         return;
     };
-    presence
-        .pinned
-        .store(pinned, std::sync::atomic::Ordering::Relaxed);
+    presence.pinned.store(pinned, Ordering::Relaxed);
     *presence.icon.lock().unwrap() = icon.to_string();
     /* Every window this app has, not only the reading one: the settings and
     a card are opened from a pinned window, and at the ordinary level they
     would open underneath it. */
-    let welcome = welcome_open(app);
     for (label, window) in app.webview_windows().iter() {
-        let _ = window.set_always_on_top(stays_above(label, pinned, welcome));
+        let _ = window.set_always_on_top(stays_above(label, pinned));
     }
     /* A Dock icon means an ordinary app, a menu bar symbol alone an accessory
     one — the policy is what puts the icon in the Dock. */
-    #[cfg(target_os = "macos")]
-    let _ = app.set_activation_policy(if icon == "menubar" {
-        tauri::ActivationPolicy::Accessory
-    } else {
-        tauri::ActivationPolicy::Regular
-    });
+    refresh_policy(app, None);
     /* On Windows the symbol in the notification area always stays: a hidden
     window has no taskbar button, so the symbol is the way back. What the
     reader chooses is whether the open window also has a taskbar button —
@@ -257,13 +442,22 @@ struct WindowPlace {
     x: Option<f64>,
     #[serde(default)]
     y: Option<f64>,
+    /* Windows: the same corner in physical pixels on the desktop all the
+    screens share. The points above divide by the scale of the screen the
+    window is on and are multiplied again by the scale of the screen it is
+    made on, which on two screens of different scale is not the same
+    number. The Mac writes none. */
+    #[serde(default)]
+    physical_x: Option<i32>,
+    #[serde(default)]
+    physical_y: Option<i32>,
 }
 
 /* The same floor the window itself has, in tauri.conf.json. A size below it
 is not a size the reader chose — it is a window on its way to being
 minimised, or a screen that was not there yet — and remembering it would
 open the app in a slot the next start cannot even honour. */
-const SMALLEST: (f64, f64) = (390.0, 90.0);
+const SMALLEST: (f64, f64) = (370.0, 90.0);
 
 fn window_file(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     let directory = app.path().app_config_dir().map_err(|e| e.to_string())?;
@@ -277,6 +471,15 @@ gives it. */
 fn remembered_place(app: &tauri::AppHandle) -> Option<WindowPlace> {
     let contents = fs::read_to_string(window_file(app).ok()?).ok()?;
     let place: WindowPlace = serde_json::from_str(&contents).ok()?;
+    /* A width kept under the floor of before (340) opens at today's. */
+    let place = WindowPlace {
+        width: if place.width >= 340.0 {
+            place.width.max(SMALLEST.0)
+        } else {
+            place.width
+        },
+        ..place
+    };
     (place.width >= SMALLEST.0 && place.height >= SMALLEST.1).then_some(place)
 }
 
@@ -291,6 +494,8 @@ fn remember_place(window: &tauri::WebviewWindow) {
         height: f64::from(size.height) / scale,
         x: corner.map(|at| f64::from(at.x) / scale),
         y: corner.map(|at| f64::from(at.y) / scale),
+        physical_x: corner.filter(|_| cfg!(windows)).map(|at| at.x),
+        physical_y: corner.filter(|_| cfg!(windows)).map(|at| at.y),
     };
     if place.width < SMALLEST.0 || place.height < SMALLEST.1 {
         return;
@@ -325,6 +530,33 @@ fn is_on_a_screen(window: &tauri::WebviewWindow, x: f64, y: f64) -> bool {
     })
 }
 
+/* Whether a point of the desktop, in physical pixels, lies on one of the
+screens, each given as its left, top, width and height. */
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn on_one_of(screens: &[(i32, i32, u32, u32)], x: i32, y: i32) -> bool {
+    screens.iter().any(|&(left, top, width, height)| {
+        x >= left && y >= top && x < left + width as i32 && y < top + height as i32
+    })
+}
+
+/* The same question as `is_on_a_screen`, asked in physical pixels, which
+every screen shares whatever its scale (Windows). */
+#[cfg(target_os = "windows")]
+fn is_on_a_screen_physically(window: &tauri::WebviewWindow, x: i32, y: i32) -> bool {
+    let Ok(monitors) = window.available_monitors() else {
+        return false;
+    };
+    let screens: Vec<_> = monitors
+        .iter()
+        .map(|monitor| {
+            let at = monitor.position();
+            let size = monitor.size();
+            (at.x, at.y, size.width, size.height)
+        })
+        .collect();
+    on_one_of(&screens, x, y)
+}
+
 /* The part of a screen a window can be handled in, and a frame pushed into
 it: moved first, and made smaller only where it is taller or wider than the
 whole area. In one unit, whatever that unit is — the caller measures in
@@ -349,9 +581,6 @@ fn fit_within(
     (corner, size)
 }
 
-/* Before the window is shown, into the screen it stands on — above the Dock
-and below the menu bar. Nothing is touched where it already fits, which is
-every ordinary case. */
 /* Where the window stands, in a few words for the journal: its corner and
 size in points, and whether any screen holds it. */
 fn where_it_stands(window: &tauri::WebviewWindow) -> String {
@@ -372,6 +601,9 @@ fn where_it_stands(window: &tauri::WebviewWindow) -> String {
     )
 }
 
+/* Before the window is shown, into the screen it stands on — above the Dock
+and below the menu bar. Nothing is touched where it already fits, which is
+every ordinary case. */
 fn fit_on_screen(window: &tauri::WebviewWindow) {
     let (Ok(at), Ok(outer), Ok(inner)) = (
         window.outer_position(),
@@ -431,14 +663,6 @@ fn fit_on_screen(window: &tauri::WebviewWindow) {
     }
 }
 
-/* Put away, and the place noted on the way. Every route out of the window
-ends here — the close button, the Escape key, reaching for another program
-— so there is no way to move or resize the window and then leave by a door
-that forgets it.
-
-On the main thread, because measuring a window is one of the things macOS
-only answers there, and one of these doors — the focus leaving — is
-reported to a thread of its own. */
 /* A question only the main thread may ask, asked from another one. No answer
 counts as no. */
 fn main_thread_answer(
@@ -459,6 +683,14 @@ fn main_thread_answer(
         .unwrap_or(false)
 }
 
+/* Put away, and the place noted on the way. Every route out of the window
+ends here — the close button, the Escape key, reaching for another program
+— so there is no way to move or resize the window and then leave by a door
+that forgets it.
+
+On the main thread, because measuring a window is one of the things macOS
+only answers there, and one of these doors — the focus leaving — is
+reported to a thread of its own. */
 pub(crate) fn put_away(window: &tauri::WebviewWindow) {
     journal::note("window put away");
     let window = window.clone();
@@ -467,6 +699,17 @@ pub(crate) fn put_away(window: &tauri::WebviewWindow) {
         let _ = window.hide();
         capture::note_clipboard();
     });
+}
+
+/* One key of the system's global domain, as `defaults` writes it; empty where
+it cannot be read. */
+#[cfg(target_os = "macos")]
+fn global_default(key: &str) -> String {
+    std::process::Command::new("defaults")
+        .args(["read", "NSGlobalDomain", key])
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        .unwrap_or_default()
 }
 
 /* The search engine the user set for the whole system, so a look-up does not
@@ -483,11 +726,7 @@ Returned raw; the JS side reads the identifier out of it. */
 fn preferred_search_report() -> String {
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("defaults")
-            .args(["read", "NSGlobalDomain", "NSPreferredWebServices"])
-            .output()
-            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
-            .unwrap_or_default()
+        global_default("NSPreferredWebServices")
     }
     #[cfg(not(target_os = "macos"))]
     String::new()
@@ -502,14 +741,25 @@ nothing is asked here. Returned raw; the JS side reads the codes out. */
 fn system_languages_report() -> String {
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("defaults")
-            .args(["read", "NSGlobalDomain", "AppleLanguages"])
-            .output()
-            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
-            .unwrap_or_default()
+        global_default("AppleLanguages")
     }
     #[cfg(not(target_os = "macos"))]
     String::new()
+}
+
+/* `open` with these arguments; `failed` is what is said where it does not
+succeed. */
+#[cfg(target_os = "macos")]
+fn open_on_mac(args: &[&str], failed: &str) -> Result<(), String> {
+    let status = std::process::Command::new("open")
+        .args(args)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(failed.into())
+    }
 }
 
 /* Asking macOS to fetch translation languages, with its own prompt.
@@ -552,17 +802,10 @@ says so. */
 fn open_language_settings() -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open")
-            .arg("x-apple.systempreferences:com.apple.Localization-Settings.extension")
-            .status()
-            .map_err(|e| e.to_string())
-            .and_then(|s| {
-                if s.success() {
-                    Ok(())
-                } else {
-                    Err("System Settings did not open.".into())
-                }
-            })
+        open_on_mac(
+            &["x-apple.systempreferences:com.apple.Localization-Settings.extension"],
+            "System Settings did not open.",
+        )
     }
     #[cfg(not(target_os = "macos"))]
     Err("There is no language download on this platform.".into())
@@ -614,17 +857,7 @@ until it does. */
 fn launch_anki() -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open")
-            .args(["-g", "-a", "Anki"])
-            .status()
-            .map_err(|e| e.to_string())
-            .and_then(|s| {
-                if s.success() {
-                    Ok(())
-                } else {
-                    Err("Anki did not start.".into())
-                }
-            })
+        open_on_mac(&["-g", "-a", "Anki"], "Anki did not start.")
     }
     #[cfg(target_os = "windows")]
     {
@@ -654,13 +887,6 @@ work itself is in capture.rs; what is here is the shape the window sees.
 Errors are short words rather than sentences: "accessibility", "empty",
 "focus". The window turns them into text, in the reader's own language,
 which is where all the other wording lives too. */
-#[tauri::command]
-async fn read_selection() -> Result<capture::Selection, String> {
-    tauri::async_runtime::spawn_blocking(capture::read)
-        .await
-        .map_err(|error| error.to_string())?
-}
-
 #[tauri::command]
 async fn insert_text(app: tauri::AppHandle, source: i32, text: String) -> Result<(), String> {
     /* A pinned window still standing has the keys, and the paste would land
@@ -747,13 +973,7 @@ pub(crate) fn show_window(app: &tauri::AppHandle) {
         let _ = window.unminimize();
         fit_on_screen(&window);
         journal::note(&format!("window shown {}", where_it_stands(&window)));
-        /* What the window is now is where the next fit counts from. */
-        if let (Ok(outer), Some(height)) =
-            (window.outer_size(), window.try_state::<ReadingHeight>())
-        {
-            *height.0.lock().unwrap() =
-                f64::from(outer.height) / window.scale_factor().unwrap_or(1.0);
-        }
+        remember_reading_height(&window);
         let target = window.clone();
         let _ = window.run_on_main_thread(move || {
             overlay::show_on_active_space(&target, || {
@@ -799,10 +1019,9 @@ fn see_that_it_stands(app: &tauri::AppHandle) {
             }
             /* For trying the rebuild in a test machine (scripts/mac-vm/): the
             first window shown with TRIGLOSA_REBUILD set counts as unseen. */
-            static FEIGNED: std::sync::atomic::AtomicBool =
-                std::sync::atomic::AtomicBool::new(false);
+            static FEIGNED: AtomicBool = AtomicBool::new(false);
             let feigned = std::env::var_os("TRIGLOSA_REBUILD").is_some()
-                && !FEIGNED.swap(true, std::sync::atomic::Ordering::Relaxed);
+                && !FEIGNED.swap(true, Ordering::Relaxed);
             let target = window.clone();
             let unseen = feigned
                 || main_thread_answer(&window, move || {
@@ -824,6 +1043,12 @@ static REBUILT_AT: Mutex<Option<(std::time::Instant, usize)>> = Mutex::new(None)
 /* The reading window's label: "main" as the configuration builds it, and
 "main-1", "main-2", … for one built in its place (rebuild_reading_window). */
 static READING_LABEL: Mutex<Option<String>> = Mutex::new(None);
+
+/* Whether the reading window is there and not shown. */
+fn reading_window_hidden(app: &tauri::AppHandle) -> bool {
+    app.get_webview_window(&reading_label())
+        .is_some_and(|window| !window.is_visible().unwrap_or(true))
+}
 
 pub(crate) fn reading_label() -> String {
     READING_LABEL
@@ -914,6 +1139,37 @@ fn rebuild_reading_window(app: &tauri::AppHandle) {
     }
 }
 
+/* The window put where it was left. On Windows a place kept in physical
+pixels is put back in them, the position first so that the size, which is
+in points, is meant in the scale of the screen the window lands on; a place
+kept before that, in points, is put back as it was. */
+#[cfg(target_os = "windows")]
+fn restore_place(window: &tauri::WebviewWindow, place: &WindowPlace) {
+    if let (Some(x), Some(y)) = (place.physical_x, place.physical_y) {
+        if is_on_a_screen_physically(window, x, y) {
+            let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+        }
+        let _ = window.set_size(tauri::LogicalSize::new(place.width, place.height));
+        return;
+    }
+    let _ = window.set_size(tauri::LogicalSize::new(place.width, place.height));
+    if let (Some(x), Some(y)) = (place.x, place.y) {
+        if is_on_a_screen(window, x, y) {
+            let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn restore_place(window: &tauri::WebviewWindow, place: &WindowPlace) {
+    let _ = window.set_size(tauri::LogicalSize::new(place.width, place.height));
+    if let (Some(x), Some(y)) = (place.x, place.y) {
+        if is_on_a_screen(window, x, y) {
+            let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+        }
+    }
+}
+
 /* The reading window made what it is: a panel over every Space, without the
 system's buttons, at the size and the place the reader left it, put away
 when it is closed or the reader reaches for something else. At the start,
@@ -935,17 +1191,10 @@ fn prepare_reading_window(window: &tauri::WebviewWindow) {
     the window is ever looked at, so it does not open at one
     size and jump to another. */
     if let Some(place) = remembered_place(window.app_handle()) {
-        let _ = window.set_size(tauri::LogicalSize::new(place.width, place.height));
-        if let (Some(x), Some(y)) = (place.x, place.y) {
-            if is_on_a_screen(&window, x, y) {
-                let _ = window.set_position(tauri::LogicalPosition::new(x, y));
-            }
-        }
+        restore_place(window, &place);
     }
     fit_on_screen(&window);
-    if let (Ok(outer), Some(height)) = (window.outer_size(), window.try_state::<ReadingHeight>()) {
-        *height.0.lock().unwrap() = f64::from(outer.height) / window.scale_factor().unwrap_or(1.0);
-    }
+    remember_reading_height(window);
     let handle = window.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
@@ -1010,13 +1259,6 @@ fn fitted_height(wanted: f64, now: f64, room: f64, floor: f64, grow: bool) -> Op
     Some(height)
 }
 
-/* The reading window to the height its page wants, in points of the whole
-frame — the page measures that, because only the page knows how tall what
-it holds is. Never past the bottom of the screen's free part, where the
-sheet scrolls instead, and never below the window's floor; the top edge
-stays where it is. `grow` is for a reading still arriving: taller only, so the window
-does not bob up and down while pieces replace their placeholders. Nothing
-happens while the reader is dragging an edge. */
 /* The window brought forward from the menu bar symbol or the Dock. Where it
 is hidden the page is asked to do it: it fits the window to what it holds
 first, while nobody can see that, and then shows it — the same way the
@@ -1043,17 +1285,21 @@ fn ask_to_show(app: &tauri::AppHandle, fresh: bool) {
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(600));
-        let hidden = app
-            .get_webview_window(&reading_label())
-            .map(|window| !window.is_visible().unwrap_or(true))
-            .unwrap_or(false);
-        if hidden {
+        if reading_window_hidden(&app) {
             journal::note("the page did not show the window in time; the shell shows it");
             show_window(&app);
         }
     });
 }
 
+/* The reading window to the height its page wants, in points of the whole
+frame — the page measures that, because only the page knows how tall what
+it holds is. Never past the bottom of the screen's free part, where the
+sheet scrolls instead, and never below the window's floor; the top edge
+stays where it is. `grow` is for a reading still arriving: taller only, so the window
+does not bob up and down while pieces replace their placeholders. Nothing
+happens while the reader is dragging an edge; the last height asked for then
+is fitted once they let go. */
 #[tauri::command]
 async fn fit_reading_window(app: tauri::AppHandle, height: f64, grow: bool) -> bool {
     let Some(window) = app.get_webview_window(&reading_label()) else {
@@ -1073,6 +1319,7 @@ async fn fit_reading_window(app: tauri::AppHandle, height: f64, grow: bool) -> b
 
 fn fit_now(window: &tauri::WebviewWindow, height: f64, grow: bool) -> bool {
     if overlay::in_live_resize(window) {
+        fit_after_resize(window, height, grow);
         return false;
     }
     let Some(state) = window.try_state::<ReadingHeight>() else {
@@ -1086,6 +1333,7 @@ fn fit_now(window: &tauri::WebviewWindow, height: f64, grow: bool) -> bool {
     ) else {
         return false;
     };
+    FITTED_WIDTH.store(outer.width, Ordering::Relaxed);
     let scale = window.scale_factor().unwrap_or(1.0);
     let chrome = f64::from(outer.height.saturating_sub(inner.height)) / scale;
     let work = monitor.work_area();
@@ -1122,6 +1370,49 @@ fn fit_now(window: &tauri::WebviewWindow, height: f64, grow: bool) -> bool {
     true
 }
 
+/* The last height the page asked for while an edge was held, fitted once
+the hand lets go: the width the reader chose decides how tall the reading
+is. Only where the width changed — a height dragged by hand lasts until the
+next content. One waiter at a time; a newer height
+replaces the one it waits with. */
+static AFTER_RESIZE: Mutex<Option<(f64, bool)>> = Mutex::new(None);
+/* The window's width, in pixels, when it was last fitted. */
+static FITTED_WIDTH: AtomicU32 = AtomicU32::new(0);
+
+fn fit_after_resize(window: &tauri::WebviewWindow, height: f64, grow: bool) {
+    if AFTER_RESIZE
+        .lock()
+        .unwrap()
+        .replace((height, grow))
+        .is_some()
+    {
+        return;
+    }
+    let window = window.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let (tell, answer) = std::sync::mpsc::channel();
+        let target = window.clone();
+        let asked = window.run_on_main_thread(move || {
+            let held = overlay::in_live_resize(&target);
+            if !held {
+                let pending = AFTER_RESIZE.lock().unwrap().take();
+                let widened = target
+                    .outer_size()
+                    .is_ok_and(|outer| outer.width != FITTED_WIDTH.load(Ordering::Relaxed));
+                if let (Some((height, grow)), true) = (pending, widened) {
+                    fit_now(&target, height, grow);
+                }
+            }
+            let _ = tell.send(held);
+        });
+        if asked.is_err() || !answer.recv().unwrap_or(false) {
+            AFTER_RESIZE.lock().unwrap().take();
+            return;
+        }
+    });
+}
+
 /* `veiled` is the page showing the window it has just drawn into: shown
 transparent, and made visible by unveil_main_window once the page has
 painted. Made visible from here after a moment all the same, in case the
@@ -1129,10 +1420,7 @@ page never says so. */
 #[tauri::command]
 fn show_main_window(app: tauri::AppHandle, veiled: Option<bool>) {
     let veiled = veiled.unwrap_or(false);
-    if let Some(window) = app.get_webview_window(&reading_label()) {
-        let target = window.clone();
-        let _ = window.run_on_main_thread(move || overlay::set_veiled(&target, veiled));
-    }
+    set_veiled(&app, veiled);
     show_window(&app);
     if veiled {
         let app = app.clone();
@@ -1143,11 +1431,15 @@ fn show_main_window(app: tauri::AppHandle, veiled: Option<bool>) {
     }
 }
 
-fn unveil(app: &tauri::AppHandle) {
+fn set_veiled(app: &tauri::AppHandle, veiled: bool) {
     if let Some(window) = app.get_webview_window(&reading_label()) {
         let target = window.clone();
-        let _ = window.run_on_main_thread(move || overlay::set_veiled(&target, false));
+        let _ = window.run_on_main_thread(move || overlay::set_veiled(&target, veiled));
     }
+}
+
+fn unveil(app: &tauri::AppHandle) {
+    set_veiled(app, false);
 }
 
 #[tauri::command]
@@ -1202,70 +1494,164 @@ fn settings_window(app: &tauri::AppHandle, page: Option<&str>) -> Result<(), Str
     .title(title)
     /* No narrower than the list of pages and, beside it, the three ways
     to an AI model side by side (model-setup.js) still read. */
-    .inner_size(840.0, 640.0)
+    .inner_size(780.0, 640.0)
     .min_inner_size(780.0, 380.0)
     .resizable(true)
-    .always_on_top(stays_above("settings", is_pinned(app), welcome_open(app)))
     /* Built hidden and then brought forward, the way an existing one is.
     Shown as it was built, from the menu bar, the window stood behind the
-    program in front — an accessory app is not active — and was found
-    later on a full screen Space where nothing covered it. */
+    program in front. An ordinary window on the Space it was opened on, as
+    every program's (author 2026-11-24). */
     .visible(false)
     .build()
     .map_err(|error| error.to_string())?;
-    overlay::over_full_screen(&window, overlay::Spaces::Active);
-    let _ = window.show();
-    let target = window.clone();
-    let _ = window.run_on_main_thread(move || overlay::bring_to_front(&target));
+    show_ordinary(app, &window);
 
     let handle = app.clone();
     window.on_window_event(move |event| {
         if let WindowEvent::Destroyed = event {
+            refresh_policy(&handle, Some("settings"));
             let _ = handle.emit("settings-closed", ());
         }
     });
     Ok(())
 }
 
-/* The first steps, in a window of their own: an ordinary one, which stays
-until it is closed and has a taskbar button on Windows — at a start it is
-the one thing on the screen that says the app runs. Opened rather than
-toggled, as the settings are. */
-fn welcome_window(app: &tauri::AppHandle, title: String) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("welcome") {
-        restack_settings(app, true);
+/* What the window is asked for instead of a word: the reviews. */
+const REVIEW_ASKED: &str = ":review";
+
+/* A home or settings window not yet built, asked from the menu bar symbol
+or the reading window: on the Mac built only once the system has brought
+the app forward as if it had been opened by hand, the way `open` does
+(author 2026-11-25). Built at once, from another program's full screen, it
+stood on that full screen as a menu bar program's window does, made
+ordinary and brought forward or not; opened that way it comes up on the
+desktop, as every program's window. The app's own bundle is opened, which
+the system answers with `RunEvent::Reopen`, and that builds what waits
+here; should it not come, it is built after a while anyway. */
+enum Ordinary {
+    Home(Option<String>),
+    Settings(Option<String>),
+}
+
+static WAITING: Mutex<Option<Ordinary>> = Mutex::new(None);
+
+fn build_ordinary(app: &tauri::AppHandle, which: Ordinary) {
+    let result = match which {
+        Ordinary::Home(asked) => learn_window(app, asked),
+        Ordinary::Settings(page) => settings_window(app, page.as_deref()),
+    };
+    ORDINARY_COMING.store(false, Ordering::SeqCst);
+    if let Err(error) = result {
+        journal::note(&format!("a window did not open: {error}"));
+        refresh_policy(app, None);
+    }
+}
+
+fn open_ordinary(app: &tauri::AppHandle, which: Ordinary) {
+    #[cfg(target_os = "macos")]
+    {
+        let label = match &which {
+            Ordinary::Home(_) => HOME,
+            Ordinary::Settings(_) => "settings",
+        };
+        if app.get_webview_window(label).is_none() {
+            let bundle = std::env::current_exe().ok().and_then(|exe| {
+                exe.ancestors()
+                    .nth(3)
+                    .filter(|path| path.extension().is_some_and(|ending| ending == "app"))
+                    .map(|path| path.to_path_buf())
+            });
+            if let Some(bundle) = bundle {
+                *WAITING.lock().unwrap() = Some(which);
+                ORDINARY_COMING.store(true, Ordering::SeqCst);
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    refresh_policy(&handle, None);
+                    let opened = std::process::Command::new("/usr/bin/open")
+                        .arg(&bundle)
+                        .spawn()
+                        .is_ok();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(if opened {
+                            1500
+                        } else {
+                            0
+                        }));
+                        let waiting = WAITING.lock().unwrap().take();
+                        if let Some(which) = waiting {
+                            let app = handle.clone();
+                            let _ = handle.run_on_main_thread(move || build_ordinary(&app, which));
+                        }
+                    });
+                });
+                return;
+            }
+        }
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || build_ordinary(&handle, which));
+    });
+}
+
+/* The home brought forward a moment later, from outside a command: after
+the menu has closed (while it is still tracking, the app is not made active
+and the window lands behind the program in front), and on Windows never
+built inside the handler that asked. */
+fn open_home_later(app: &tauri::AppHandle, asked: Option<String>) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Err(error) = learn_window(&handle, asked) {
+                journal::note(&format!("the home did not open: {error}"));
+            }
+        });
+    });
+}
+
+/* The reader's vocabulary, in a window of its own: an ordinary one, narrow
+as a phone's page, which is what it also is. Opened rather than toggled, as
+the settings are, and built hidden and brought forward for the same reason. */
+fn learn_window(app: &tauri::AppHandle, word: Option<String>) -> Result<(), String> {
+    let asked = word.is_some();
+    if let Some(state) = app.try_state::<LearnAsked>() {
+        *state.0.lock().unwrap() = word;
+    }
+    if let Some(window) = app.get_webview_window(HOME) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        if asked {
+            let _ = app.emit_to(HOME, "learn-word", ());
+        }
         return Ok(());
     }
-    let window = tauri::WebviewWindowBuilder::new(
-        app,
-        "welcome",
-        tauri::WebviewUrl::App("welcome.html".into()),
-    )
-    .title(title)
-    /* Near what the page comes to: it measures itself and sets its own
-    height as soon as it has drawn. */
-    /* Wide enough that the example's panels read as lines and the window
-    does not run down the screen (author 2026-11-01). */
-    .inner_size(780.0, 560.0)
-    .min_inner_size(480.0, 300.0)
-    .resizable(true)
-    .visible(false)
-    .build()
-    .map_err(|error| error.to_string())?;
-    restack_settings(app, true);
+    let window =
+        tauri::WebviewWindowBuilder::new(app, HOME, tauri::WebviewUrl::App("learn.html".into()))
+            /* The app's own window: its name alone (author 2026-11-25). */
+            .title("Triglosa")
+            .inner_size(640.0, 680.0)
+            .min_inner_size(640.0, 360.0)
+            .resizable(true)
+            .visible(false)
+            .build()
+            .map_err(|error| error.to_string())?;
+    ORDINARY_COMING.store(false, Ordering::SeqCst);
     let handle = app.clone();
     window.on_window_event(move |event| {
         if let WindowEvent::Destroyed = event {
-            restack_settings(&handle, false);
+            refresh_policy(&handle, Some(HOME));
         }
     });
-    overlay::over_full_screen(&window, overlay::Spaces::Active);
-    let _ = window.show();
-    let target = window.clone();
-    let _ = window.run_on_main_thread(move || overlay::bring_to_front(&target));
+    /* Where the system put it, within the screen's free part: on a small
+    screen it stood with its foot, the answers to a card, under the
+    taskbar. */
+    fit_on_screen(&window);
+    show_ordinary(app, &window);
     Ok(())
 }
 
@@ -1280,14 +1666,19 @@ itself away, so bringing the card forward leaves the reading standing.
 
 Each card opens a window of its own: a card being corrected stays standing
 while the next one is made. */
-fn card_window(app: &tauri::AppHandle, label: &str, title: String) -> Result<(), String> {
+fn card_window(
+    app: &tauri::AppHandle,
+    label: &str,
+    title: String,
+    kind: Option<&str>,
+) -> Result<(), String> {
+    /* The height its kind settled on last: then it shows at once, at the
+    height its page will ask for. */
+    let known = kind.and_then(|kind| card_heights(app).get(kind).copied());
     let builder =
         tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("card.html".into()))
             .title(title)
-            /* Near what a card actually comes to, because the page measures
-            itself and sets its own height as soon as it has drawn — a
-            number far from it would be a visible jump on the way. */
-            .inner_size(460.0, 400.0)
+            .inner_size(620.0, known.unwrap_or(400.0))
             .min_inner_size(380.0, 220.0)
             .resizable(true)
             .always_on_top(is_pinned(app))
@@ -1308,20 +1699,58 @@ fn card_window(app: &tauri::AppHandle, label: &str, title: String) -> Result<(),
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true);
     let window = builder.build().map_err(|error| error.to_string())?;
-    /* A closed card takes its card with it. */
-    let (handle, own) = (app.clone(), label.to_string());
-    window.on_window_event(move |event| {
-        if let WindowEvent::Destroyed = event {
+    /* A closed card takes its card with it. A card that grows while open —
+    the model filling it, a field typed into — stays inside the screen, its
+    buttons above the taskbar or the Dock. */
+    let (handle, own, grown) = (app.clone(), label.to_string(), window.clone());
+    window.on_window_event(move |event| match event {
+        WindowEvent::Destroyed => {
             if let Some(state) = handle.try_state::<PendingCard>() {
                 state.cards.lock().unwrap().remove(&own);
+                state.kinds.lock().unwrap().remove(&own);
             }
         }
+        WindowEvent::Resized(_) if grown.is_visible().unwrap_or(false) => fit_on_screen(&grown),
+        _ => {}
     });
     overlay::over_full_screen(&window, overlay::Spaces::Active);
-    let _ = window.show();
-    let target = window.clone();
-    let _ = window.run_on_main_thread(move || overlay::bring_to_front(&target));
+    /* Otherwise shown once the page has fitted its height
+    (`show_card_window`), so it does not appear at a guessed size and then
+    jump — or anyway after a while, should the page never say so. */
+    if known.is_some() {
+        bring_card_forward(&window);
+        return Ok(());
+    }
+    let late = window.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(CARD_SHOW_WAIT_MS));
+        bring_card_forward(&late);
+    });
     Ok(())
+}
+
+const CARD_SHOW_WAIT_MS: u64 = 1500;
+
+/* A card window brought forward, once: after its page has fitted it, or
+after the wait. */
+fn bring_card_forward(window: &tauri::WebviewWindow) {
+    if window.is_visible().unwrap_or(true) {
+        return;
+    }
+    let target = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        fit_on_screen(&target);
+        let _ = target.show();
+        overlay::bring_to_front(&target);
+    });
+}
+
+#[tauri::command]
+fn show_card_window(window: tauri::WebviewWindow) {
+    if is_card_label(window.label()) {
+        remember_card_height(&window);
+        bring_card_forward(&window);
+    }
 }
 
 fn is_card_label(label: &str) -> bool {
@@ -1361,15 +1790,17 @@ async fn open_card_window(
     let Some(state) = app.try_state::<PendingCard>() else {
         return Ok(());
     };
-    let label = format!(
-        "card-{}",
+    let label = format!("card-{}", state.next.fetch_add(1, Ordering::Relaxed) + 1);
+    let kind = card_kind(&card);
+    if let Some(kind) = kind {
         state
-            .next
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            + 1
-    );
+            .kinds
+            .lock()
+            .unwrap()
+            .insert(label.clone(), kind.to_string());
+    }
     state.cards.lock().unwrap().insert(label.clone(), card);
-    card_window(&app, &label, title)
+    card_window(&app, &label, title, kind)
 }
 
 /* The same card with more known about it — the language of a card from the
@@ -1432,18 +1863,6 @@ fn close_settings_window(app: tauri::AppHandle) {
     }
 }
 
-#[tauri::command]
-async fn open_welcome_window(app: tauri::AppHandle, title: String) -> Result<(), String> {
-    welcome_window(&app, title)
-}
-
-#[tauri::command]
-fn close_welcome_window(app: tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("welcome") {
-        let _ = window.close();
-    }
-}
-
 /* A line said without the reading window: what went wrong where a
 screenshot's text was to be copied or put on a card, which does not bring
 the reading window forward when it works either. A small window of its own
@@ -1451,20 +1870,25 @@ at the top of the screen the pointer is on, over a program in full screen
 too, which takes no focus and goes by itself after a few seconds; a second
 note replaces the first. The page measures what it says and fits the window
 to it (note-window.js). */
-static NOTE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static NOTE: AtomicU64 = AtomicU64::new(0);
 const NOTE_WIDTH: f64 = 380.0;
 const NOTE_HEIGHT: f64 = 64.0;
 const NOTE_FROM_TOP: f64 = 44.0;
 const NOTE_SECONDS: u64 = 5;
 
-/* Where the note goes, in points: across the middle of the screen the
-pointer is on, under the top edge of its free part. */
-fn note_place(app: &tauri::AppHandle) -> Option<(f64, f64)> {
-    let monitor = app
-        .cursor_position()
+/* The screen the note goes to: the one the pointer is on. */
+fn note_monitor(app: &tauri::AppHandle) -> Option<tauri::Monitor> {
+    app.cursor_position()
         .ok()
         .and_then(|at| app.monitor_from_point(at.x, at.y).ok().flatten())
-        .or_else(|| app.primary_monitor().ok().flatten())?;
+        .or_else(|| app.primary_monitor().ok().flatten())
+}
+
+/* Where the note goes, in points: across the middle of the screen the
+pointer is on, under the top edge of its free part. */
+#[cfg(not(target_os = "windows"))]
+fn note_place(app: &tauri::AppHandle) -> Option<(f64, f64)> {
+    let monitor = note_monitor(app)?;
     let scale = monitor.scale_factor();
     let area = monitor.work_area();
     let left = f64::from(area.position.x) / scale;
@@ -1473,14 +1897,44 @@ fn note_place(app: &tauri::AppHandle) -> Option<(f64, f64)> {
     Some((left + (width - NOTE_WIDTH) / 2.0, top + NOTE_FROM_TOP))
 }
 
+/* The same place for a screen's free part given in its own pixels: the
+note's width and its distance from the top are points, so they are
+multiplied by that screen's scale. */
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn note_corner(area: (i32, i32, u32, u32), scale: f64) -> (i32, i32) {
+    let (left, top, width, _) = area;
+    (
+        left + ((f64::from(width) - NOTE_WIDTH * scale) / 2.0).round() as i32,
+        top + (NOTE_FROM_TOP * scale).round() as i32,
+    )
+}
+
+/* On Windows the place is worked out in the physical pixels of the screen
+and set once the window exists: a position given to the builder is in the
+scale of the screen the window starts on, which is not always this one. */
+#[cfg(target_os = "windows")]
+fn note_place(app: &tauri::AppHandle) -> Option<(i32, i32)> {
+    let monitor = note_monitor(app)?;
+    let area = monitor.work_area();
+    Some(note_corner(
+        (
+            area.position.x,
+            area.position.y,
+            area.size.width,
+            area.size.height,
+        ),
+        monitor.scale_factor(),
+    ))
+}
+
 #[tauri::command]
 async fn show_note(app: tauri::AppHandle, text: String) -> Result<(), String> {
-    use std::sync::atomic::Ordering;
     let turn = NOTE.fetch_add(1, Ordering::SeqCst) + 1;
     if let Some(old) = app.get_webview_window("note") {
         let _ = old.destroy();
     }
     let said = serde_json::to_string(&text).map_err(|error| error.to_string())?;
+    #[cfg_attr(target_os = "windows", allow(unused_mut))]
     let mut builder =
         tauri::WebviewWindowBuilder::new(&app, "note", tauri::WebviewUrl::App("note.html".into()))
             .title("Triglosa")
@@ -1494,10 +1948,15 @@ async fn show_note(app: tauri::AppHandle, text: String) -> Result<(), String> {
             .focusable(false)
             .shadow(true)
             .visible(false);
+    #[cfg(not(target_os = "windows"))]
     if let Some((x, y)) = note_place(&app) {
         builder = builder.position(x, y);
     }
     let window = builder.build().map_err(|error| error.to_string())?;
+    #[cfg(target_os = "windows")]
+    if let Some((x, y)) = note_place(&app) {
+        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+    }
     overlay::over_full_screen(&window, overlay::Spaces::Active);
     let _ = window.show();
     std::thread::spawn(move || {
@@ -1511,6 +1970,42 @@ async fn show_note(app: tauri::AppHandle, text: String) -> Result<(), String> {
     Ok(())
 }
 
+/* A blank card, which the reading window makes. */
+fn ask_for_blank_card(app: &tauri::AppHandle) {
+    let _ = app.emit_to(reading_label().as_str(), "card-blank", ());
+}
+
+/* The home's buttons: a new translation, or a blank card, which the
+reading window makes as the menu's entry has it. */
+#[tauri::command]
+async fn home_action(app: tauri::AppHandle, what: String) {
+    match what.as_str() {
+        "fresh" => ask_to_show(&app, true),
+        "card" => ask_for_blank_card(&app),
+        _ => {}
+    }
+}
+
+#[tauri::command]
+async fn open_learn_window(app: tauri::AppHandle, word: Option<String>) -> Result<(), String> {
+    open_ordinary(&app, Ordinary::Home(word));
+    Ok(())
+}
+
+/* The word the window was opened at, once. */
+#[tauri::command]
+fn take_learn_word(app: tauri::AppHandle) -> Option<String> {
+    app.try_state::<LearnAsked>()
+        .and_then(|state| state.0.lock().unwrap().take())
+}
+
+#[tauri::command]
+fn close_learn_window(app: tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window(HOME) {
+        let _ = window.close();
+    }
+}
+
 #[tauri::command]
 async fn open_settings_window(
     app: tauri::AppHandle,
@@ -1522,7 +2017,8 @@ async fn open_settings_window(
     }
     /* Only a page's name: it becomes part of the window's address. */
     let page = page.filter(|page| page.chars().all(|c| c.is_ascii_lowercase()));
-    settings_window(&app, page.as_deref())
+    open_ordinary(&app, Ordinary::Settings(page));
+    Ok(())
 }
 
 /* The combinations, by what they set off. */
@@ -1531,8 +2027,6 @@ struct Shortcuts {
     capture: Option<String>,
     fresh: Option<String>,
     card: Option<String>,
-    word: Option<String>,
-    sentence: Option<String>,
     screen: Option<String>,
     #[serde(rename = "screenCopy")]
     screen_copy: Option<String>,
@@ -1557,7 +2051,7 @@ fn set_shortcut(app: tauri::AppHandle, shortcuts: Shortcuts) -> Result<(), Strin
     let manager = app.global_shortcut();
     let _ = manager.unregister_all();
 
-    let wanted: [(Option<String>, fn(&tauri::AppHandle)); 8] = [
+    let wanted: [(Option<String>, fn(&tauri::AppHandle)); 6] = [
         /* The order matters and is the opposite of what it looks like: the
         selection is read while the other program is still in front.
         Showing the window first would make this app the focused one, and
@@ -1570,8 +2064,6 @@ fn set_shortcut(app: tauri::AppHandle, shortcuts: Shortcuts) -> Result<(), Strin
         (shortcuts.capture, |app| capture_and_show(app, false)),
         (shortcuts.fresh, |app| ask_to_show(app, true)),
         (shortcuts.card, |app| capture_for_card(app, false)),
-        (shortcuts.word, |app| read_under_pointer(app, false)),
-        (shortcuts.sentence, |app| read_under_pointer(app, true)),
         (shortcuts.screen, |app| {
             screen::start(app, false, screen::Purpose::Read)
         }),
@@ -1647,41 +2139,25 @@ fn deliver(app: &tauri::AppHandle, found: Result<capture::Selection, String>) {
         }
     }
     std::thread::sleep(std::time::Duration::from_millis(600));
-    let hidden = app
-        .get_webview_window(&reading_label())
-        .map(|window| !window.is_visible().unwrap_or(true))
-        .unwrap_or(false);
-    if hidden {
+    if reading_window_hidden(app) {
         show_window(app);
     }
 }
 
-/* The word or the sentence under the pointer, for their shortcuts: the
-word lit up at once, the sentence once the page has cut it out of the text
-around the word (light_up). Where the program hands over nothing, the
-screen is read (screen.rs), and the window says what came of it. */
-fn read_under_pointer(app: &tauri::AppHandle, sentence: bool) {
-    let app = app.clone();
-    std::thread::spawn(move || {
-        /* Where the program hands over no text — or one without a letter,
-        as a web page's picture stands in its text — the screen is read
-        around the pointer. */
-        let read = capture::read_under_pointer(sentence)
-            .filter(|(selection, _)| selection.text.chars().any(char::is_alphanumeric));
-        let Some((selection, marks)) = read else {
-            screen::under_pointer(&app, sentence);
-            return;
-        };
-        highlight::show(&app, marks);
-        deliver(&app, Ok(selection));
-    });
-}
-
-/* The stretch of the text around the word under the pointer that the page
-took as its sentence, or as the whole word, lit up where it stands. */
+/* A stretch of the text a selection came with — the sentence stepped to —
+lit up where it stands. */
 #[tauri::command]
 fn light_up(app: tauri::AppHandle, start: usize, end: usize) {
-    std::thread::spawn(move || highlight::show(&app, capture::sentence_marks(start, end)));
+    std::thread::spawn(move || {
+        let marks = capture::sentence_marks(start, end);
+        /* What was lit up, for the tours: each line's box. */
+        let boxes: Vec<String> = marks
+            .iter()
+            .map(|mark| format!("[{:.0},{:.0},{:.0}]", mark.x, mark.y, mark.width))
+            .collect();
+        trace(format!("{{\"lit\":[{}]}}", boxes.join(",")));
+        highlight::show(&app, marks)
+    });
 }
 
 /* The settings' switch for reading the selection through the permission,
@@ -1689,23 +2165,6 @@ told by the page whenever the settings change. */
 #[tauri::command]
 fn set_direct_selection(on: bool) {
     capture::use_permission(on);
-}
-
-/* A force click on the Mac's trackpad, switched on or off: the word under the
-pointer, or the selection the click landed in, arrives the way the
-shortcut's selection does — or, with `sentence`, the sentence there, as its
-shortcut reads it. A click on nothing readable says nothing. Answers whether
-clicks are now heard — not without the permission. */
-#[tauri::command]
-fn set_force_click(app: tauri::AppHandle, on: bool, sentence: bool) -> bool {
-    capture::watch_force_click(
-        on,
-        sentence,
-        std::sync::Arc::new(move |selection, marks| {
-            highlight::show(&app, marks);
-            deliver(&app, Ok(selection))
-        }),
-    )
 }
 
 /* The selection taken out of the program in front for a flashcard: the page
@@ -1748,11 +2207,123 @@ struct TrayWords {
     screen_copy: String,
     #[serde(rename = "screenCard")]
     screen_card: String,
+    learning: String,
+    /* "Triglosa öffnen": the home, at the menu's top. */
+    learn: String,
+    /* A line per language being learned, saying what is due today; greyed
+    where nothing is. */
+    reviews: Vec<ReviewLine>,
     settings: String,
     updates: String,
     help: String,
     restart: String,
     quit: String,
+    /* The Mac's menu bar, in the same language. */
+    #[serde(default)]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    app: Option<AppMenuWords>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+struct AppMenuWords {
+    about: String,
+    settings: String,
+    services: String,
+    hide: String,
+    hide_others: String,
+    show_all: String,
+    quit: String,
+    edit: String,
+    undo: String,
+    redo: String,
+    cut: String,
+    copy: String,
+    paste: String,
+    select_all: String,
+    window: String,
+    minimize: String,
+    zoom: String,
+    close: String,
+}
+
+/* The Mac's menu bar while a window of the app is in front: Tauri's own is
+English whatever the reader reads, and had no way to the settings
+(author 2026-11-25). The app's menu with the settings under ⌘, and the
+about page, the editing commands a field needs for ⌘C and ⌘V, the
+window's. Its entries' ids are the menu bar symbol's, which handles them. */
+#[cfg(target_os = "macos")]
+fn apply_app_menu(app: &tauri::AppHandle, words: &AppMenuWords) -> Result<(), String> {
+    use tauri::menu::Submenu;
+    let fail = |error: tauri::Error| error.to_string();
+    let line = || PredefinedMenuItem::separator(app).map_err(fail);
+    let about = MenuItem::with_id(app, "help", &words.about, true, None::<&str>).map_err(fail)?;
+    let settings =
+        MenuItem::with_id(app, "settings", &words.settings, true, Some("Cmd+,")).map_err(fail)?;
+    let services = PredefinedMenuItem::services(app, Some(&words.services)).map_err(fail)?;
+    let hide = PredefinedMenuItem::hide(app, Some(&words.hide)).map_err(fail)?;
+    let others = PredefinedMenuItem::hide_others(app, Some(&words.hide_others)).map_err(fail)?;
+    let all = PredefinedMenuItem::show_all(app, Some(&words.show_all)).map_err(fail)?;
+    let quit = PredefinedMenuItem::quit(app, Some(&words.quit)).map_err(fail)?;
+    let own = Submenu::with_items(
+        app,
+        "Triglosa",
+        true,
+        &[
+            &about,
+            &line()?,
+            &settings,
+            &line()?,
+            &services,
+            &line()?,
+            &hide,
+            &others,
+            &all,
+            &line()?,
+            &quit,
+        ],
+    )
+    .map_err(fail)?;
+    let edit = Submenu::with_items(
+        app,
+        &words.edit,
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, Some(&words.undo)).map_err(fail)?,
+            &PredefinedMenuItem::redo(app, Some(&words.redo)).map_err(fail)?,
+            &line()?,
+            &PredefinedMenuItem::cut(app, Some(&words.cut)).map_err(fail)?,
+            &PredefinedMenuItem::copy(app, Some(&words.copy)).map_err(fail)?,
+            &PredefinedMenuItem::paste(app, Some(&words.paste)).map_err(fail)?,
+            &PredefinedMenuItem::select_all(app, Some(&words.select_all)).map_err(fail)?,
+        ],
+    )
+    .map_err(fail)?;
+    let window = Submenu::with_items(
+        app,
+        &words.window,
+        true,
+        &[
+            &PredefinedMenuItem::minimize(app, Some(&words.minimize)).map_err(fail)?,
+            &PredefinedMenuItem::maximize(app, Some(&words.zoom)).map_err(fail)?,
+            &line()?,
+            &PredefinedMenuItem::close_window(app, Some(&words.close)).map_err(fail)?,
+        ],
+    )
+    .map_err(fail)?;
+    let bar = Menu::with_items(app, &[&own, &edit, &window]).map_err(fail)?;
+    app.set_menu(bar).map(|_| ()).map_err(fail)
+}
+
+#[derive(serde::Deserialize)]
+struct ReviewLine {
+    code: String,
+    label: String,
+    /* What is due, written at the entry's right edge on the Mac (on
+    Windows it follows a tab in the label). */
+    #[serde(default)]
+    badge: String,
 }
 
 #[tauri::command]
@@ -1765,6 +2336,10 @@ fn apply_tray(app: tauri::AppHandle, words: TrayWords, shortcuts: Shortcuts) -> 
         entry is the bare word, the window it opens is not. */
         *state.0.lock().unwrap() = format!("Triglosa · {}", words.settings);
     }
+    #[cfg(target_os = "macos")]
+    if let Some(words) = words.app.as_ref() {
+        apply_app_menu(&app, words)?;
+    }
     let item = |id: &str, text: &str| {
         MenuItem::with_id(&app, id, text, true, None::<&str>).map_err(|error| error.to_string())
     };
@@ -1776,6 +2351,7 @@ fn apply_tray(app: tauri::AppHandle, words: TrayWords, shortcuts: Shortcuts) -> 
     };
     let translating = heading("heading-translating", &words.translating)?;
     let cards_heading = heading("heading-cards", &words.cards)?;
+    let learning_heading = heading("heading-learning", &words.learning)?;
     let open = item("show", &words.show)?;
     /* Each shortcut beside the entry that does what it does, so it is learned
     in passing. A combination the menu cannot write is left off rather than
@@ -1803,17 +2379,44 @@ fn apply_tray(app: tauri::AppHandle, words: TrayWords, shortcuts: Shortcuts) -> 
     let card = entry("card", &words.card, shortcuts.card)?;
     let blank_card = item("blank-card", &words.blank_card)?;
     let screen_card = entry("screen-card", &words.screen_card, shortcuts.screen_card)?;
-    overlay::finish_tray_menu(&words.show, later);
+    let learn = item("learn", &words.learn)?;
+    let reviews = words
+        .reviews
+        .iter()
+        .map(|line| {
+            MenuItem::with_id(
+                &app,
+                format!("review:{}", line.code),
+                &line.label,
+                /* Never greyed: with nothing ready, sentences can still be
+                practised on the language's page (author 2026-12-01). */
+                true,
+                None::<&str>,
+            )
+            .map_err(|error| error.to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let badges = words
+        .reviews
+        .iter()
+        .map(|line| (line.label.clone(), line.badge.clone()))
+        .collect();
+    overlay::finish_tray_menu(&words.show, later, badges);
     let configure = item("settings", &words.settings)?;
     let updates = item("updates", &words.updates)?;
     let help = item("help", &words.help)?;
     let again = item("restart", &words.restart)?;
     let leave = item("quit", &words.quit)?;
     let line = || PredefinedMenuItem::separator(&app).map_err(|error| error.to_string());
-    let (second, cards, copying, third) = (line()?, line()?, line()?, line()?);
+    let (home, second, cards, copying, learning, third) =
+        (line()?, line()?, line()?, line()?, line()?, line()?);
     let menu = Menu::with_items(
         &app,
+        /* The app's own window first, by its name; what is ready to learn
+        at the end, before the settings (author 2026-11-25). */
         &[
+            &learn,
+            &home,
             &translating,
             &open,
             &selected,
@@ -1826,6 +2429,8 @@ fn apply_tray(app: tauri::AppHandle, words: TrayWords, shortcuts: Shortcuts) -> 
             &blank_card,
             &copying,
             &screen_copy,
+            &learning,
+            &learning_heading,
             &second,
             &configure,
             &updates,
@@ -1839,19 +2444,134 @@ fn apply_tray(app: tauri::AppHandle, words: TrayWords, shortcuts: Shortcuts) -> 
     if update::in_store_package() {
         menu.remove(&updates).map_err(|error| error.to_string())?;
     }
+    /* The languages' lines under their heading, before the line that ends
+    the part. */
+    let after = menu
+        .items()
+        .map_err(|error| error.to_string())?
+        .iter()
+        .position(|entry| entry.id() == learning_heading.id())
+        .unwrap_or(0);
+    for (offset, line) in reviews.iter().enumerate() {
+        menu.insert(line, after + 1 + offset)
+            .map_err(|error| error.to_string())?;
+    }
 
     if let Some(tray) = app.tray_by_id("main") {
         tray.set_menu(Some(menu))
             .map_err(|error| error.to_string())?;
         return Ok(());
     }
+    let built = build_tray(app.clone(), menu);
+    if built.is_ok() {
+        mark_due(&app);
+    }
+    built
+}
 
-    let visible = app
-        .try_state::<Presence>()
+/* Whether the menu bar symbol is in sight: always on Windows, on the Mac
+unless the reader keeps only the Dock's. */
+fn visible_tray(app: &tauri::AppHandle) -> bool {
+    app.try_state::<Presence>()
         .map(|presence| {
             cfg!(target_os = "windows") || presence.icon.lock().unwrap().as_str() != "dock"
         })
-        .unwrap_or(true);
+        .unwrap_or(true)
+}
+
+/* What is due today, as the reading window last worked it out: the number,
+and whether the reader wants it beside the menu bar symbol. Kept, so that a
+symbol built after the window said so still shows it. */
+static DUE: Mutex<(u32, bool, String)> = Mutex::new((0, false, String::new()));
+
+/* The reminder to learn beside the menu bar symbol: on the Mac the number
+after the symbol, as other programs put theirs, or on the Dock's symbol where
+the reader keeps that one only; on Windows, whose notification area writes
+nothing beside a symbol, a dot in the app's colour on it and the number in
+its name under the pointer. Nothing where nothing is due. */
+#[tauri::command]
+fn show_due(app: tauri::AppHandle, count: u32, shown: bool, name: String) {
+    *DUE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = (count, shown, name);
+    mark_due(&app);
+}
+
+fn mark_due(app: &tauri::AppHandle) {
+    let (count, shown, name) = DUE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let showing = shown && count > 0;
+    let Some(tray) = app.tray_by_id("main") else {
+        return;
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let title = showing.then(|| count.to_string());
+        let _ = tray.set_title(title.as_deref());
+        let dock_only = !visible_tray(app);
+        /* The Dock's badge is the app's, whichever window is asked. */
+        if let Some(window) = app.webview_windows().into_values().next() {
+            let _ = window.set_badge_count((showing && dock_only).then_some(i64::from(count)));
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let plain = tauri::include_image!("icons/tray-windows.png");
+        let icon = if showing {
+            tauri::image::Image::new_owned(
+                with_dot(plain.rgba(), plain.width(), plain.height()),
+                plain.width(),
+                plain.height(),
+            )
+        } else {
+            plain
+        };
+        let _ = tray.set_icon(Some(icon));
+        let _ = tray.set_tooltip(Some(if showing && !name.is_empty() {
+            format!("Triglosa · {name}")
+        } else {
+            "Triglosa".to_string()
+        }));
+    }
+    let _ = (&tray, &name, showing);
+}
+
+/* The symbol with a dot in the app's colour at its top right corner, a
+third of its width across, its edge smoothed over a pixel. */
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+fn with_dot(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
+    const BRAND: [f32; 3] = [0x18 as f32, 0xda as f32, 0xf1 as f32];
+    let mut out = rgba.to_vec();
+    let radius = width.min(height) as f32 / 6.0;
+    let (cx, cy) = (width as f32 - radius, radius);
+    for y in 0..height {
+        for x in 0..width {
+            let distance = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+            let cover = (radius + 0.5 - distance).clamp(0.0, 1.0);
+            if cover <= 0.0 {
+                continue;
+            }
+            let at = ((y * width + x) * 4) as usize;
+            if at + 3 >= out.len() {
+                continue;
+            }
+            let under = out[at + 3] as f32 / 255.0;
+            let alpha = cover + under * (1.0 - cover);
+            for channel in 0..3 {
+                let mixed =
+                    BRAND[channel] * cover + out[at + channel] as f32 * under * (1.0 - cover);
+                out[at + channel] =
+                    (mixed / alpha.max(f32::EPSILON)).round().clamp(0.0, 255.0) as u8;
+            }
+            out[at + 3] = (alpha * 255.0).round() as u8;
+        }
+    }
+    out
+}
+
+/* The menu bar symbol, built the first time the menu is. */
+fn build_tray(app: tauri::AppHandle, menu: Menu<tauri::Wry>) -> Result<(), String> {
+    let visible = visible_tray(&app);
     let builder = TrayIconBuilder::with_id("main");
     /* A template of its own: the app icon is a coloured square, and a
     template is drawn from its alpha alone, so it came out as a filled
@@ -1892,26 +2612,29 @@ fn apply_tray(app: tauri::AppHandle, words: TrayWords, shortcuts: Shortcuts) -> 
             "screen-card" => screen::start(app, true, screen::Purpose::Card),
             "fresh" => ask_to_show(app, true),
             "card" => capture_for_card(app, true),
-            "blank-card" => {
-                let _ = app.emit_to(reading_label().as_str(), "card-blank", ());
+            "blank-card" => ask_for_blank_card(app),
+            id if id == "learn" || id.starts_with("review:") => {
+                /* After the menu has closed, as the settings below. A
+                language's line is the vocabulary window asked for that
+                language's page. */
+                let asked = id
+                    .strip_prefix("review:")
+                    .map(|code| format!("{REVIEW_ASKED}:{code}"));
+                open_ordinary(app, Ordinary::Home(asked));
             }
             "settings" | "updates" | "help" => {
                 /* After the menu has closed: while it is still tracking, the
                 app is not made active and the window lands behind the
                 program in front. */
                 let page = matches!(event.id.as_ref(), "updates" | "help").then_some("about");
-                let app = app.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                    let handle = app.clone();
-                    let _ = app.run_on_main_thread(move || {
-                        if let Err(error) = settings_window(&handle, page) {
-                            eprintln!("the settings window did not open: {error}");
-                        }
-                    });
-                });
+                open_ordinary(app, Ordinary::Settings(page.map(str::to_string)));
             }
-            "restart" => app.request_restart(),
+            /* Started again in the background, as at login: a restart is not
+            asking for a window (author 2026-11-24). */
+            "restart" => {
+                RESTART_QUIETLY.store(true, Ordering::SeqCst);
+                app.exit(0);
+            }
             "quit" => app.exit(0),
             _ => {}
         })
@@ -1921,13 +2644,18 @@ fn apply_tray(app: tauri::AppHandle, words: TrayWords, shortcuts: Shortcuts) -> 
 }
 
 pub fn run() {
+    capture::answer_probe_and_exit();
     let builder = tauri::Builder::default();
     /* First, so that a second copy goes before it has built anything: it
     hands over, and the running app shows its window the way the menu's
     entry does. */
     #[cfg(target_os = "windows")]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-        ask_to_show(app, false);
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        /* A second copy started the way the system starts one at login asks
+        for no window, as a restart does not either. */
+        if !args.iter().any(|arg| arg == login::QUIET) {
+            open_home_later(app, None);
+        }
     }));
     /* The reading window as a panel: overlay::as_panel. */
     #[cfg(target_os = "macos")]
@@ -1940,6 +2668,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Helper::default())
         .manage(SettingsName::default())
+        .manage(LearnAsked::default())
         .manage(PendingCard::default())
         .manage(Presence::default())
         .manage(ReadingHeight::default())
@@ -1969,8 +2698,6 @@ pub fn run() {
             screen::screen_cancel,
             screen::screen_file,
             screen::screen_image,
-            screen::light_screen,
-            screen::screen_under_pointer,
             screen::screen_text,
             align::aligner_ready,
             align::align_words,
@@ -1990,7 +2717,6 @@ pub fn run() {
             launch_anki,
             preferred_search_report,
             system_languages_report,
-            read_selection,
             insert_text,
             accessibility_granted,
             request_accessibility,
@@ -2002,16 +2728,33 @@ pub fn run() {
             unveil_main_window,
             hide_main_window,
             set_shortcut,
-            set_force_click,
             light_up,
             set_direct_selection,
             open_settings_window,
             close_settings_window,
-            open_welcome_window,
-            close_welcome_window,
+            open_learn_window,
+            close_learn_window,
+            take_learn_word,
+            crate::kept::kept_answer,
+            crate::kept::keep_answer,
+            crate::kept::kept_stories,
+            crate::kept::keep_story,
+            settings::export_file,
+            settings::import_file,
+            crate::sync::sync_list,
+            crate::sync::sync_write,
+            crate::sync::sync_remove,
+            crate::sync::sync_held,
+            crate::sync::sync_icloud_folder,
+            crate::sync::sync_choose_folder,
+            home_action,
+            login::start_at_login,
+            login::set_start_at_login,
             show_note,
+            show_due,
             open_card_window,
             close_card_window,
+            show_card_window,
             take_card,
             update_card,
             key_labels,
@@ -2033,13 +2776,24 @@ pub fn run() {
             start_helper(app.handle());
             /* No dock icon: the menu bar symbol is already the anchor, and an
             app that is not in the dock activates without carrying a Space
-            of its own along with it. */
+            of its own along with it — unless it was opened by hand, when
+            the home is coming and the app stays ordinary (ORDINARY_COMING). */
+            let at_login = login::started_at_login();
+            login::stay_out_of_reopening();
+            if !at_login {
+                ORDINARY_COMING.store(true, Ordering::SeqCst);
+                REGULAR.store(true, Ordering::SeqCst);
+            }
             #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            if at_login {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
             /* Unless the reader asked for a Dock icon, which is known before
             any window is shown. */
-            if let Ok(contents) = settings_file(app.handle())
-                .and_then(|path| fs::read_to_string(path).map_err(|error| error.to_string()))
+            if let Some(contents) = crate::settings::settings_file(app.handle())
+                .ok()
+                .filter(|path| path.exists())
+                .and_then(|path| crate::settings::read_text(&path).ok())
             {
                 let (pinned, icon) = presence_from(&contents);
                 apply_presence_to(app.handle(), pinned, &icon);
@@ -2054,6 +2808,12 @@ pub fn run() {
             if let Some(window) = app.get_webview_window(&reading_label()) {
                 prepare_reading_window(&window);
             }
+            /* Opened by hand, the home; started at login, nothing. */
+            if at_login {
+                journal::note("started at login");
+            } else {
+                open_home_later(app.handle(), None);
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -2061,9 +2821,13 @@ pub fn run() {
         .run(|app, event| match event {
             /* A click on the Dock icon, where there is one. */
             #[cfg(target_os = "macos")]
-            RunEvent::Reopen { .. } => ask_to_show(app, false),
+            RunEvent::Reopen { .. } => match WAITING.lock().unwrap().take() {
+                Some(which) => build_ordinary(app, which),
+                None => open_home_later(app, None),
+            },
             RunEvent::ExitRequested { .. } => {
                 journal::note("quit");
+                QUITTING.store(true, Ordering::SeqCst);
                 /* Quitting from the menu bar is the one way out that does not
                 go through put_away. */
                 if let Some(window) = app.get_webview_window(&reading_label()) {
@@ -2071,12 +2835,68 @@ pub fn run() {
                 }
                 stop_helper(app);
             }
+            /* After the single instance has let go (Windows), so that the
+            new copy does not hand over to this one. */
+            RunEvent::Exit => {
+                if RESTART_QUIETLY.load(Ordering::SeqCst) {
+                    if let Ok(exe) = std::env::current_exe() {
+                        let _ = std::process::Command::new(exe).arg(login::QUIET).spawn();
+                    }
+                }
+            }
             _ => {}
         });
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_blank_card_or_one_with_only_its_word_has_a_kind_its_height_is_kept_by() {
+        assert_eq!(
+            super::card_kind(r#"{"term":"","meaning":""}"#),
+            Some("blank")
+        );
+        assert_eq!(super::card_kind(r#"{"id":"x"}"#), Some("blank"));
+        assert_eq!(
+            super::card_kind(r#"{"term":"la casa","meaning":" "}"#),
+            Some("term")
+        );
+        assert_eq!(
+            super::card_kind(r#"{"term":"la casa","meaning":"das Haus"}"#),
+            None
+        );
+        assert_eq!(
+            super::card_kind(r#"{"term":"casa","context":{"sentence":"Mi casa."}}"#),
+            None
+        );
+        assert_eq!(super::card_kind("not a card"), None);
+    }
+
+    #[test]
+    fn a_dot_in_the_apps_colour_sits_in_the_symbols_top_right_corner() {
+        let (width, height) = (32u32, 32u32);
+        let clear = vec![0u8; (width * height * 4) as usize];
+        let dotted = super::with_dot(&clear, width, height);
+        let at = |x: u32, y: u32| {
+            let index = ((y * width + x) * 4) as usize;
+            dotted[index..index + 4].to_vec()
+        };
+        /* Its middle is the app's colour, whole; the far corner untouched. */
+        assert_eq!(at(26, 5), vec![0x18, 0xda, 0xf1, 255]);
+        assert_eq!(at(2, 30), vec![0, 0, 0, 0]);
+        /* Over the symbol it covers it; beside it the symbol stays. */
+        let black = [0u8, 0, 0, 255].repeat((width * height) as usize);
+        let over = super::with_dot(&black, width, height);
+        assert_eq!(
+            &over[((5 * width + 26) * 4) as usize..][..4],
+            &[0x18, 0xda, 0xf1, 255]
+        );
+        assert_eq!(
+            &over[((30 * width + 2) * 4) as usize..][..4],
+            &[0, 0, 0, 255]
+        );
+    }
+
     #[test]
     fn a_late_answer_only_replaces_its_own_card() {
         use super::same_card;
@@ -2110,18 +2930,22 @@ mod tests {
     }
 
     #[test]
-    fn pinned_windows_stay_above_but_the_first_steps_and_the_settings_under_them() {
+    fn pinned_windows_stay_above_but_the_home_and_the_settings_do_not() {
         use super::stays_above;
-        assert!(stays_above("main", true, false));
-        assert!(stays_above("card-1", true, true));
-        assert!(stays_above("settings", true, false));
-        assert!(
-            !stays_above("settings", true, true),
-            "the first steps open: the settings under them"
-        );
-        assert!(!stays_above("welcome", true, false));
-        assert!(!stays_above("main", false, false));
-        assert!(!stays_above("settings", false, false));
+        assert!(stays_above("main", true));
+        assert!(stays_above("card-1", true));
+        assert!(!stays_above("settings", true));
+        assert!(!stays_above(super::HOME, true));
+        assert!(!stays_above("main", false));
+    }
+
+    #[test]
+    fn the_dock_shows_the_app_while_an_ordinary_window_is_open() {
+        use super::in_dock;
+        assert!(!in_dock("menubar", false));
+        assert!(in_dock("menubar", true));
+        assert!(in_dock("dock", false));
+        assert!(in_dock("both", false));
     }
 
     #[test]
@@ -2148,6 +2972,55 @@ mod tests {
         assert_eq!(
             presence_from(r#"{"closeOnBlur":"no","appIcon":"taskbar"}"#),
             (false, "menubar".to_string())
+        );
+    }
+
+    /* The Windows place is kept in physical pixels, on the one desktop all
+    screens share: a corner is on a screen where it lies in that screen's
+    rectangle whatever scale the screen has. A file written before (and the
+    Mac's) has no such corner and still reads back. */
+    #[test]
+    fn a_corner_is_on_a_screen_by_physical_pixels() {
+        use super::on_one_of;
+        /* A main screen at 100% and one at 150% on its right, and one above. */
+        let screens = [
+            (0, 0, 1920, 1080),
+            (1920, 0, 2880, 1620),
+            (0, -1080, 1920, 1080),
+        ];
+        assert!(on_one_of(&screens, 100, 100));
+        assert!(on_one_of(&screens, 1920, 0));
+        assert!(on_one_of(&screens, 4799, 1619));
+        assert!(on_one_of(&screens, 10, -5));
+        assert!(!on_one_of(&screens, 4800, 100));
+        assert!(!on_one_of(&screens, 3000, 1700));
+        assert!(!on_one_of(&[], 0, 0));
+        let old: super::WindowPlace =
+            serde_json::from_str(r#"{"width":520,"height":700,"x":10.0,"y":20.0}"#).unwrap();
+        assert_eq!((old.physical_x, old.physical_y), (None, None));
+        let kept: super::WindowPlace = serde_json::from_str(
+            &serde_json::to_string(&super::WindowPlace {
+                physical_x: Some(-300),
+                physical_y: Some(40),
+                ..old
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!((kept.physical_x, kept.physical_y), (Some(-300), Some(40)));
+    }
+
+    /* The small note stands across the middle of the free part of the
+    screen the pointer is on, measured in that screen's own pixels: on a
+    screen at 150% its width is 570 pixels, not 380. */
+    #[test]
+    fn the_note_is_centred_in_the_pixels_of_its_own_screen() {
+        use super::note_corner;
+        assert_eq!(note_corner((0, 0, 1920, 1040), 1.0), (770, 44));
+        assert_eq!(note_corner((1920, 0, 2880, 1560), 1.5), (1920 + 1155, 66));
+        assert_eq!(
+            note_corner((-1920, 40, 1920, 1000), 1.0),
+            (-1920 + 770, 40 + 44)
         );
     }
 

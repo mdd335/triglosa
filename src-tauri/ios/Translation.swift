@@ -16,6 +16,7 @@
    Raise PROTOCOL together with translator.swift and translation.js whenever
    a route's answer changes shape. */
 
+import AVFoundation
 import Foundation
 import NaturalLanguage
 import PhotosUI
@@ -109,7 +110,15 @@ private actor Sessions {
       session = await makeSession(from, to)
       kept[key] = session
     }
-    return try await session.translate(text).targetText
+    do {
+      return try await session.translate(text).targetText
+    } catch {
+      /* The app lives for days, and a session that failed once — opened
+         before its pack was there, or across a change of Apple's models —
+         would fail every reading after it. The next one opens a new one. */
+      kept[key] = nil
+      throw error
+    }
   }
 
   /* A pack fetched since is picked up by a new session. */
@@ -317,6 +326,76 @@ private func paintGround(_ hex: String) {
   page.backgroundColor = color
   page.scrollView.backgroundColor = color
   page.underPageBackgroundColor = color
+  holdStill(page)
+  watchStatusTap(page, in: window)
+}
+
+/* The page as a whole never moves (author 2026-11-18). Everything in it
+   that scrolls scrolls in a part of its own (#app, each sheet), so the web
+   view's own scroller has nothing to do — but where a field gets the caret
+   low on the screen, WebKit pushes that scroller up out of the keyboard's
+   way, the sheet's top line under the screen's edge and nothing drawn
+   below the page. Held where it rests instead — at the origin, never at
+   wherever the scroller happens to stand when this first runs: at a first
+   start it still stands where the system's inset put it for a moment
+   (-62 points), and held there every touch landed 62 points from where it
+   was drawn. The page brings the field into sight in its own part
+   (app.js). */
+@MainActor private var stillHeld: NSKeyValueObservation?
+
+@MainActor
+private func holdStill(_ page: WKWebView) {
+  guard stillHeld == nil else { return }
+  let scroller = page.scrollView
+  let rest = CGPoint.zero
+  scroller.isScrollEnabled = false
+  if scroller.contentOffset != rest { scroller.contentOffset = rest }
+  stillHeld = scroller.observe(\.contentOffset, options: [.new]) { moved, _ in
+    MainActor.assumeIsolated {
+      if moved.contentOffset != rest { moved.contentOffset = rest }
+    }
+  }
+}
+
+/* A tap on the status bar takes the page on top back to its start, as in
+   every app (author 2026-11-18). The system sends that tap to a scroller of
+   its own kind, and the page's parts that scroll are WebKit's, which take
+   no part in it: a scroller of our own, two empty points across the
+   screen's top under the status bar, is the only one asked, says no to scrolling itself and
+   tells the page instead (`triglosa-status-tap`, edge-swipe.js). */
+@MainActor private var statusTap: StatusTap?
+
+private final class StatusTap: NSObject, UIScrollViewDelegate {
+  weak var page: WKWebView?
+  let catcher = UIScrollView()
+
+  init(_ page: WKWebView) {
+    self.page = page
+    super.init()
+    catcher.delegate = self
+    catcher.scrollsToTop = true
+    catcher.showsVerticalScrollIndicator = false
+  }
+
+  func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+    page?.evaluateJavaScript("dispatchEvent(new Event('triglosa-status-tap'))", completionHandler: nil)
+    return false
+  }
+}
+
+@MainActor
+private func watchStatusTap(_ page: WKWebView, in window: UIWindow) {
+  guard statusTap == nil else { return }
+  let tap = StatusTap(page)
+  statusTap = tap
+  page.scrollView.scrollsToTop = false
+  let catcher = tap.catcher
+  catcher.frame = CGRect(x: 0, y: 0, width: window.bounds.width, height: 2)
+  catcher.autoresizingMask = [.flexibleWidth]
+  /* Somewhere to go back to, or the system does not ask. */
+  catcher.contentSize = CGSize(width: window.bounds.width, height: 4)
+  catcher.contentOffset = CGPoint(x: 0, y: 1)
+  window.addSubview(catcher)
 }
 
 /* The picture to read: taken with the camera, chosen in the library, held
@@ -401,24 +480,72 @@ private func query(of route: String) -> (path: String, values: [String: String])
   return (pieces.isEmpty ? "" : String(pieces[0]), values)
 }
 
+/* What the pasteboard holds, asked every moment while the app is in front
+   (author 2026-12-01: a tap on the bar waited half a second now and then).
+   Asked only once the pasteboard changed (its count costs nothing), and
+   never on the main thread: with something copied on another device
+   (Universal Clipboard), the question waits on that device, and every tap
+   waited with it. */
+private actor PasteboardWatch {
+  private var count = -1
+  private var held = ""
+  func ask() -> String {
+    let board = UIPasteboard.general
+    let now = board.changeCount
+    if now == count { return held }
+    held = board.hasStrings ? "text" : board.hasImages ? "picture" : ""
+    count = now
+    return held
+  }
+}
+private let pasteboardWatch = PasteboardWatch()
+private func pasteboardHeld() async -> String { await pasteboardWatch.ask() }
+
 private func answer(_ route: String, _ body: String) async -> (Int32, String) {
   let (path, values) = query(of: route)
   /* What was copied, without reading it: asking does not make iOS ask the
      reader, reading does. Text where there is any, else a picture. */
-  if path == "/pasteboard" {
-    let held = await MainActor.run { () -> String in
-      let board = UIPasteboard.general
-      return board.hasStrings ? "text" : board.hasImages ? "picture" : ""
-    }
-    return (200, held)
-  }
+  if path == "/pasteboard" { return (200, await pasteboardHeld()) }
+  /* The vocabulary's reminders laid down, and whether one was tapped
+     (Reminders.swift). */
+  if path == "/reminders" { return await planReminders(body) }
+  if path == "/reminded" { return await reminded() }
+  /* The devices' files in iCloud Drive (Sync.swift). */
+  if let synced = await syncAnswer(path, values, body) { return synced }
   /* A field focused next brings the keyboard up without a tap (Keyboard.swift). */
   if path == "/keyboard" {
     await MainActor.run { allowKeyboard() }
     return (200, "ok")
   }
+  /* Before a word is said: a button pressed to hear it is heard with the
+     phone on silent, as Apple's own dictionary is; what a review says by
+     itself keeps to the switch (author 2026-11-27). WebKit's voice speaks
+     in the app's own audio session. */
+  if path == "/audio" {
+    let pressed = values["for"] == "press"
+    await MainActor.run {
+      let session = AVAudioSession.sharedInstance()
+      try? session.setCategory(pressed ? .playback : .ambient, mode: .spokenAudio, options: [.mixWithOthers])
+    }
+    return (200, "ok")
+  }
   if path == "/put-away" {
     await putEverythingAway()
+    return (200, "ok")
+  }
+  /* Light, dark, or as the system is: every window's style, which the
+     page follows through prefers-color-scheme and the clock with it. */
+  if path == "/scheme" {
+    await MainActor.run {
+      let style: UIUserInterfaceStyle = switch values["style"] {
+      case "light": .light
+      case "dark": .dark
+      default: .unspecified
+      }
+      for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+        for window in scene.windows { window.overrideUserInterfaceStyle = style }
+      }
+    }
     return (200, "ok")
   }
   if path == "/ground" {

@@ -107,31 +107,6 @@ export function unspacedWords(word) {
   return toTokens(word).filter((token) => token.isWord).map((token) => token.text);
 }
 
-/* The word that text[start, end) lies inside, as { start, end } — or null
-where the stretch is no part of one word, or spans several. A program asked
-for the word under the pointer may answer with one character of a Chinese
-word, or with the half of a word that stands on the pointer's line where a
-PDF broke it over two (Edge, measured: "representa" of "representation");
-the text around it says which word that belongs to. In a script written
-with spaces the word is the letters standing right against the stretch, up
-to a capital after a small letter: Chrome joins a heading and the links a
-page draws after it without a space ("ZweckBearbeiten", measured). */
-export function wordAround(text, start, end) {
-  const s = String(text || "");
-  if (!UNSPACED.test(s.slice(start, end))) {
-    const letter = /[\p{L}\p{M}]/u;
-    if (start >= end || [...s.slice(start, end)].some((char) => !letter.test(char))) return null;
-    let from = start;
-    let to = end;
-    const seam = (i) => /\p{Ll}/u.test(s[i - 1]) && /\p{Lu}/u.test(s[i]);
-    while (from > 0 && letter.test(s[from - 1]) && !UNSPACED.test(s[from - 1]) && !seam(from)) from--;
-    while (to < s.length && letter.test(s[to]) && !UNSPACED.test(s[to]) && !seam(to)) to++;
-    return { start: from, end: to };
-  }
-  const word = toTokens(s).find((token) => token.isWord && token.start <= start && end <= token.end);
-  return word ? { start: word.start, end: word.end } : null;
-}
-
 /* Where the words of a script without spaces meet, per text, kept for the
    few texts a reading asks about over and over. */
 const seams = new Map();
@@ -225,6 +200,30 @@ export function cleanLine(line) {
     .replace(/^\d+[.)](?!\d)\s*/, "");
 }
 
+/* The markup a model writes round a field instead of the field alone,
+   taken off: a closing tag wherever it stands, also one cut short at the
+   field's end ("förmlich</transl"), and an opening tag with more of the
+   field behind it ("<translation>ausschelten"), also one at the start
+   whose bracket was left off ("base> fahren"). A tag opened in a line's
+   first field and closed in its last leaves half in each, so each field
+   is read alone (author 2026-11-29: a card's meanings came as
+   "translation>ausschelten" with the note "veraltet,
+   förmlich</translation", run 136). A word alone in brackets is no tag
+   but the field: stripQuotes unwraps it. */
+const TAG_NAME = "[A-Za-z](?:[\\w-]*\\w)?";
+const CLOSING_TAG = new RegExp(`</${TAG_NAME}>|</[\\w-]*$`, "g");
+const OPENING_TAG = new RegExp(`<${TAG_NAME}>(?=\\s*\\S)`, "g");
+const OPENING_UNBRACKETED = new RegExp(`^${TAG_NAME}>(?=\\s*[^\\s<>])`);
+function withoutTags(field) {
+  return String(field || "")
+    .trim()
+    .replace(CLOSING_TAG, "")
+    .replace(OPENING_TAG, "")
+    .trim()
+    .replace(OPENING_UNBRACKETED, "")
+    .trim();
+}
+
 /* Trim first: otherwise the $ anchor misses a closing quote that has
    trailing whitespace behind it.
 
@@ -232,17 +231,25 @@ export function cleanLine(line) {
    marks its fields as <term> and tells the model not to write the brackets;
    the local model writes them anyway, and a spot of "<caught me>" stands
    nowhere in the translation, so the word was never marked there. The cloud
-   model once wrote the field as markup instead, <target>ungeduldig</target>. */
-export function stripQuotes(s) {
-  return String(s || "")
-    .trim()
+   model once wrote the field as markup instead, <target>ungeduldig</target>
+   (withoutTags). `fields` names the shape's own fields: one of them alone
+   in its brackets is the shape written back, not an answer — the cloud
+   model's whole answer for a rare word it did not know was "<translation>"
+   (run 136). */
+export function stripQuotes(s, fields = []) {
+  const bare = withoutTags(s);
+  const placeholder = bare.match(/^<\s*([^<>]*?)\s*>$/);
+  if (placeholder && fields.some((name) => name.toLowerCase() === placeholder[1].toLowerCase())) return "";
+  return bare
     .replace(/^<([^<>]*)>$/, "$1")
-    .replace(/^<(\w+)>([^<>]*)<\/\1>$/, "$2")
     /* And half of one, where the model opened a bracket in one field and
        closed it in the next: "<Zuständigkeit", "können>". */
     .replace(/^<(?=[^\s<>])|(?<=[^\s<>])>$/g, "")
     .trim()
-    .replace(/^["„“‘’'«‹]+/, "")
+    /* An opening quote whose closing one stands inside the field belongs to
+       it too: «let me know» — сленговое сокращение. Apostrophes say
+       nothing there: l'attente. */
+    .replace(/^["„“‘’'«‹]+(?=([^]*))/, (lead, rest) => (/["“”«»‹›„]/.test(rest.replace(/["“”‘’'»›]+$/, "")) ? lead : ""))
     /* A closing quote whose opening one stands inside the field belongs to
        it: Widerstandsgruppe „Weiße Rose". Guillemets count too — a French,
        Italian or Russian reader's answers come in them, with a space inside
@@ -251,45 +258,16 @@ export function stripQuotes(s) {
     .trim();
 }
 
-/* Removes what a model wraps around its answer: reasoning blocks and
-   fenced code markers. */
+/* Removes what a model wraps around its answer: reasoning blocks — one
+   never closed too, where the room ran out while it thought — and fenced
+   code markers. */
 export function stripModelWrapping(t) {
   return String(t || "")
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/<think>[\s\S]*$/i, "")
     .replace(/^\s*```[a-zA-Z]*\s*/, "")
     .replace(/```\s*$/, "")
     .trim();
-}
-
-/* A text cut into sentences, each keeping its own punctuation.
-
-   The delimiters are the ones the eight supported languages end a sentence
-   with, Arabic's question mark and full stop among them. What is deliberately
-   not here is a list of abbreviations — that would be a language named
-   outside a language pack, and it would cover the languages it was written in
-   and no others. What stands in its place is a rule that needs no words: a
-   piece whose last word before the stop is a **single letter** is an
-   abbreviation and not the end of anything, so "z. B." and "e. g." stay in
-   one piece. One-letter words do not end sentences in any of the eight.
-
-   Chinese and Japanese end a sentence with a full-width stop and start the
-   next one without a space: after the stop, and after the closing quotes
-   and brackets that belong to the sentence. */
-const SENTENCE_END = /(?<=[.!?…؟۔])[ \t]*(?:\n|(?=\S))|(?<=[。！？][”’」』）》]*)(?![。！？”’」』）》])[ \t]*(?:\n|(?=\S))/;
-
-export function toSentences(text) {
-  const out = [];
-  for (const piece of String(text || "").split(SENTENCE_END)) {
-    const trimmed = piece.trim();
-    if (!trimmed) continue;
-    const previous = out[out.length - 1];
-    if (previous && /(?:^|\s)\p{L}\.$/u.test(previous)) {
-      out[out.length - 1] = `${previous} ${trimmed}`;
-    } else {
-      out.push(trimmed);
-    }
-  }
-  return out;
 }
 
 /* Which sentence a word stands in, as an index, or -1.
@@ -329,9 +307,12 @@ export function sentenceIndexOf(sentences, word) {
 
    Where neither finds anything: a single sentence is an example whether or
    not the lookup worked, and more than one is not — a wrong sentence is worse
-   on a card than none. */
-export function sentenceWith(text, word, at = null) {
-  const sentences = toSentences(text);
+   on a card than none.
+
+   `split` cuts the text into its sentences: `sentencesOf` in sentence.js,
+   where a stop inside "4.0" or after "Nr." ends nothing. */
+export function sentenceWith(text, word, at, split) {
+  const sentences = split(text);
   if (!sentences.length) return "";
   const found = sentenceIndexOf(sentences, word);
   if (found !== -1) return sentences[found];

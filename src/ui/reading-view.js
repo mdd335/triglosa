@@ -7,17 +7,17 @@
    the original: the original text, the translations, then the picked word,
    verbs and terms. */
 
-import { differsFromLookup, fragmentsForPanel, fragmentsForSentence, selectionForPanel } from "../highlights.js";
+import { differsFromLookup, fragmentsForPanel, wholeText, fragmentsForSentence, selectionForPanel } from "../highlights.js";
 import { explanationsAvailable, showsSection } from "../settings.js";
 import { entryCard, markedCard, readingCard, termCard, verbCard } from "../card.js";
 import { bareInfinitive, citationForm, languageLabel, languagePack, writingDirection } from "../languages/index.js";
 import { addChoice, languageChoice, targetChoice } from "./language-choice.js";
 import { canAddPanel, changeablePanels } from "../panels.js";
-import { creditLine, faultText, labels } from "./labels.js";
-import { actions, button, buttonRow, element, lockedNote, nameButton, pane, reportOn, rowButton } from "./elements.js";
+import { creditLine, faultText, labels, plainWhy } from "./labels.js";
+import { actions, button, buttonRow, buttonsMenu, canVoice, element, lockedNote, nameButton, pane, reportOn, rowButton, voiceButton } from "./elements.js";
 import { icon } from "./icons.js";
 import { markLine, markPanel, markGroups } from "./marking.js";
-import { nameTouchPick, watchSelection } from "./selection.js";
+import { nameTouchPick, watchSelection, writeOnBlank } from "./selection.js";
 import { roomForExample } from "../examples.js";
 import { onPhone } from "../system.js";
 
@@ -59,6 +59,17 @@ function showEquivalent(head, terms, meaning) {
   head.append(element("span", "equivalent", meaning));
 }
 
+/* A row's word with the line it has in the texts. The line lies on a span
+   inside the word, not on the word: the word is an item of the first
+   line's flex box, a block, and a block wrapped onto two lines took its
+   line under its whole width at the foot (author 2026-12-09); inline, each
+   line of the word has its own. */
+function markedTerm(shade, words) {
+  const term = element("span", "term");
+  term.append(element("span", "mark " + shade, words));
+  return term;
+}
+
 /* A row has two parts, and they answer to different widths. `head` is the
    first line — the form, its base, the equivalent, the grammar — and it is
    the only part that keeps clear of the buttons. Everything under it, the
@@ -85,13 +96,41 @@ function newRow(shade) {
    squares as there are buttons, with the gap between them. */
 const BUTTON = 24;
 const BUTTON_GAP = 4;
-function rowActions(line, buttons) {
+function actionsWidth(count) {
+  return `${count * BUTTON + (count - 1) * BUTTON_GAP}px`;
+}
+
+function rowActions(line, buttons, menu = null) {
   const box = element("div", "row-actions");
-  for (const entry of buttons.filter(Boolean)) box.append(entry);
+  const all = buttons.filter(Boolean);
+  /* A word hidden from the terms: its row steps back, and its marks with it. */
+  const hidden = all.find((node) => node.dataset.icon === "hide" && node.getAttribute("aria-pressed") === "true");
+  if (hidden) line.classList.add("hidden-term");
+  if (menu && onPhone()) {
+    box.append(...phoneRowActions(all, hidden, menu));
+    line.classList.add("with-menu");
+  } else {
+    box.append(...all);
+  }
   if (!box.children.length) return;
-  const count = box.children.length;
-  line.style.setProperty("--actions", `${count * BUTTON + (count - 1) * BUTTON_GAP}px`);
+  line.style.setProperty("--actions", actionsWidth(box.children.length));
   line.append(box);
+}
+
+/* On a phone a row's first line holds one button and three dots, spaced
+   as a dictionary entry's (author 2026-12-09): its card, which also says
+   whether the word is kept — or, for a word hidden from the terms, its
+   pressed eye, as on a computer only the eye says so. Everything else is
+   behind the dots, in this order: saying it aloud, what is asked of the
+   model, what opens the browser, the card and the eye. */
+const MENU_ORDER = ["speak", "more", "example", "conjugation", "search", "card", "vocabulary", "hide"];
+function phoneRowActions(all, hidden, { text, title }) {
+  const kept = hidden || all.find((node) => node.dataset.icon === "card" || node.dataset.icon === "vocabulary");
+  const shown = kept ? [kept] : [];
+  const rest = all.filter((node) => !shown.includes(node))
+    .sort((a, b) => MENU_ORDER.indexOf(a.dataset.icon) - MENU_ORDER.indexOf(b.dataset.icon));
+  if (!rest.length) return shown;
+  return [...shown, buttonsMenu(text.rowMenu, title, rest, text.exampleWorking)];
 }
 
 /* Putting a translation into whichever program is in front once the window
@@ -104,6 +143,14 @@ function insertButton(tools, text, value) {
     reportOn(node, () => tools.insert(value), text.inserted), "insert");
 }
 
+/* The examples a row holds — asked for in the reading, and checked there —
+   go onto its card as they stand. */
+export function withRowExamples(card, holder) {
+  const examples = (holder?.examples || []).filter((one) => one?.sentence)
+    .map((one) => ({ text: one.sentence, translation: one.translation || "" }));
+  return examples.length && card ? { ...card, examples } : card;
+}
+
 /* The way from a row to a flashcard. It opens the card rather than filing it
    anywhere: what the three fields say is worth seeing and correcting before
    it becomes a card, and it is worth having whether or not anything is
@@ -112,9 +159,38 @@ function insertButton(tools, text, value) {
    Not offered where the word is already in the reader's own language —
    nobody learns vocabulary they are reading the explanation in. Which
    language decides is the word's, not the text's. */
-function cardButton(tools, text, wordLanguage, build) {
+function cardButton(tools, text, wordLanguage, build, words = [], holder = null, hidden = false, kind = "") {
   if (!tools.card || !tools.cardFor(wordLanguage)) return null;
-  return button(text.card, () => tools.card(build()), "card");
+  /* A word with its card on the reader's list says so: the button pressed
+     and in sight, and what it opens is the word in the vocabulary — but
+     where the word is hidden from the terms, only its eye says so (author
+     2026-11-23), and this one waits for the pointer as before. */
+  /* With the class the reading named them, where it did: "el medio" is no
+     form of "medio / media" kept (author 2026-12-06). */
+  const carded = !!tools.words?.carded?.(wordLanguage, words, kind);
+  /* The words it was asked about go along: what the button says, the
+     press does (author 2026-11-25). */
+  const by = { language: wordLanguage, words, ...(kind ? { kind } : {}) };
+  const node = button(carded ? text.openInVocabulary : text.card,
+    () => tools.card(withRowExamples(build(), holder), by), carded ? "vocabulary" : "card");
+  if (carded && !hidden) node.setAttribute("aria-pressed", "true");
+  return node;
+}
+
+/* Hiding a word from the terms: it goes on the reader's list (memory.js)
+   and is no term in any later reading — whether or not it has a card. The
+   row stays, stepped back, its button pressed, and a second press shows
+   the word again: what was done by mistake is undone where it was done.
+   `word` is what the entry is filed under — the dictionary form where the
+   model or Apple's tagger named one — `seen` the form in the text, `verb`
+   whether the row is a verb's (hidingMeanings).
+   Never in the reader's own language. */
+function hideButton(tools, text, language, { word, seen = "", meaning = "", base = "", verb = false }) {
+  if (!tools.words || !language || !word || language === tools.reader) return null;
+  const on = tools.words.hidden(language, seen || word, [word]);
+  const node = button(on ? text.showTerm : text.hideTerm, () => tools.words.hide(language, { word, seen, meaning, base, verb }, !on), "hide");
+  node.setAttribute("aria-pressed", String(on));
+  return node;
 }
 
 /* The looked-up words as a verb, where the term below them is that verb
@@ -165,44 +241,17 @@ function markSource(body, state, index, settings, codes) {
   body.classList.toggle("unlined", settings.underline === false);
 }
 
-/* The original text, in the one place it ever stands.
-
-   Reading and writing it are two states of the same box, never two boxes
-   under one another: what the reader corrects has to be what gets translated,
-   and a field above a panel showing something else invites exactly that
-   mistake. Reading, the difficult words are marked in it and a word can be
-   picked out of it. Writing, there is a caret in it and nothing else.
-
-   The one button beside it names the way out of the state it is in —
-   "Translate" while it is being written, "Edit" once it has been read — so it
-   keeps its place and only changes its word. */
-/* What the line above the sheet says. The language is a finding about what
-   stands there, so it goes as soon as the text is being changed: what the
-   heading said a moment ago is not necessarily true of what is being typed
-   now. */
-/* A panel's language as its heading names it: by its code where the app
-   knows one — a language the reader chose has one even without a pack —
-   and otherwise by the name the run found. */
 /* A model as a person would name it: without the provider in front
    ("deepseek/deepseek-v4.1-flash" is "deepseek-v4.1-flash"). */
 const modelName = (model) => String(model || "").split("/").pop();
 
-/* The ones a hint names (labels.js, `creditLine`). */
-const TRIGLOSA = { kind: "triglosa" };
-const theModel = (model) => ({ kind: "model", name: modelName(model) });
-/* Who placed a section's rows in the translations, from what the run noted. */
-const placedBy = (by, model) => ({ aligner: [TRIGLOSA], model: [theModel(model)], both: [TRIGLOSA, theModel(model)] })[by] || [];
-/* A section's hint: who explained its rows and who placed them. */
-const sectionCredit = (text, model, by) => creditLine(text, [["explained", [theModel(model)]], ["assigned", placedBy(by, model)]]);
-/* A word picked without a model: Apple translated it, or Triglosa's
-   aligner found what it became. */
-const bareCredit = (text, marked) => creditLine(text, [
-  ["based", marked.basedBy === "device" ? [{ kind: "device" }] : []],
-  ["translated", ["device", "both"].includes(marked.meaningBy) ? [{ kind: "device" }] : []],
-  ["assigned", marked.placedBy || ["aligner", "both"].includes(marked.meaningBy) ? [TRIGLOSA] : []],
-]);
+/* The ones a credit names (labels.js, `creditLine`). */
+export const theModel = (model) => ({ kind: "model", name: modelName(model) });
 
-function panelName(entry, reader) {
+/* A panel's language as its heading names it: by its code where the app
+   knows one — a language the reader chose has one even without a pack —
+   and otherwise by the name the run found. */
+export function panelName(entry, reader) {
   return (entry.code && languageLabel(entry.code, reader))
     || (entry.iso && languageLabel(entry.iso, reader))
     || entry.name || entry.code;
@@ -212,26 +261,13 @@ function panelName(entry, reader) {
    the window can act on a choice. Rebuilt only when what it says changes: it
    is drawn again with every answer that arrives, and a list the reader has
    open, or a name they are typing, would go with it. */
-/* A line that opens a note starts with a capital, whichever doing comes
-   first in it. */
-const capitalized = (line) => line.charAt(0).toLocaleUpperCase() + line.slice(1);
-
-export function renderHeading(node, state, { text, settings, editing, onLanguage, recent = [], recognizedBy = null }) {
+export function renderHeading(node, state, { text, settings, editing, onLanguage, recent = [] }) {
   const reader = settings.languages[0];
   const first = state?.panels?.[0];
   const name = !editing && first ? panelName(first, reader) || text.unknownLanguage : "";
   const current = first ? (first.code || first.iso || "") : "";
   const guesses = state?.source?.guesses || [];
-  /* Who named the language, for a pointer resting on the heading, the way
-     a translation's heading says who wrote it. */
-  const namedBy = { text: [TRIGLOSA], device: [{ kind: "device" }], model: [theModel(state?.source?.model)], reader: [{ kind: "reader" }] }[state?.source?.by];
-  /* And who said which word became which, for the hover. */
-  const matchedBy = state?.glance?.sentences ? placedBy(state.glance.by, state.model) : [];
-  /* And, for text read off the screen, who recognised it — Apple, or
-     Triglosa's own recognition, both on the machine — said last. */
-  const recognizedWho = { device: [{ kind: "device" }], triglosa: [{ kind: "triglosaDevice" }] }[recognizedBy];
-  const source = name && current ? capitalized(creditLine(text, [["recognized", recognizedWho], ["detected", namedBy], ["words", matchedBy]])) : "";
-  const key = JSON.stringify([text.original, text.sourceLanguage, name, current, recent, guesses, settings.languages, !!onLanguage, source]);
+  const key = JSON.stringify([text.original, text.sourceLanguage, name, current, recent, guesses, settings.languages, !!onLanguage]);
   if (node.dataset.key === key) return;
   node.dataset.key = key;
   if (!name) {
@@ -243,10 +279,6 @@ export function renderHeading(node, state, { text, settings, editing, onLanguage
     ? languageChoice({ name, current, recent, guesses, languages: settings.languages, reader, text, onChoose: onLanguage })
     : element("span", "name", name);
   node.replaceChildren(original, language);
-  if (!source) return;
-  /* Under the word "Original", where a button's label hangs: over the
-     title line's own row it had no room it could count on. */
-  node.append(element("span", "pill-label heading-note", source));
 }
 
 function originalHeading(text, language, editing) {
@@ -254,7 +286,17 @@ function originalHeading(text, language, editing) {
   return name ? `${text.original} · ${name}` : text.original;
 }
 
-function originalPane({ text, tools, edit, fresh = false, entry, marked, onPick, card, aloud, lookedUpIn, sentences, onSentence, spelling, onSpelling }) {
+/* The original text, in the one place it ever stands.
+
+   Reading and writing it are two states of the same box, never two boxes
+   under one another: what the reader corrects has to be what gets translated,
+   and a field above a panel showing something else invites exactly that
+   mistake. Reading, the difficult words are marked in it and a word can be
+   picked out of it. Writing, there is a caret in it and nothing else.
+
+   The one button beside it, while it is being written, is the arrow that sends
+   it; read, a click into the room beside the text opens it for writing. */
+function originalPane({ text, tools, edit, fresh = false, entry, marked, onPick, card, cardWords = [], aloud, lookedUpIn, sentences, onSentence, spelling, onSpelling }) {
   /* Headless: this section's heading is the line above the sheet, which holds
      the window's buttons and therefore cannot scroll away with the text. */
   const section = pane({ bare: true });
@@ -263,46 +305,72 @@ function originalPane({ text, tools, edit, fresh = false, entry, marked, onPick,
 
   if (edit.editing) {
     box.classList.add("writing");
-    box.append(draftField(text, edit));
+    const field = draftField(text, edit);
+    box.append(field);
+    /* The sentence the word came with stays under it while the word is
+       being written in, for as long as it is the same word: sent unchanged,
+       it is read in that sentence again; changed, it is a text of its own
+       and the sentence is no longer its. Only shown here — a word picked in
+       it, or its two buttons, would leave the field; the buttons keep their
+       room, so nothing moves on the way between reading and writing. */
+    if (lookedUpIn && entry?.text) {
+      const line = sentenceLine(lookedUpIn, null, text);
+      const choices = line.querySelector(".looked-up-choices");
+      if (choices) {
+        choices.classList.add("resting");
+        choices.inert = true;
+      }
+      const same = () => field.value.trim() === entry.text.trim();
+      line.hidden = !same();
+      field.addEventListener("input", () => { line.hidden = !same(); });
+      box.after(line);
+    }
     /* Named, like the field, so scripts/shot.mjs can press it. */
     const go = button(text.translate, () => edit.onTranslate(), "translate");
     /* The key in grey after the word, as every hover names one. */
     nameButton(go, text.translate, text.enterKey);
     go.id = "translate";
     frame.append(actions([go]));
+    /* The text wraps where it wraps while it is read: where the reading has
+       more buttons than the copy button (a word said aloud, its card), the
+       field keeps their room, though only the arrow stands in it. */
+    const speaks = aloud && entry?.text && canVoice(tools, entry.code);
+    if (speaks || card) frame.classList.add("room-for-more");
     /* On a phone a new text can come from elsewhere instead: what was
        copied, or a picture from the camera, the photo library or the Files
        app — each a button of its own, under the field. Not while a reading's own
        text is being changed: that text is already there. */
-    if (fresh && tools.picture) section.append(textSources(text, tools));
+    if (fresh && tools.picture) section.append(...textSources(text, tools));
     return section;
   }
 
   marked(box);
   if (onPick) watchSelection(box, 0, onPick);
-  if (lookedUpIn) box.after(sentenceLine(lookedUpIn, onPick));
+  writeOnBlank(box, () => edit.onEdit());
+  if (lookedUpIn) box.after(sentenceLine(lookedUpIn, onPick, text));
   if (spelling && onSpelling) box.after(spellingLine(text, spelling, onSpelling));
   if (sentences?.back) section.prepend(neighbourLine(text.previousSentence, "↑", sentences.back, entry, () => onSentence(-1)));
   if (sentences?.next) section.append(neighbourLine(text.nextSentenceLine, "↓", sentences.next, entry, () => onSentence(1)));
   frame.append(actions([
-    button(text.edit, () => edit.onEdit(), "edit"),
     /* A looked-up word is said aloud like a row's; a longer text is read,
        not listened to. */
     aloud ? speakButton(tools, text, entry?.code, entry?.text) : null,
-    button(text.copy, (node) =>
-      reportOn(node, () => tools.copy(entry ? entry.text : edit.draft), text.copied), "copy"),
     /* In short mode the reading is a word, and a word in a language being
        learned is exactly the card worth keeping. Only there: a paragraph is
        not a vocabulary item, and the rows underneath are where its words
        are. */
-    card ? cardButton(tools, text, entry?.code, card) : null,
+    copyButton(tools, text, () => (entry ? entry.text : edit.draft)),
+    /* The card last, where it stays when the pointer has left (author
+       2026-11-25). */
+    card ? cardButton(tools, text, entry?.code, card, [entry?.text, ...cardWords]) : null,
   ].filter(Boolean)));
   return section;
 }
 
 /* The four ways to a text other than typing it, as a row of buttons across
-   the field's width (buttonRow). What was copied comes first (author
-   2026-11-13), greyed while nothing was copied. */
+   the field's width (buttonRow), under a heading of their own that looks
+   like the learning page's (author 2026-12-06). What was copied comes
+   first (author 2026-11-13), greyed while nothing was copied. */
 function textSources(text, tools) {
   const source = (name, symbol, words, onClick) => {
     const node = rowButton(words, symbol, onClick);
@@ -311,24 +379,25 @@ function textSources(text, tools) {
   };
   const clipboard = source("clipboard", "paste", text.clipboard, () => tools.paste?.());
   clipboard.disabled = !(tools.copied?.() ?? true);
-  return buttonRow([
+  return [element("h2", "learn-heading text-sources-title", text.textSourcesTitle), buttonRow([
     clipboard,
     source("camera", "camera", text.pictureCamera, () => tools.picture("camera")),
     source("library", "photos", text.pictureLibrary, () => tools.picture("library")),
     source("files", "files", text.pictureFiles, () => tools.picture("files")),
-  ], "text-sources");
+  ], "text-sources")];
 }
 
 /* A looked-up word found misspelled, right under it: corrected, what was
    typed, which looks it up as typed on a press; only offered, the word
-   offered, to be read on a press. Each a link in the line. On a faint
+   offered, to be read on a press. Each a link in the line, a tick before
+   either (author 2026-11-23). On a faint
    ground in the accent and a step less faint than the sentence under it,
    so the two read as two things (author 2026-10-16, after both stood as
    grey lines). */
 function spellingLine(text, { typed, meant, offer }, onSpelling) {
   const line = element("p", "spelled");
   line.dir = "auto";
-  if (meant) line.append(icon("done"));
+  line.append(icon("done"));
   const said = meant ? text.correctedFrom(typed) : text.didYouMean(offer);
   const word = meant ? typed : offer;
   const at = said.indexOf(word);
@@ -348,12 +417,23 @@ function spellingLine(text, { typed, meant, offer }, onSpelling) {
 /* Its words can be picked like a panel's, and a word picked there is asked
    about in the sentence; the pick says where it came from, or its place
    would be read in the original. */
-function sentenceLine({ text: sentence, start, end, selection, terms, codes }, onPick) {
+/* Beside it, two small buttons (author 2026-11-25): the word read again
+   without its sentence, and the whole sentence read in its place — each a
+   reading of its own, as an offered spelling is. */
+function sentenceLine({ text: sentence, start, end, selection, terms, codes, onAlone, onWhole }, onPick, text) {
   const line = element("p", "looked-up-in");
   line.dir = "auto";
   markLine(line, sentence, { start, end }, selection ? [selection] : null, terms, codes);
   if (onPick) watchSelection(line, 0, (choice) => onPick({ ...choice, inSentence: true }), "sentence");
-  return line;
+  const choices = [
+    onWhole ? button(text.wholeSentence, () => onWhole(), "translate") : null,
+    onAlone ? button(text.withoutSentence, () => onAlone(), "close") : null,
+  ].filter(Boolean);
+  if (!choices.length) return line;
+  const holder = element("div", "looked-up-line");
+  holder.append(line, element("div", "looked-up-choices"));
+  holder.lastChild.append(...choices);
+  return holder;
 }
 
 /* The sentence before or after the one read, in the text it was read out
@@ -367,6 +447,9 @@ function neighbourLine(label, arrow, sentence, entry, onStep) {
   const words = element("span", "", sentence.replace(/\s+/g, " "));
   words.dir = entry?.code ? writingDirection(entry.code) : "auto";
   line.append(element("span", "", arrow), words);
+  /* What a press does, under the pointer as a symbol button's word is —
+     on a computer; a phone draws no labels. */
+  line.append(element("span", "pill-label", label));
   line.addEventListener("click", onStep);
   return line;
 }
@@ -381,6 +464,9 @@ function draftField(text, edit) {
   const field = element("textarea");
   field.id = "draft";
   field.spellcheck = false;
+  /* A text is pasted or typed as it stands: no capital the reader did not
+     type (author 2026-11-25). */
+  field.setAttribute("autocapitalize", "off");
   /* Typed text has no language yet - the language is a finding, and the
      finding comes after the translation. `auto` lets the first strong
      character decide, which is the same rule a reader applies. */
@@ -391,10 +477,18 @@ function draftField(text, edit) {
      whatever is in it, so the measurement came back 58 px for a one-line text
      and the box grew by a fifth of itself the moment Edit was pressed. Flat
      on the floor it can only report what its content needs, and the floor
-     itself is the height the same line stands at while it is being read. */
+     itself is the height the same line stands at while it is being read.
+     Set in whole lines, not as the measurement comes: it is a whole number,
+     rounded up, and in the phone's enlarged page by more than a pixel — the
+     field stood taller than the box it took over the moment it was tapped. */
   const grow = () => {
     field.style.height = "0px";
-    field.style.height = `${field.scrollHeight}px`;
+    const needed = field.scrollHeight;
+    const style = globalThis.getComputedStyle?.(field);
+    const line = parseFloat(style?.lineHeight);
+    const padding = (parseFloat(style?.paddingTop) || 0) + (parseFloat(style?.paddingBottom) || 0);
+    const lines = line > 0 ? Math.max(1, Math.round((needed - padding) / line)) : 0;
+    field.style.height = lines ? `${lines * line + padding}px` : `${needed}px`;
   };
   field.addEventListener("input", () => {
     edit.onDraft(field.value);
@@ -406,12 +500,24 @@ function draftField(text, edit) {
      on a phone is rarely wanted. A pasted text keeps its lines. */
   const phone = onPhone();
   if (phone) field.setAttribute("enterkeyhint", "go");
+  let sent = false;
   field.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.isComposing) return;
     if (!phone && !(event.metaKey || event.ctrlKey)) return;
     event.preventDefault();
+    sent = true;
     if (phone) field.blur();
     edit.onTranslate();
+  });
+  /* Left by a click or tap elsewhere in the window: a reading's text left as
+     it was goes back to being read, as the arrow would take it there
+     (`onLeave` decides whether it was left as it was). Not when the window
+     itself loses focus: the reader is elsewhere and comes back to the field. */
+  field.addEventListener("blur", () => {
+    if (sent || !edit.onLeave) return;
+    setTimeout(() => {
+      if (!sent && field.isConnected && document.hasFocus() && document.activeElement !== field) edit.onLeave(field.value);
+    }, 0);
   });
   /* Once, after it is in the document: a height read before that is zero. */
   queueMicrotask(grow);
@@ -419,16 +525,17 @@ function draftField(text, edit) {
 }
 
 /* The word said aloud, as it stands in the text and in its own language —
-   the form the reader met, which is the one they want to hear. Only where
-   the system has a voice for that language (platform/speech.js), and never
-   in the reader's own language, which nobody needs read out to them. */
-function speakButton(tools, text, language, words) {
-  if (!tools.speak || !words || language === tools.reader || !tools.canSpeak?.(language)) return null;
-  return button(text.speak, () => tools.speak(words, language), "speak");
+   the form the reader met, which is the one they want to hear — where
+   there is something to say yet. */
+const speakButton = (tools, text, language, words) => (words ? voiceButton(text.speak, words, language, tools) : null);
+
+/* Copying what stands in a panel or a line; `value` is read at the press. */
+function copyButton(tools, text, value) {
+  return button(text.copy, (node) => reportOn(node, () => tools.copy(value()), text.copied), "copy");
 }
 
 /* Named after the service it opens where that is known — which also says
-   that a page in the browser is what opens — and "(external)" otherwise. */
+   that a page in the browser is what opens — and "in the browser" otherwise. */
 function searchButton(tools, text, term) {
   const service = tools.searchName?.();
   return button(service ? text.searchWith(service) : text.search, (node) =>
@@ -452,7 +559,7 @@ function lookUpButton(tools, text, language, infinitive, term) {
 
 function verbRow(verb, index, { text, tools, sourceLanguage, sentence, translation, spotOf, moreOf, onMore, onExample, reader }) {
   const { line, main, head } = newRow("vmark" + (index % 3));
-  head.append(element("span", "term mark vmark" + (index % 3), verb.form));
+  head.append(markedTerm("vmark" + (index % 3), verb.form));
   showBase(head, sourceLanguage, verb.form, verb.infinitive);
   showEquivalent(head, [verb.form, verb.infinitive], verb.meaning);
   const grammar = [verb.person, verb.tense].filter(Boolean).join(" · ");
@@ -467,8 +574,8 @@ function verbRow(verb, index, { text, tools, sourceLanguage, sentence, translati
     lookUpButton(tools, text, sourceLanguage, verb.infinitive, verb.form),
     cardButton(tools, text, sourceLanguage, () =>
       verbCard(verb, { text, sourceLanguage, reader: tools.reader, sentence, translation,
-                       spot: spotOf("verbs", index) })),
-  ]);
+                       spot: spotOf("verbs", index) }), [verb.form, verb.infinitive], more),
+  ], { text, title: verb.form });
   return line;
 }
 
@@ -484,7 +591,7 @@ function termRow(word, index, { text, tools, sourceLanguage, sentence, translati
   const { line, main, head } = newRow(shade);
   /* A lookup's term that is the looked-up words is marked nowhere above, so
      neither here: no line, and nothing for the pointer to light up. */
-  head.append(element("span", entryAbove ? "term" : "term mark " + shade, word.text));
+  head.append(entryAbove ? element("span", "term", word.text) : markedTerm(shade, word.text));
   /* A looked-up verb form (ask.js, lookupVerb): drawn the way a verb row
      is, its base form after an arrow and person and tense for a class. */
   const verb = word.verb;
@@ -512,8 +619,11 @@ function termRow(word, index, { text, tools, sourceLanguage, sentence, translati
       ? verbCard({ ...verb, form: word.text, meaning: word.meaning }, { text, sourceLanguage, reader: tools.reader,
                                                                      sentence, translation, spot: spotOf("words", index) })
       : termCard(word, { text, sourceLanguage, reader: tools.reader, sentence, translation,
-                         spot: spotOf("words", index) }))),
-  ]);
+                         spot: spotOf("words", index) })), [word.text, verb?.infinitive, word.headword], more,
+      !!tools.words?.hidden?.(sourceLanguage, word.text, [verb?.infinitive || word.headword || word.text]), word.wordClass?.kind),
+    hideButton(tools, text, sourceLanguage, { word: verb?.infinitive || word.headword || word.text, seen: word.text, meaning: word.meaning,
+                                              base: verb?.infinitive || word.headword || "", verb: !!verb }),
+  ], { text, title: word.text });
   return line;
 }
 
@@ -528,8 +638,16 @@ function classLine(text, wordClass) {
     .join(" · ");
 }
 
+/* The card of a picked word, passage or looked-up entry. */
+function markedCardButton(marked, { text, tools, wordLanguage, sentence, translation }, holder = null) {
+  return cardButton(tools, text, wordLanguage, () =>
+    markedCard(marked, { text, wordLanguage, reader: tools.reader, sentence, translation }),
+  [marked.text, marked.infinitive, marked.headword], holder, false, marked.wordClass?.kind);
+}
+
 /* The picked word. It carries no hue in the text but the colourless frame, so
-   the hover points at that instead. */
+   the hover points at that instead. Hiding from the terms is for a term's
+   row alone (author 2026-11-18). */
 function markedRow(marked, { text, tools, wordLanguage, sentence, translation, onLookUp, onMore, onExample, reader, wayShown }) {
   /* Picked without an AI model, a word is drawn as far as Apple and the
      aligner answer it (bareRow). */
@@ -548,7 +666,14 @@ function markedRow(marked, { text, tools, wordLanguage, sentence, translation, o
 
   if (marked.synonyms?.length) {
     const box = element("div", "synonyms");
-    box.append(element("span", "label", text.synonyms));
+    /* A sign, not the word: it saves a line's room (author 2026-11-27);
+       the word stays its name for a screen reader and the pointer. */
+    const sign = element("span", "label");
+    sign.setAttribute("role", "img");
+    sign.setAttribute("aria-label", text.synonyms);
+    sign.title = text.synonyms;
+    sign.append(icon("synonyms"));
+    box.append(sign);
     for (const synonym of marked.synonyms) {
       const entry = element("button", "synonym", synonym);
       entry.addEventListener("click", () => onLookUp(synonym, marked));
@@ -565,10 +690,73 @@ function markedRow(marked, { text, tools, wordLanguage, sentence, translation, o
        base, meaning, person and tense the way the verb table does, and it
        gets the same button. */
     lookUpButton(tools, text, wordLanguage, marked.infinitive, marked.text),
-    cardButton(tools, text, wordLanguage, () =>
-      markedCard(marked, { text, wordLanguage, reader: tools.reader, sentence, translation })),
-  ]);
+    markedCardButton(marked, { text, tools, wordLanguage, sentence, translation }, marked),
+  ], { text, title: marked.text });
   return line;
+}
+
+/* The picked word's area, wherever it was picked — a reading's panel, or a
+   sentence of the reviews in sentences (practice-view.js): its heading, the
+   word's row once the model answered with the longer explanation and the
+   examples on their buttons, "searching" while it does, the fault where it
+   gave nothing, the chevrons along the synonyms looked up (`trail`, `place`)
+   and the fold. */
+export function pickedArea({ marked, status, title, term, text, tools, wordLanguage, sentence, translation = "", reader,
+                             onLookUp, onMore, onExample, onStep, trail = null, place = 0, folds = null, runFault, busy, wayShown, heightBefore = 0 }) {
+  const area = section({
+    title,
+    status,
+    name: MARKED,
+    text,
+    reader,
+    runFault,
+    busy,
+    rows: pickedRows({ marked, status, term, text, tools, wordLanguage, sentence, translation, onLookUp, onMore, onExample, reader, wayShown }),
+    empty: text.nothingOn(term || ""),
+  });
+  if (!area) return area;
+  if (status === "working") keepHeight(area, heightBefore);
+  trailButtons(area, { trail, place }, text, onStep);
+  if (folds) foldButton(area, MARKED, folds);
+  return area;
+}
+
+/* The word's row once the model answered, the word alone while it is
+   looked up, or nothing. */
+function pickedRows({ marked, status, term, ...context }) {
+  if (marked) return [markedRow(marked, context)];
+  if ((status === "working" || status === "linking") && term) return [waitingRow(term)];
+  return [];
+}
+
+/* The word being looked up, already where its row will put it: the first
+   line's word, kept clear of the buttons a word's row has with a model —
+   its card and the dots on a phone, five on a computer — and nothing else
+   until the answer stands (author 2026-12-09). The heading says it is
+   being looked up; the row reaches down the height the area keeps, its
+   line at the edge with it (`waiting`). */
+function waitingRow(term) {
+  const { line, head } = newRow("sel");
+  line.classList.add("waiting");
+  head.append(element("span", "term", term));
+  const phone = onPhone();
+  if (phone) line.classList.add("with-menu");
+  line.style.setProperty("--actions", actionsWidth(phone ? 2 : 5));
+  return line;
+}
+
+/* While a new word or a synonym is being looked up, the area keeps the
+   height the one before it had, so the page does not shrink to a line and
+   grow again once the answer stands (author 2026-11-30). `height` is the
+   box of the area drawn before on the same page (`heightBefore`), measured
+   before the page is drawn anew — not another page's, as the reading's
+   under the vocabulary. */
+export const pickedHeight = (page) => page?.querySelector?.(`[data-section="${MARKED}"] .box`)?.offsetHeight || 0;
+function keepHeight(area, height) {
+  const box = area.querySelector(".box");
+  if (!box || !height) return;
+  box.style.boxSizing = "border-box";
+  box.style.minHeight = `${height}px`;
 }
 
 /* A word picked without an AI model (author 2026-11-05, 2026-11-12): drawn
@@ -588,9 +776,8 @@ function bareRow(marked, { text, tools, wordLanguage, sentence, translation, way
   rowActions(line, [
     speakButton(tools, text, wordLanguage, marked.text),
     lookUpButton(tools, text, wordLanguage, marked.infinitive, marked.text),
-    cardButton(tools, text, wordLanguage, () =>
-      markedCard(marked, { text, wordLanguage, reader: tools.reader, sentence, translation })),
-  ]);
+    markedCardButton(marked, { text, tools, wordLanguage, sentence, translation }),
+  ], { text, title: marked.text });
   return line;
 }
 
@@ -607,8 +794,7 @@ function dictionaryWay(term, { text, tools }) {
   way.type = "button";
   way.append(element("span", "row-button-label", text.dictionary));
   way.addEventListener("click", () => {
-    const node = way;
-    const word = node.closest(".row")?.querySelector(".row-head .term");
+    const word = way.closest(".row")?.querySelector(".row-head .term");
     const box = word?.getBoundingClientRect?.();
     const size = word ? parseFloat(globalThis.getComputedStyle?.(word)?.fontSize) || 0 : 0;
     /* The word's baseline, about a third of its size under the middle. */
@@ -629,9 +815,8 @@ function passageRow(marked, { text, tools, wordLanguage, sentence, translation, 
   rowActions(line, [
     speakButton(tools, text, wordLanguage, marked.text),
     searchButton(tools, text, marked.text),
-    cardButton(tools, text, wordLanguage, () =>
-      markedCard(marked, { text, wordLanguage, reader: tools.reader, sentence, translation })),
-  ]);
+    markedCardButton(marked, { text, tools, wordLanguage, sentence, translation }),
+  ], { text, title: marked.text });
   missingPairNote(main, marked, { text, tools, wayShown });
   return line;
 }
@@ -658,7 +843,16 @@ function toTranslations({ text, tools }) {
 
 /* The last panel whose pack is missing: the one that carries the button,
    so that a sheet shows it once however many panels lack a pack. */
-const lastMissing = (state) => state.panels.reduce((last, entry, index) => (entry.status === "missing" ? index : last), -1);
+const lastWithStatus = (state, status) => state.panels.reduce((last, entry, index) => (entry.status === status ? index : last), -1);
+
+/* A panel nothing came to is read again on a button (author 2026-11-30),
+   once under the last such panel, as the settings' way under a missing
+   pack: Apple's translation now and then refuses a text it takes a moment
+   later. */
+function readAgainWay({ text, tools }) {
+  if (!tools?.readAgain) return null;
+  return buttonRow([rowButton(text.tryAgain, "undo", () => tools.readAgain())], "read-again");
+}
 
 /* The longer explanation of a row, asked for by the reader and never by
    itself: the short note is what most readers want, and the longer one is a
@@ -669,6 +863,8 @@ function moreText(main, holder, { text, reader }) {
   if (!holder) return;
   if (holder.more) {
     main.append(element("div", "explanation more", holder.more));
+    /* Written without thinking after all: said, as under a card's notes. */
+    if (holder.morePlain) main.append(element("div", "explanation more more-plain", text.morePlain(plainWhy(text, holder.morePlain))));
   } else if (holder.moreStatus === "working") {
     main.append(element("div", "explanation more muted", text.moreWorking));
   } else if (holder.moreStatus && typeof holder.moreStatus !== "string") {
@@ -677,10 +873,9 @@ function moreText(main, holder, { text, reader }) {
   exampleLines(main, holder, { text, reader });
 }
 
-/* The examples under a longer explanation, one to a line: they are read one
-   against the other — this register against that one — and a paragraph of
-   them reads as a single sentence. Each is what kind of use it shows, the
-   sentence itself, and its translation behind it. */
+/* The examples under a row, one to a line: they are read one against the
+   other, and a paragraph of them reads as a single sentence. Each is the
+   sentence itself and its translation behind it. */
 function exampleLines(main, holder, { text, reader }) {
   const examples = holder.examples || [];
   const working = holder.exampleStatus === "working";
@@ -691,7 +886,6 @@ function exampleLines(main, holder, { text, reader }) {
   const box = element("div", "examples");
   for (const one of examples) {
     const line = element("div", "example");
-    if (one.kind) line.append(element("span", "kind", one.kind));
     line.append(element("span", "sentence", one.sentence));
     if (one.translation) line.append(element("span", "rendering", one.translation));
     box.append(line);
@@ -745,14 +939,13 @@ function alternativeRow(item, { text, tools, panelLanguage, sentence, sourceLang
   rowActions(line, [
     speakButton(tools, text, panelLanguage, item.text),
     insertButton(tools, text, item.text),
-    button(text.copy, (node) =>
-      reportOn(node, () => tools.copy(item.text), text.copied), "copy"),
+    copyButton(tools, text, () => item.text),
     /* Which language the card is worth making in is the panel's, not the
        text's: a reader who types a word of their own language to find out how
        to say it in Spanish is looking at exactly the card worth keeping, and
        judged by the text it would be refused as their own language. */
     cardButton(tools, text, panelLanguage, () =>
-      entryCard(item, { panelLanguage, reader: tools.reader, sentence, sourceLanguage, readerAlternatives })),
+      entryCard(item, { panelLanguage, reader: tools.reader, sentence, sourceLanguage, readerAlternatives }), [item.text]),
   ]);
   return line;
 }
@@ -762,10 +955,8 @@ function alternativeRow(item, { text, tools, panelLanguage, sentence, sourceLang
    end of the area's heading line. Not there until a synonym has been
    clicked: before that there is nowhere to step to. Going back costs no call,
    the entries are all still here. */
-function trailButtons(area, state, text, onStep) {
-  const trail = state.markedTrail;
+function trailButtons(area, { trail, place: at }, text, onStep) {
   if (!trail || !onStep) return;
-  const at = state.markedPlace;
   const back = button(text.synonymBack, () => onStep(-1), "previous");
   const forward = button(text.synonymForward, () => onStep(1), "next");
   back.disabled = at <= 0;
@@ -786,7 +977,7 @@ export const MARKED = "marked";
    and a new pick opens the picked word's area again (app.js). The
    window redraws on a fold, because the sections take their markings in the
    panels with them. */
-function foldButton(box, key, { state, text, onFold }) {
+export function foldButton(box, key, { state, text, onFold }) {
   const heading = box.querySelector(".label .name");
   if (!heading || !onFold || box.classList.contains("empty")) return;
   const away = !!state.folded?.has(key);
@@ -799,6 +990,23 @@ function foldButton(box, key, { state, text, onFold }) {
   heading.closest(".label").append(fold);
 }
 
+/* Where the one reason a reading failed stands, once, at the top of what is
+   empty (author 2026-12-06): the first translation panel that has no answer,
+   and where Apple's translation filled every panel, the first of the terms
+   and the verbs that failed. null where nothing on the sheet can carry it —
+   the line under the sheet then does. */
+export function faultPlace(state, settings) {
+  if (!state?.fault) return null;
+  const panel = state.panels.findIndex((entry) => entry.status === "no-answer");
+  if (panel !== -1) return { panel };
+  if (!explanationsAvailable(settings)) return null;
+  const language = state.panels[0]?.code;
+  for (const [key, status] of state.short ? [["terms", "words"]] : [["terms", "words"], ["verbs", "verbs"]]) {
+    if (showsSection(settings, key, language) && state.status?.[status] && typeof state.status[status] === "object") return { section: key };
+  }
+  return null;
+}
+
 /* One of the sections below the panels. It is visible in every state, because
    an area that disappears while it works reads as one that will never fill.
 
@@ -808,15 +1016,16 @@ function foldButton(box, key, { state, text, onFold }) {
    never will, so an area standing at "…" would be waiting for something
    nobody is working on. That happens the moment the reader switches a
    section on: the reading on screen was made without it. */
-function section({ title, status, rows, empty, text, name, busy, reader, runFault, credit = "" }) {
+function section({ title, status, rows, empty, text, name, busy, reader, runFault, why = "" }) {
   const working = status === "working" || status === "linking";
   /* What the run put there is either one of its own words for a state or a
      fault — an object with no words in it at all.
 
      A fault says only that nothing came. The reason belongs to the run and
      not to this section: with a dead endpoint the panels, the verbs and the
-     terms all fail on the same address, and the window says why once, under
-     the sheet. The one exception is the picked word. That is the
+     terms all fail on the same address, so it stands once, at the first
+     empty place from the top (`why`, see faultPlace). The one exception is
+     the picked word. That is the
      answer to something the reader has just this moment done, its area is the
      only place on the sheet that can say anything about it, and it belongs to
      no run — so it carries the whole sentence itself, unless the line under
@@ -825,16 +1034,13 @@ function section({ title, status, rows, empty, text, name, busy, reader, runFaul
   const note = working
     ? (status === "linking" ? text.linking : text.searching)
     : status && typeof status !== "string"
-    ? (sayWhy ? faultText(reader, status) : text.noAnswer)
+    ? (sayWhy ? faultText(reader, status) : why || text.noAnswer)
     : status;
 
   /* Rows already found stay on screen while the assignment runs: the meanings
      are readable long before the colours arrive. */
   if (rows && rows.length) {
-    /* Once the rows stand, who made them: for a pointer resting on the
-       section's name, as a panel says who translated it. */
-    const box = pane({ title, status: working ? note : credit, rows: true, name });
-    if (!working && credit) box.querySelector(".label .status").classList.add("on-hover");
+    const box = pane({ title, status: working ? note : "", rows: true, name });
     const body = box.querySelector(".box");
     for (const line of rows) body.append(line);
     return box;
@@ -877,12 +1083,6 @@ function oneLine(title, name, words) {
   return line;
 }
 
-/* Answers with what the line above the sheet has to say — the heading of the
-   original, which is drawn there rather than here. */
-export function renderReading(sheet, state, handlers) {
-  return draw(sheet, state, handlers);
-}
-
 /* A translation's heading as a choice of another language for this
    reading (panels.js), the name as it was until the pointer rests on it. */
 function targetHeading(box, entry, index, { state, settings, text, onTarget, recentTargets, name }) {
@@ -908,11 +1108,14 @@ function addPanelButton(box, state, { settings, text, onTarget, recentTargets })
   else label.append(add);
 }
 
-function draw(sheet, state, { settings, tools, edit, onPick, onLookUp, onStep, onFold, onMore, onExample, sentences, onSentence, onSpelling,
-                              onTarget = null, onRemoveTarget = null, recentTargets = [] }) {
+/* Answers with what the line above the sheet has to say — the heading of the
+   original, which is drawn there rather than here. */
+export function renderReading(sheet, state, { settings, tools, edit, onPick, onLookUp, onStep, onFold, onMore, onExample, sentences, onSentence, onSpelling,
+                                          onLookedUpIn = null, onTarget = null, onRemoveTarget = null, recentTargets = [] }) {
   const text = labels(settings.languages[0]);
+  const heightBefore = pickedHeight(sheet);
   sheet.textContent = "";
-  nameTouchPick(text.lookUpMarked);
+  nameTouchPick(text.lookUpMarked, { label: text.copy, done: text.copied, copy: tools.copy });
 
   /* Nothing read yet: a first start, a text still being typed, or a run that
      came to nothing. The original field stands either way — it is the field
@@ -938,6 +1141,15 @@ function draw(sheet, state, { settings, tools, edit, onPick, onLookUp, onStep, o
      the model supplied the name and there is no code to ask about. */
   const named = (entry) => panelName(entry, settings.languages[0]);
 
+  /* The reason for what is empty, said once (faultPlace); a reader who
+     refused sending texts is told where to allow it by the first panel Apple
+     could not fill, and the line under the sheet then leaves it out. */
+  const reasonAt = faultPlace(state, settings) || {};
+  const declinedAt = settings.modelDeclined
+    ? state.panels.findIndex((entry) => ["unsupported", "no-device", "unknown-source"].includes(entry.status))
+    : -1;
+  const declinedSays = (index) => (index === declinedAt ? text.modelDeclined : text.noAnswer);
+
   const heading = originalHeading(text, named(state.panels[0]), edit.editing);
   const codes = state.panels.map((entry) => entry.code).filter(Boolean);
   const sourceLanguage = state.panels[0]?.code;
@@ -950,6 +1162,14 @@ function draw(sheet, state, { settings, tools, edit, onPick, onLookUp, onStep, o
      model's lines, or Apple's translation as one line where it translated
      the words plainly. */
   const readerLines = readerPanel?.alternatives || (state.short && translation ? [{ text: translation }] : undefined);
+  /* The sentence a row's card was met in. In short mode the reading is the
+     looked-up word, no sentence: the one it was looked up in, where that is
+     in its language, or none — and the reader's panel is the word's
+     translation, not that sentence's (a card made as it opens asks for
+     it). */
+  const lookedUpSentence = state.short && state.sentence && !state.sentence.apart ? state.sentence.text || "" : "";
+  const rowSentence = state.short ? lookedUpSentence : sentence;
+  const rowTranslation = state.short ? "" : translation;
 
   /* Where a row's word went in the reader's own panel. The run worked this
      out to colour the passage, and a card wants the same answer for another
@@ -989,14 +1209,18 @@ function draw(sheet, state, { settings, tools, edit, onPick, onLookUp, onStep, o
               /* Folded away, the term takes its colour with it, as in a panel. */
               terms: state.folded?.has("terms") ? [] : markGroups(fragmentsForSentence(state), "tmark"),
               codes,
+              onAlone: onLookedUpIn ? () => onLookedUpIn({ alone: entry.text }) : null,
+              onWhole: onLookedUpIn ? () => onLookedUpIn({ whole: state.sentence.text }) : null,
             }
           : null,
+        cardWords: state.short && state.lookupBase ? [state.lookupBase] : [],
         card: state.short
           ? () => readingCard({
               text: entry.text,
               sourceLanguage: entry.code,
               reader: tools.reader,
               alternatives: readerLines,
+              entry: !!readerPanel?.alternatives,
               verb: lookedUpVerb(state),
               sentence: state.sentence?.apart ? "" : state.sentence?.text || "",
             })
@@ -1005,18 +1229,16 @@ function draw(sheet, state, { settings, tools, edit, onPick, onLookUp, onStep, o
       return;
     }
 
-    /* Who translated it. Said outright where it was not the one the reader
+    /* Who translated it, said outright where it was not the one the reader
        chose — they chose for a reason, and a panel that came from the other
-       one would otherwise be read as theirs — and otherwise only for a
-       pointer resting on the panel's name: a reader comparing two panels
-       may want to know. One place for both, quiet, at the far end of the
-       heading, where a section says what it is doing. */
+       one would otherwise be read as theirs. Otherwise the window's question
+       mark says it (reading-help.js). Quiet, at the far end of the heading,
+       where a section says what it is doing. */
     const written = entry.engine && (entry.text || entry.alternatives?.length);
     const box = pane({
       title: named(entry),
-      status: written ? creditLine(text, [["translated", [entry.engine === "device" ? { kind: "device" } : theModel(entry.model)]]]) : "",
+      status: written && entry.fallback ? creditLine(text, [["translated", [entry.engine === "device" ? { kind: "device" } : theModel(entry.model)]]]) : "",
     });
-    if (written && !entry.fallback) box.querySelector(".label .status").classList.add("on-hover");
     if (changeable.includes(index)) targetHeading(box, entry, index, { state, settings, text, onTarget, recentTargets, name: named(entry) });
     foldButton(box, `panel:${entry.code || entry.name || index}`, { state, text, onFold });
     if (onTarget && index === 1 && canAddPanel(panelCodes)) addPanelButton(box, state, { settings, text, onTarget, recentTargets });
@@ -1041,24 +1263,30 @@ function draw(sheet, state, { settings, tools, edit, onPick, onLookUp, onStep, o
       body.classList.add("muted");
       /* Beside the text, not in it: a click in a panel picks a word. Once,
          under the last panel that lacks a pack. */
-      const way = index === lastMissing(state) ? toTranslations({ text, tools }) : null;
+      const way = index === lastWithStatus(state, "missing") ? toTranslations({ text, tools }) : null;
       if (way) body.after(way);
     } else if (entry.status === "unsupported") {
       /* Apple cannot do this pair at all: no pack to point at. */
-      body.textContent = settings.modelDeclined ? text.noAnswer : text.pairUnsupported(named(state.panels[0]), named(entry));
+      body.textContent = settings.modelDeclined ? declinedSays(index) : text.pairUnsupported(named(state.panels[0]), named(entry));
       body.classList.add("muted");
     } else if (entry.status === "no-answer") {
-      /* Only THAT nothing came. Why is a state of the run rather than of this
-         panel — one endpoint, one model — and it stands once in the line
-         under the sheet. Said here it would stand two or three times over,
-         and once more under every section that failed with it. */
-      body.textContent = text.noAnswer;
+      /* Why is a state of the run rather than of this panel — one endpoint,
+         one model — so the first empty place says it and the others only
+         that nothing came (faultPlace). */
+      body.textContent = reasonAt.panel === index ? faultText(settings.languages[0], state.fault) : text.noAnswer;
+      body.classList.add("muted");
+      const way = index === lastWithStatus(state, "no-answer") && !state.busy ? readAgainWay({ text, tools }) : null;
+      if (way) body.after(way);
+    } else if (entry.status === "old-system") {
+      /* The one cause worth naming even to a reader who declined a model:
+         nothing but an update helps (author 2026-11-25). */
+      body.textContent = text.oldSystem;
       body.classList.add("muted");
     } else if (entry.status === "no-device") {
-      body.textContent = settings.modelDeclined ? text.noAnswer : text.noDevice;
+      body.textContent = settings.modelDeclined ? declinedSays(index) : text.noDevice;
       body.classList.add("muted");
     } else if (entry.status === "unknown-source") {
-      body.textContent = settings.modelDeclined ? text.noAnswer : text.onlyKnownLanguages;
+      body.textContent = settings.modelDeclined ? declinedSays(index) : text.onlyKnownLanguages;
       body.classList.add("muted");
     } else if (entry.status === "alternatives") {
       /* A dictionary entry is still a translation, so it stays in the sheet a
@@ -1083,20 +1311,19 @@ function draw(sheet, state, { settings, tools, edit, onPick, onLookUp, onStep, o
     } else {
       markSource(body, state, index, settings, codes);
       watchSelection(body, index, onPick);
-      /* Replacing is offered on a translation and not on the original: the
-         original is what stands there already. */
       /* In short mode a panel Apple translated plainly is the one line of
-         an entry: said aloud and made a card of as a line is. */
+         an entry: said aloud and made a card of as a line is. Replacing is
+         offered on a translation and not on the original: the original is
+         what stands there already. */
       const line = state.short ? { text: entry.text } : null;
       box.querySelector(".frame").append(actions([
         line ? speakButton(tools, text, entry.code, entry.text) : null,
         insertButton(tools, text, entry.text),
-        button(text.copy, (node) =>
-          reportOn(node, () => tools.copy(entry.text), text.copied), "copy"),
+        copyButton(tools, text, () => entry.text),
         line ? cardButton(tools, text, entry.code, () => entryCard(line, {
           panelLanguage: entry.code, reader: tools.reader, sentence: state.panels[0].text,
           sourceLanguage: state.panels[0].code, readerAlternatives: readerLines,
-        })) : null,
+        }), [line.text]) : null,
       ].filter(Boolean)));
     }
     sheet.append(box);
@@ -1109,7 +1336,7 @@ function draw(sheet, state, { settings, tools, edit, onPick, onLookUp, onStep, o
   /* The longer explanations of verbs and terms, kept with the reading by
      section and place. */
   const moreOf = (kind, index) => state.more?.[`${kind}:${index}`] || null;
-  const context = { text, tools, sourceLanguage, sentence, translation, spotOf, moreOf, onMore,
+  const context = { text, tools, sourceLanguage, sentence: rowSentence, translation: rowTranslation, spotOf, moreOf, onMore,
                     onExample, reader: settings.languages[0] };
 
   /* A section the reader switched off is not there at all — not empty, not
@@ -1121,6 +1348,11 @@ function draw(sheet, state, { settings, tools, edit, onPick, onLookUp, onStep, o
      And nothing at all without a language: a verb table and a list of
      difficult words are about one, so the run does not ask for either. Drawn
      all the same they would stand at "…" for as long as the reading does. */
+  const reasonSaid = (key) => (reasonAt.section === key ? faultText(settings.languages[0], state.fault) : "");
+  const appendLocked = ({ short = false }) => {
+    const note = lockedNote(text, { device: byDevice, short, declined: !!settings.modelDeclined, said: declinedAt !== -1 });
+    if (note) sheet.append(note);
+  };
   const about = (section) => showsSection(settings, section, sourceLanguage);
   const appendSection = (options) => {
     const drawn = section(options);
@@ -1141,33 +1373,31 @@ function draw(sheet, state, { settings, tools, edit, onPick, onLookUp, onStep, o
     /* A word picked out of a dictionary line stands in that line, not in a
        sentence of the panel's. */
     const picked = state.selection.entry;
+    /* In short mode a word picked in a panel or a dictionary line stands
+       in no sentence of its own: the looked-up word's sentence where it
+       was picked among the looked-up words, none otherwise. */
     const pickedFrom = state.selection.inSentence
       ? state.sentence?.text
-      : picked == null ? panel?.text : panel?.alternatives?.[picked]?.text;
+      : state.short ? (state.selection.panel === 0 && picked == null ? lookedUpSentence : "")
+        : picked == null ? panel?.text : panel?.alternatives?.[picked]?.text;
     const named_ = ownSentence || panel ? named(ownSentence || panel) : "";
-    const area = appendSection({
-      name: MARKED,
+    const area = pickedArea({
+      marked,
       title: named_ ? `${text.marked} · ${named_}` : text.marked,
       status: state.markedStatus,
-      credit: marked?.bare ? bareCredit(text, marked) : marked ? sectionCredit(text, marked.model || state.model, marked.assignedBy) : "",
       runFault: state.fault,
-      rows: marked
-        ? [markedRow(marked, {
-            text, tools, wordLanguage,
-            sentence: pickedFrom || "",
-            translation: state.selection.inSentence ? "" : translation, onLookUp, onMore, onExample, reader: settings.languages[0],
-            wayShown: lastMissing(state) !== -1 && !!tools?.translations,
-          })]
-        : [],
-      empty: text.nothingOn(state.selection.term || ""),
-      text,
+      term: state.selection.term,
+      text, tools, wordLanguage,
+      sentence: pickedFrom || "",
+      translation: state.selection.inSentence ? "" : rowTranslation, onLookUp, onMore, onExample, onStep,
       reader: settings.languages[0],
+      wayShown: lastWithStatus(state, "missing") !== -1 && !!tools?.translations,
       busy: state.busy,
+      trail: state.markedTrail, place: state.markedPlace,
+      folds: { state, text, onFold },
+      heightBefore,
     });
-    if (area) {
-      trailButtons(area, state, text, onStep);
-      foldButton(area, MARKED, { state, text, onFold });
-    }
+    if (area) sheet.append(area);
   };
 
   const fold = (drawn, key) => {
@@ -1184,13 +1414,11 @@ function draw(sheet, state, { settings, tools, edit, onPick, onLookUp, onStep, o
     if (locked) {
       /* The looked-up words' row, as far as Apple answers it (run.js). */
       if (about("terms") && state.words?.[0]?.device) {
-        const inSentence = state.sentence && !state.sentence.apart ? { ...context, sentence: state.sentence.text, translation: "" } : context;
         const [word] = state.words;
         fold(appendSection({
           title: text.term,
           status: "",
-          credit: word.verb ? creditLine(text, [["based", [{ kind: "device" }]]]) : "",
-          rows: [termRow(word, 0, inSentence, { shade: "tmark0", entryAbove: true })],
+          rows: [termRow(word, 0, context, { shade: "tmark0", entryAbove: true })],
           empty: text.noTerm,
           text,
           reader: settings.languages[0],
@@ -1199,20 +1427,17 @@ function draw(sheet, state, { settings, tools, edit, onPick, onLookUp, onStep, o
       }
       /* A word picked without a model is answered as far as that goes. */
       if (state.selection && state.marked?.bare) appendMarked();
-      sheet.append(lockedNote(text, { device: byDevice, short: true, declined: !!settings.modelDeclined }));
+      appendLocked({ short: true });
       return heading;
     }
     if (about("terms")) {
-      /* The panels hold the word's translation, not the sentence's: the
-         sentence goes on a card as it stands. */
-      const inSentence = state.sentence && !state.sentence.apart ? { ...context, sentence: state.sentence.text, translation: "" } : context;
       fold(appendSection({
         title: text.term,
         status: state.status.words,
-        credit: sectionCredit(text, state.model, ""),
         rows: state.words && state.words.map((word, index) =>
-          termRow(word, index, inSentence, { shade: "tmark0", entryAbove: !differsFromLookup(state, word) })),
+          termRow(word, index, context, { shade: "tmark0", entryAbove: !differsFromLookup(state, word) })),
         empty: text.noTerm,
+        why: reasonSaid("terms"),
         text,
         reader: settings.languages[0],
         busy: state.busy,
@@ -1227,7 +1452,7 @@ function draw(sheet, state, { settings, tools, edit, onPick, onLookUp, onStep, o
      line under the panels says what a model adds. */
   if (locked) {
     if (state.selection && state.marked?.bare) appendMarked();
-    sheet.append(lockedNote(text, { device: byDevice, declined: !!settings.modelDeclined }));
+    appendLocked({});
     return heading;
   }
   /* First of the three, because it answers what the reader has just done. */
@@ -1241,9 +1466,9 @@ function draw(sheet, state, { settings, tools, edit, onPick, onLookUp, onStep, o
     fold(appendSection({
       title: text.terms,
       status: held(state.status.words, "terms"),
-      credit: sectionCredit(text, state.model, state.wordAlign?.by),
-      rows: state.words && state.words.map((word, index) => termRow(word, index, context)),
+      rows: state.words && state.words.map((word, index) => termRow(word, index, context, { entryAbove: wholeText(state, word) })),
       empty: text.noTerms,
+      why: reasonSaid("terms"),
       text,
       reader: settings.languages[0],
       busy: state.busy,
@@ -1254,9 +1479,9 @@ function draw(sheet, state, { settings, tools, edit, onPick, onLookUp, onStep, o
     fold(appendSection({
       title: text.verbs,
       status: held(state.status.verbs, "verbs"),
-      credit: sectionCredit(text, state.model, state.verbAlign?.by),
       rows: state.verbs && state.verbs.map((verb, index) => verbRow(verb, index, context)),
       empty: text.noVerbs,
+      why: reasonSaid("verbs"),
       text,
       reader: settings.languages[0],
       busy: state.busy,

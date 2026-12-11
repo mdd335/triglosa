@@ -32,6 +32,9 @@
      own shade. */
   --mark: color-mix(in srgb, #000 17%, var(--field));
   --group: rgba(0, 0, 0, 0.09);
+  /* The same laid on a field once and for all: where it lies twice it
+     stays the same grey. */
+  --group-solid: color-mix(in srgb, #000 9%, var(--field));
   /* The ground under a row of the list, a shade under the first step. */
   --lift-row: rgba(0, 0, 0, 0.045);
   --frame: rgba(0, 0, 0, 0.45);
@@ -42,8 +45,8 @@
   --tip: #ffffff;
   --tip-line: rgba(0, 0, 0, 0.12);
 
-  /* Two families that already part at the hue: verbs warm (yellow 92° to
-     red-orange 25°), terms cold (green 148° through turquoise to blue 262°).
+  /* Two families that already part at the hue: verbs warm (yellow 95°,
+     orange 58°, crimson 8°), terms cold (green 148° through turquoise to blue 262°).
      Three shades each — the verb annotation shows no more forms, and the term
      list lets no more through.
 
@@ -51,13 +54,23 @@
      sit on the same step, none pushes to the front. Anyone who wants them
      stronger raises the second number. The dark scheme keeps the values the
      original was measured on; the light one drops the lightness, or a line
-     made for a dark ground would vanish on a white one. */
-  --vmark0: oklch(0.62 0.15 92);
-  --vmark1: oklch(0.58 0.16 55);
-  --vmark2: oklch(0.55 0.16 25);
+     made for a dark ground would vanish on a white one. The verbs' second
+     and third read as one (author 2026-11-25): they stand further apart in
+     hue, and a step apart in lightness and strength as well. */
+  --vmark0: oklch(0.66 0.15 95);
+  --vmark1: oklch(0.62 0.17 58);
+  --vmark2: oklch(0.53 0.2 8);
   --wmark0: oklch(0.6 0.14 148);
   --wmark1: oklch(0.57 0.14 205);
   --wmark2: oklch(0.53 0.15 262);
+  /* The three answers of the reviews and practice in the reading's colours
+     (author 2026-11-17): not known, with difficulty, known. Declared here,
+     so the dark scheme's marks carry over. */
+  /* Not known in a true red, not the reading's pinker mark (author
+     2026-12-03: too pink in the light scheme); the dark one keeps it. */
+  --grade-1: oklch(0.57 0.19 27);
+  --grade-2: var(--vmark0);
+  --grade-3: var(--wmark0);
 
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
 }
@@ -80,15 +93,17 @@
     --lift-strong: rgba(255, 255, 255, 0.18);
     --mark: color-mix(in srgb, #fff 28%, var(--field));
     --group: rgba(255, 255, 255, 0.14);
+    --group-solid: color-mix(in srgb, #fff 14%, var(--field));
     --lift-row: rgba(255, 255, 255, 0.08);
     --frame: rgba(255, 255, 255, 0.5);
     --box: rgba(255, 255, 255, 0.05);
     --tip: #3a3a40;
     --tip-line: rgba(255, 255, 255, 0.1);
 
-    --vmark0: oklch(0.8 0.11 92);
-    --vmark1: oklch(0.76 0.12 55);
-    --vmark2: oklch(0.72 0.12 25);
+    --vmark0: oklch(0.84 0.12 95);
+    --vmark1: oklch(0.76 0.14 58);
+    --vmark2: oklch(0.68 0.16 8);
+    --grade-1: var(--vmark2);
     --wmark0: oklch(0.8 0.1 148);
     --wmark1: oklch(0.77 0.1 205);
     --wmark2: oklch(0.73 0.11 262);
@@ -156,6 +171,9 @@ button {
 }
 button:active:not(:disabled) { background: var(--control-hover); box-shadow: none; }
 button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
+/* Whatever can be clicked shows the hand, as a button does: a list that
+   opens, a fold, an entry of a list. */
+select:not(:disabled), summary { cursor: pointer; }
 
 /* The gap is the one the settings window keeps between its rows, and the
    headings below are its size: three windows, one rhythm. A heading needs
@@ -214,6 +232,39 @@ button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
   padding: 6px 12px 6px 14px;
 }
 
+/* The heading of the section at the top, laid over the heading's place
+   (sticky-heading.js): copies of the sections' headings, moved with the
+   page, cut off at the line's edges. */
+.heading-stuck {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.topline .heading-stuck .name { top: 0; }
+.heading-stuck > .stuck-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 0;
+  margin: 0;
+}
+/* On a phone the line stays at the top of the page, which scrolls under
+   it (author 2026-11-24). */
+:root[data-system="ios"] .topline {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--ground);
+  /* 11 px more air over it, so that its question mark stands where the
+     vocabulary's and learning's stand beside their names (author
+     2026-12-06). */
+  height: 47px;
+  padding-top: 17px;
+}
+
 /* The heading belongs to the sheet, the buttons to the strip.
 
    Centred against a 24 px button the name's text ends 5.5 px above the strip's
@@ -239,6 +290,41 @@ button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
 }
 
 .topline .heading .name { top: 0; }
+
+/* The sources of the reading on screen (reading-help.js), under the word
+   "Original" for a pointer resting on it, in the look of the question
+   marks' cards. Slower to come than a button's label, since a heading is
+   passed over on the way to the text far more often, and gone the moment
+   the pointer is. */
+.heading-sources {
+  position: absolute;
+  /* Over the original field's top left corner, a little past it. */
+  left: -4px;
+  top: calc(100% + 1px);
+  width: min(340px, calc(100vw - 28px));
+  box-sizing: border-box;
+  padding: 8px 10px;
+  background: var(--tip);
+  border: 1px solid var(--tip-line);
+  /* The fields' rounding, as the question marks' cards have it. */
+  border-radius: 9px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 60ms ease;
+  z-index: 20;
+}
+@media (hover: hover) {
+  .topline .heading:has(> .name:hover) .heading-sources:not(:empty) {
+    opacity: 1;
+    transition: opacity 120ms ease 800ms;
+  }
+}
+:root.pointer-stale .heading-sources { opacity: 0; transition: none; }
+@media (prefers-reduced-motion: reduce) { .heading-sources { transition: none; } }
 
 /* The language, as the heading writes it until the pointer rests on it, and
    then as the system's pop-up button: a ground and two chevrons. The list
@@ -312,6 +398,10 @@ button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
   .language-choice:hover .pill-label { opacity: 1; }
 }
 
+/* With no pointer to rest on it, the chevrons always say the name opens a
+   list. */
+:root[data-system="ios"] .language-choice .chevrons { opacity: 1; }
+
 /* A translation's language, in the panel's heading: the name where it
    stood, the ground reaching past it. */
 .label .name .language-choice { margin-left: -4px; }
@@ -365,42 +455,7 @@ button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
 
 .label .name { white-space: nowrap; }
 
-/* Who wrote a translation where it was the reader's choice — the section's
-   status line — or who named the language of the text read, there only for
-   a pointer resting on the name. Slower to come than a button's label,
-   since a heading is passed over on the way to the text far more often
-   than a button, and gone the moment the pointer is. */
 .label { position: relative; }
-.label .status.on-hover,
-.topline .heading-note {
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 60ms ease;
-}
-@media (hover: hover) {
-  .label:has(> .name:hover) .status.on-hover,
-  .topline .heading:has(> .name:hover) .heading-note {
-    opacity: 1;
-    transition: opacity 120ms ease 800ms;
-  }
-}
-:root.pointer-stale .label .status.on-hover,
-:root.pointer-stale .topline .heading-note { opacity: 0; transition: none; }
-/* In the title line where a button's label hangs, under the word
-   "Original" — the line itself has no room to count on — but greyer: it
-   says something, it names nothing to press. */
-.topline .heading-note {
-  left: 0;
-  right: auto;
-  /* Two things said in a narrow window take a second line rather than
-     running out of it. */
-  width: max-content;
-  max-width: calc(100vw - 28px);
-  white-space: normal;
-  border: 1px solid var(--line);
-  background: var(--ground);
-  color: var(--ink-faint);
-}
 
 /* The picked word's two chevrons, at the right end of its heading line. The
    title bar's pair, drawn with the title bar's heavier stroke; the buttons are
@@ -556,9 +611,18 @@ button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
 .box.writing textarea:focus,
 .box.writing textarea:focus-visible { outline: none; }
 
+/* The room beside the buttons is the field's own, not the box's as well:
+   kept twice, a text that fills its line while read broke onto a second the
+   moment it was written in. */
+.frame:has(> .actions) > .box.writing,
+.frame:has(> .actions):not(:has(> .actions > :nth-child(2))) > .box.writing { padding-right: 0; }
 .frame:has(> .actions) > .box.writing > textarea { padding-right: 66px; }
 .frame:has(> .actions):not(:has(> .actions > :nth-child(2))) > .box.writing > textarea {
   padding-right: 38px;
+}
+.frame.room-for-more > .box.writing > textarea,
+.frame.room-for-more:has(> .actions):not(:has(> .actions > :nth-child(2))) > .box.writing > textarea {
+  padding-right: 66px;
 }
 
 /* Verbs, terms and the picked word are what there is to know about the
@@ -622,14 +686,20 @@ button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
 }
 
 /* A panel's buttons arrive with the pointer, as a row's do below — and with
-   the keyboard, which is also what keeps the one beside a field being
-   written in. A button saying what it just did, or what went wrong, stays
-   until it has said it. */
+   the keyboard. The arrow beside a field being written in stands
+   throughout, the caret in it or not: it says the field waits for a text.
+   A button saying what it just did, or what went wrong, stays until it has
+   said it. */
+.frame:has(> .box.writing) > .actions,
 .frame:focus-within > .actions,
+.actions:has(.icon[aria-pressed="true"]),
 .actions:has(.icon.reporting),
 .actions:has(.icon.failed) { opacity: 1; }
 @media (hover: hover) {
   .frame:hover > .actions { opacity: 1; }
+  /* A pressed button — the word's card kept — stays in sight, alone and in
+     its place, as a row's does; the others arrive with the pointer. */
+  .frame:not(:hover):not(:focus-within) > .actions:has(.icon[aria-pressed="true"]) .icon:not([aria-pressed="true"]):not(.reporting):not(.failed) { visibility: hidden; }
 }
 
 .pill {
@@ -706,6 +776,15 @@ button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
    pointer is on it. No colour — nothing else in the title line has one. */
 #pin[aria-pressed="true"] { color: var(--ink); }
 #pin[aria-pressed="true"] .pin-body { fill: currentColor; }
+/* A word on the reader's list — hidden from the terms, or with a card being
+   learned: its crossed eye or its card in the colour its row has in the text, on
+   or off the pointer, so that a row says so without being asked. A row
+   without a colour of its own has them in the full ink. */
+.icon[data-icon="hide"][aria-pressed="true"],
+.icon[data-icon="card"][aria-pressed="true"],
+.icon[data-icon="vocabulary"][aria-pressed="true"],
+.learn-actions .icon[data-icon="learn"][aria-pressed="true"] { color: var(--c, var(--ink)); }
+.row[data-hl="sel"] .icon[aria-pressed="true"] { color: var(--ink); }
 .icon.reporting:disabled svg { opacity: 1; }
 
 /* The word the symbol stands for. It is there while the pointer is, and takes
@@ -801,7 +880,7 @@ button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pill-label, .label .status.on-hover, .topline .heading-note { transition: none; }
+  .pill-label { transition: none; }
 }
 
 /* The one line the window says something in that is not part of a reading:
@@ -881,6 +960,9 @@ button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
    writeable, which it is not. */
 .words,
 .words .g { cursor: default; }
+/* Beside the text of the original the field opens on a click, and the text
+   cursor says so before it. */
+.box.writes-on-blank { cursor: text; }
 
 @media (hover: hover) {
   .words .w:hover { background: var(--lift); }
@@ -952,46 +1034,30 @@ button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
   margin: 0;
   border-radius: 0;
 }
-@media (hover: hover) {
-  .words .w.glance-lit:hover,
-  .words .sel .w.glance-lit:hover {
-    background: var(--lift-strong);
-    padding: 0;
-    margin: 0;
-    border-radius: 0;
-  }
-}
-
 .words .glance-lit.glance-start {
   padding-left: 2px;
   margin-left: -2px;
   border-top-left-radius: 3px;
   border-bottom-left-radius: 3px;
 }
-@media (hover: hover) {
-  .words .w.glance-lit.glance-start:hover,
-  .words .sel .w.glance-lit.glance-start:hover {
-    padding-left: 2px;
-    margin-left: -2px;
-    border-top-left-radius: 3px;
-    border-bottom-left-radius: 3px;
-  }
-}
-
 .words .glance-lit.glance-end {
   padding-right: 2px;
   margin-right: -2px;
   border-top-right-radius: 3px;
   border-bottom-right-radius: 3px;
 }
+/* The same again under the pointer, past the ground a word under it gets,
+   inside a picked stretch too. */
 @media (hover: hover) {
-  .words .w.glance-lit.glance-end:hover,
-  .words .sel .w.glance-lit.glance-end:hover {
-    padding-right: 2px;
-    margin-right: -2px;
-    border-top-right-radius: 3px;
-    border-bottom-right-radius: 3px;
-  }
+  .words :is(.w, .sel .w).glance-lit:hover { background: var(--lift-strong); padding: 0; margin: 0; border-radius: 0; }
+  .words :is(.w, .sel .w).glance-lit.glance-start:hover { padding-left: 2px; margin-left: -2px; border-top-left-radius: 3px; border-bottom-left-radius: 3px; }
+  .words :is(.w, .sel .w).glance-lit.glance-end:hover { padding-right: 2px; margin-right: -2px; border-top-right-radius: 3px; border-bottom-right-radius: 3px; }
+  /* Inside a group of several, the word a click looks up a step stronger
+     than the rest of its group, in every window: the click takes it alone
+     (author 2026-12-02) — as a phone marks the tapped word. Not where a
+     click looks nothing up. */
+  .words .w.glance-lit:hover:not(.glance-start.glance-end) { background-image: linear-gradient(var(--lift-strong) 0 0); }
+  .learn-window .words .w.glance-lit:hover:not(.practice-pickable .w) { background-image: none; }
 }
 
 /* What it became, over the word. The same dark chip a button's label is,
@@ -1089,6 +1155,9 @@ button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
 .row[data-hl="tmark0"] { --c: var(--brand); }
 /* The picked word carries no hue anywhere else either. */
 .row[data-hl="sel"] { --c: var(--frame); }
+/* A word being looked up fills the height its area keeps, and its line at
+   the edge with it (`waitingRow`). */
+.row.waiting { flex: 1; }
 
 @media (hover: hover) {
   .row:hover { background: var(--lift-row); border-radius: 8px; }
@@ -1099,6 +1168,25 @@ button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
    and with the keyboard, which reaches them by tabbing. */
 .row .row-actions { opacity: 0; transition: opacity 90ms ease; }
 .row:focus-within .row-actions { opacity: 1; }
+/* A pressed button — a word hidden from the terms, a card being learned — stays
+   in sight, alone, while the row's other buttons wait for the pointer as
+   everywhere. */
+.row .row-actions:has(.icon[aria-pressed="true"]) { opacity: 1; }
+/* And at the rail's right end, with the pointer and without it: what is
+   in sight alone stands at the row's edge, and nothing moves when the
+   others arrive. */
+.row .row-actions .icon[aria-pressed="true"] { order: 1; }
+@media (hover: hover) {
+  .row:not(:hover):not(:focus-within) .row-actions:has(.icon[aria-pressed="true"]) .icon:not([aria-pressed="true"]) { visibility: hidden; }
+}
+/* A word hidden from the terms steps back where it was hidden, as it will be
+   absent from the next reading: its row pale, its line gone from under the
+   word in every text. The pointer on the row still lights its places. */
+.row.hidden-term .row-main { opacity: 0.5; }
+#app:has(.row.hidden-term[data-hl="wmark0"]) .mark.wmark0,
+#app:has(.row.hidden-term[data-hl="wmark1"]) .mark.wmark1,
+#app:has(.row.hidden-term[data-hl="wmark2"]) .mark.wmark2,
+#app:has(.row.hidden-term[data-hl="tmark0"]) .mark.tmark0 { background-image: none; }
 @media (hover: hover) {
   .row:hover .row-actions { opacity: 1; }
 }
@@ -1164,12 +1252,32 @@ button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
 /* Another meaning of a looked-up word, said in the reader's language: a
    translation, and set like one. */
 .grammar.gloss { font-style: italic; }
+/* A dictionary line's note may run longer than its word, and on a phone it
+   stands on a line of its own under it: it wraps rather than leave its row. */
+.box.rows.entries .grammar { white-space: normal; overflow-wrap: anywhere; }
 
 /* A dictionary entry looked up in its sentence: the sentence under the word,
    the word lifted out of it, and the first line of the entry marked as the
    meaning there. The sentence as small as the notes beside the lines. */
 .looked-up-in { margin: 6px 0 0; padding: 0 2px; font-size: 10px; line-height: 1.5; color: var(--ink-faint); }
 .looked-up { color: var(--ink-soft); font-weight: 600; }
+/* Its two buttons at the line's end, as small as its type allows. */
+.looked-up-line { display: flex; align-items: flex-start; gap: 4px; }
+.looked-up-line > .looked-up-in { flex: 1 1 auto; min-width: 0; }
+/* With the pointer on the line or the keyboard in it, as a box's buttons
+   arrive; on a phone always. */
+.looked-up-choices { display: flex; gap: 2px; margin-top: 4px; opacity: 0; transition: opacity 90ms ease; }
+.looked-up-line:focus-within .looked-up-choices,
+:root[data-system="ios"] .looked-up-choices { opacity: 1; }
+@media (hover: hover) {
+  .looked-up-line:hover .looked-up-choices { opacity: 1; }
+}
+/* While the word is written in, they keep their room and are not there. */
+.looked-up-choices.resting { visibility: hidden; }
+.looked-up-choices .icon { width: 18px; height: 18px; border-radius: 4px; }
+.looked-up-choices .icon svg { width: 11px; height: 11px; }
+:root[data-system="ios"] .looked-up-choices .icon { width: 24px; height: 24px; }
+:root[data-system="ios"] .looked-up-choices .icon svg { width: 12px; height: 12px; }
 
 /* A looked-up word found misspelled: the sentence's size, a step less faint
    than it, on a faint ground in the accent; the word in it a link like any
@@ -1206,7 +1314,22 @@ button:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
   text-align: start;
   color: var(--ink-faint);
 }
-.neighbour span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.neighbour > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* What a press does, as a symbol button names it, from the line's start:
+   under the line before the field, over the one after it where the window
+   ends (labelsInside). */
+.neighbour { position: relative; }
+.neighbour .pill-label { left: 0; right: auto; }
+.neighbour.label-above .pill-label { top: auto; bottom: calc(100% + 5px); }
+.neighbour:focus-visible .pill-label { opacity: 1; }
+@media (hover: hover) {
+  .neighbour:hover .pill-label { opacity: 1; }
+}
+.neighbour:not(:hover):not(:focus-visible) .pill-label {
+  top: 0;
+  transition: opacity 90ms ease 260ms, top 0s 350ms;
+}
+:root[data-system="ios"] .neighbour .pill-label { display: none; }
 @media (hover: hover) {
   button.neighbour:hover:not(:disabled) { background: var(--lift); color: var(--ink-soft); }
 }
@@ -1236,14 +1359,11 @@ button.neighbour:active:not(:disabled) { background: var(--lift-strong); }
 }
 
 .synonyms > .label {
-  display: inline;
-  height: auto;
-  font-size: 9px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  display: inline-flex;
+  align-self: center;
   color: var(--ink-faint);
 }
+.synonyms > .label svg { width: 14px; height: 14px; }
 
 /* Clickable, but deliberately not like a pill: those act on the whole row,
    this one on a single word. So the word itself stands there, in the size and
@@ -1273,6 +1393,7 @@ button.neighbour:active:not(:disabled) { background: var(--lift-strong); }
 .explanation.more-fault { color: var(--vmark2); }
 .explanation + .explanation.more { margin-top: 3px; }
 .explanation.more.muted { color: var(--ink-faint); font-style: italic; }
+.explanation.more.more-plain { color: var(--ink-faint); font-size: 12.5px; }
 
 /* The examples under the longer explanation. One to a line, because they are
    read one against the other — register against register, situation against
@@ -1299,7 +1420,6 @@ button.neighbour:active:not(:disabled) { background: var(--lift-strong); }
    list — and the kind of use an example shows is neither. It reads in the
    explanation's own face, a shade quieter, with the colon that says the
    sentence after it is what it announces. */
-.example .kind { color: var(--ink-faint); margin-right: 4px; }
 .example .kind::after { content: ":"; }
 
 .example .sentence { color: var(--ink); }
@@ -1353,7 +1473,7 @@ button.neighbour:active:not(:disabled) { background: var(--lift-strong); }
   font-size: 13px;
   line-height: 1.3;
   text-align: left;
-  cursor: default;
+  cursor: pointer;
 }
 .settings-nav .settings-entry > span { display: grid; white-space: nowrap; }
 .settings-nav .settings-entry > span::after {
@@ -1378,8 +1498,6 @@ button.neighbour:active:not(:disabled) { background: var(--lift-strong); }
 
 .field { display: flex; flex-direction: column; gap: 4px; }
 /* What a switch opens inside its own field, spaced like the field. */
-.field-more { display: flex; flex-direction: column; gap: 4px; }
-
 /* The same line as `.label` in a reading and `.card-field-head .name` on a
    card. Changing one means changing the others; the settings write their
    own names in ordinary type (below). */
@@ -1391,7 +1509,7 @@ button.neighbour:active:not(:disabled) { background: var(--lift-strong); }
   color: var(--ink-faint);
 }
 
-.field .hint { margin: 0; color: var(--ink-soft); font-size: 11.5px; }
+.field .hint { margin: 0; color: var(--ink-soft); font-size: 11.5px; white-space: pre-line; }
 
 /* In the settings a setting's name is its own line in the window's ink, as
    both systems write it — not the small capitals a reading's sections and a
@@ -1455,10 +1573,10 @@ button.neighbour:active:not(:disabled) { background: var(--lift-strong); }
 .field.beside > label { grid-column: 1; align-self: start; }
 .field.beside > .hint { margin-top: 4px; }
 .field.beside > label { grid-row: 1; }
-.field.beside > :is(select, .toggle) { grid-column: 2; grid-row: 1; justify-self: end; }
+.field.beside > :is(select, .toggle, input.count) { grid-column: 2; grid-row: 1; justify-self: end; }
 .settings .field.beside > select { width: auto; min-width: 0; max-width: min(300px, 100%); }
 
-.settings .toggle {
+.toggle {
   appearance: none;
   -webkit-appearance: none;
   flex: none;
@@ -1471,7 +1589,7 @@ button.neighbour:active:not(:disabled) { background: var(--lift-strong); }
   cursor: pointer;
   transition: background 0.15s;
 }
-.settings .toggle::before {
+.toggle::before {
   content: "";
   position: absolute;
   top: 2px;
@@ -1483,11 +1601,11 @@ button.neighbour:active:not(:disabled) { background: var(--lift-strong); }
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
   transition: transform 0.15s;
 }
-.settings .toggle:checked { background: var(--brand); }
-.settings .toggle:checked::before { transform: translateX(14px); }
+.toggle:checked { background: var(--brand); }
+.toggle:checked::before { transform: translateX(14px); }
 
 .settings select,
-.settings input[type="text"],
+.settings input[type="text"]:not(.count),
 .settings input[type="password"],
 .settings textarea {
   font: inherit;
@@ -1528,12 +1646,20 @@ button.neighbour:active:not(:disabled) { background: var(--lift-strong); }
 /* The page's own title, at its top: the list beside it already parts the
    pages, so no line above it. */
 .settings .group:first-child { margin-top: 0; padding-top: 0; border-top: none; font-size: 17px; }
+/* A heading inside a page, over rows that belong to the same list as the
+   ones above it: no line across, only room. */
+.settings .group.within { margin-top: 26px; padding-top: 0; border-top: none; }
 
 /* The one line under a group heading that is about the whole group. */
 .settings .group-hint { margin: -4px 0 0; color: var(--ink); font-size: 12.5px; line-height: 1.45; }
 /* The same kind of line, under the rows it is about rather than over them. */
 .settings .languages-after { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
 .settings .languages-after .group-hint { margin: 0; }
+/* What syncing shares and what keeps it working: a short list close
+   under its line. */
+.settings .sync-list { margin-bottom: 0; padding-left: 18px; line-height: 1.5; }
+.settings .sync-list li { margin: 1px 0; }
+.settings .sync-fold .hint { margin-top: 8px; }
 /* A link inside a sentence: the sentence's own type, the accent colour, a
    line under it only under the pointer. */
 .text-link { color: var(--brand); text-decoration: none; cursor: pointer; }
@@ -1566,6 +1692,7 @@ button.text-link:active:not(:disabled) {
    narrow enough that the language stays the thing being read. */
 .with-level { display: flex; gap: 6px; align-items: center; }
 .with-level select { flex: 1 1 0; min-width: 0; }
+.with-level .level-space { visibility: hidden; }
 
 /* What the device can translate. The button only appears when there is
    something to fetch, so it sits at the start of a line of its own rather
@@ -1587,6 +1714,11 @@ button.text-link:active:not(:disabled) {
 /* The README's sentence under the first steps' button, as far from it as the
    diagnostics' button from the sentence above it. */
 .settings .about-help .about-links { margin-top: 6px; }
+/* The rating's box: a filled heart in the accent before its name, the
+   button as far under the sentence as the diagnostics' one. */
+.settings .about-rate > label { display: flex; align-items: center; gap: 7px; }
+.settings .about-rate > label svg { width: 16px; height: 16px; flex: none; color: var(--brand); fill: currentColor; }
+.settings .about-rate .with-presets { margin-top: 6px; }
 
 /* The three ways to an AI model (model-setup.js): a row of buttons drawn
    as the Anki decks' languages are (see .anki-targets), outside the boxes
@@ -1638,9 +1770,12 @@ button.text-link:active:not(:disabled) {
   align-items: center;
   gap: 6px;
   font-weight: 600;
-  cursor: default;
+  cursor: pointer;
   list-style: none;
 }
+/* In the settings a fold's name is written as a setting's name is
+   (author 2026-11-27: one look). */
+.settings :is(.setup-steps, .setup-help) summary { font-weight: 500; color: var(--ink); }
 :is(.setup-steps, .setup-help) summary::-webkit-details-marker { display: none; }
 :is(.setup-steps, .setup-help) summary::before {
   content: "";
@@ -1672,11 +1807,13 @@ button.text-link:active:not(:disabled) {
   display: block;
   height: 100%;
   overflow-y: auto;
-  padding: 0 16px 16px;
+  /* The reading sheet's margins (author 2026-11-22: a card stood a few
+     pixels further in). */
+  padding: 0 12px 12px;
 }
 
 /* The window's title line, drawn here because the system's is an overlay:
-   the title in the middle where macOS puts it, the wand at the right end.
+   the title in the middle where macOS puts it, the improve button at the right end.
    Stays at the top while a long card scrolls. */
 .card-titlebar {
   position: sticky;
@@ -1685,11 +1822,15 @@ button.text-link:active:not(:disabled) {
   display: flex;
   align-items: center;
   /* The reading window's strip: 36 px with the button in its middle, so the
-     wand sits where the gear sits there — a little below the three system
+     improve button sits where the gear sits there — a little below the three system
      buttons, not on their line. */
   height: 36px;
-  margin: 0 -16px 4px;
-  padding: 6px 16px 6px 80px;
+  /* Never squeezed by a card taller than the window (#app is a column):
+     squeezed, it was measured so, and the window fitted a strip short
+     stayed so — its first heading under the title. */
+  flex-shrink: 0;
+  margin: 0 -12px 4px;
+  padding: 6px 12px 6px 80px;
   background: var(--ground);
 }
 /* On the line of the three system buttons, starting right after them, the
@@ -1711,11 +1852,10 @@ button.text-link:active:not(:disabled) {
   pointer-events: none;
 }
 .card-titlebar .window-actions { position: relative; margin-left: auto; }
-/* Windows keeps its own title bar over the card, with the title in it: the
-   page's line holds the wand alone, and no room is kept for three buttons
-   standing somewhere else. */
-:root[data-system="windows"] .card-title { display: none; }
-:root[data-system="windows"] .card-titlebar { height: 32px; padding-left: 16px; }
+/* Windows keeps its own title bar over the card, with the title in it
+   (card-window.js draws none): the page's line holds nothing, and keeps
+   only the sheet's margin above the first field. */
+:root[data-system="windows"] .card-titlebar { height: 8px; padding: 0; }
 
 /* The gap the settings window and the reading sheet keep between two of
    anything. */
@@ -1726,6 +1866,21 @@ button.text-link:active:not(:disabled) {
 }
 
 .card-field { display: flex; flex-direction: column; gap: 4px; }
+
+/* A card that came in, while it is being made: its word and meanings as
+   they came, plain and grey, and the line saying so — nothing else of the
+   sheet until it is made. */
+.card-preview { display: none; }
+.card-sheet.creating > :not(.card-preview) { display: none; }
+.card-sheet.creating > .card-preview { display: flex; flex-direction: column; gap: 4px; padding: 6px 2px; }
+.card-preview p { margin: 0; color: var(--ink-soft); }
+/* The word at the size of the field it becomes: larger, it shrank as the
+   card appeared (author 2026-11-25). */
+.card-preview-term { font-size: 13px; font-weight: 600; }
+.card-layer .card-preview-term { font-size: 14px; }
+.card-preview-meaning { font-size: 14px; }
+.card-preview-term:empty, .card-preview-meaning:empty { display: none; }
+.card-preview-status { margin-top: 10px !important; font-size: 12px; }
 
 /* The heading line of one field: which language is in it at the left, and the
    button that copies just this one at the right. Copying one field is the
@@ -1760,7 +1915,7 @@ button.text-link:active:not(:disabled) {
 
 /* The three fields are written in, so they look like the box the original is
    written in and not like the sheets above it. */
-.card-box {
+.card-box, .card-aside {
   font: inherit;
   font-size: 13px;
   line-height: 1.45;
@@ -1777,7 +1932,7 @@ button.text-link:active:not(:disabled) {
   min-height: 2.4em;
 }
 
-.card-box:focus { outline: none; border-color: var(--ink-faint); }
+.card-box:focus, .card-aside:focus { outline: none; border-color: var(--ink-faint); }
 
 .card-field .hint { margin: 0; color: var(--ink-soft); font-size: 11.5px; }
 
@@ -1792,13 +1947,11 @@ button.text-link:active:not(:disabled) {
 /* A row of buttons side by side (buttonRow in elements.js): the card's ways
    out, a new phone translation's sources, and any such row to come. Each
    takes an equal share of the row's width, a symbol and its word, in the
-   window's one look for a button (`button` above). On a phone the symbol
-   stands over its word: beside it, three words across a phone were cut
-   short in six languages of seven. A long word there takes a second line,
-   at a space, a hyphen or the soft hyphen a label carries
-   ("Zwischen-ablage"), the symbols at one height whatever stands under
-   them, drawn a little larger and thinner for it — the same stroke as a
-   16 px symbol (1.4). */
+   window's one look for a button (`button` above). Where a word does not
+   fit beside its symbol, the row stands its symbols over their words
+   (`symbols-over`, below); a long word then takes a second line, at a
+   space, a hyphen or the soft hyphen a label carries ("Zwischen-ablage"),
+   the symbols at one height whatever stands under them. */
 .button-row { display: flex; gap: 8px; }
 /* The way to the language packs, under a panel or a picked word that says
    one is missing. */
@@ -1832,17 +1985,38 @@ button.text-link:active:not(:disabled) {
   padding: 0.35em 0;
   margin: -0.35em 0;
 }
+/* One height for the written buttons on a phone (author 2026-11-18):
+   36 pt, as compact as the settings' own (33 pt, which stay); the
+   answers in the reviews, tapped one after another, 55 pt, and so is a
+   card's way out where it stands alone (author 2026-11-29). */
 :root[data-system="ios"] .row-button {
+  gap: 6px;
+  min-height: 31px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  line-height: 1.2;
+}
+:root[data-system="ios"] .row-button svg { width: 15px; height: 15px; stroke-width: 1.4; }
+:root[data-system="ios"] .learn-review-answers .row-button,
+:root[data-system="ios"] .card-actions > .row-button:only-child { min-height: 48px; }
+:root[data-system="ios"] .learn-segments .learn-segment,
+:root[data-system="ios"] .anki-targets button { min-height: 31px; }
+/* A symbol stands beside its word, on every system, while every word of
+   its row fits on one line; where one does not, the whole row puts its
+   symbols over their words (`symbols-over`, fitButtonRow in elements.js),
+   and only then may a word take a second line — never a symbol beside two
+   lines (author 2026-11-18, every system 2026-12-06). The sources under a
+   phone's new translation, which have the room, always stand over. */
+.measuring > .row-button .row-button-label { white-space: nowrap !important; overflow: hidden !important; }
+.symbols-over > .row-button,
+:root[data-system="ios"] .text-sources > .row-button {
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  gap: 4px;
-  min-height: 54px;
-  padding: 9px 6px 8px;
-  font-size: 12px;
-  line-height: 1.2;
+  gap: 3px;
 }
-:root[data-system="ios"] .row-button-label {
+.symbols-over > .row-button .row-button-label,
+:root[data-system="ios"] .text-sources > .row-button .row-button-label {
   text-box: normal;
   padding: 0;
   margin: 0;
@@ -1852,13 +2026,20 @@ button.text-link:active:not(:disabled) {
   overflow-wrap: break-word;
   text-align: center;
 }
-:root[data-system="ios"] .row-button svg { width: 18px; height: 18px; stroke-width: 1.25; }
+:root[data-system="ios"] .symbols-over > .row-button,
+:root[data-system="ios"] .text-sources > .row-button {
+  min-height: 45px;
+  padding: 6px 6px 5px;
+  font-size: 12px;
+}
+:root[data-system="ios"] .symbols-over > .row-button svg,
+:root[data-system="ios"] .text-sources > .row-button svg { width: 17px; height: 17px; stroke-width: 1.3; }
 /* Apple's dictionary in a word's explanation place: its words alone, in the
    look of every other row button, one line high on the phone too, where the
    others stand a symbol over their word (author 2026-11-12). */
 .dictionary-way { margin-top: 6px; }
-:root[data-system="ios"] .row-button.dictionary-button { min-height: 0; justify-content: center; padding: 9px 12px; }
-/* The wand, or the way back from it, where no title line holds it: at the
+:root[data-system="ios"] .row-button.dictionary-button { justify-content: center; padding: 5px 12px; }
+/* The improve button, or the way back from it, where no title line holds it: at the
    far end of the row, as tall as the written buttons beside it. */
 .card-actions .card-improve { margin-left: auto; display: flex; }
 .card-actions .card-improve button { width: auto; height: auto; padding: 7px 9px; }
@@ -1868,6 +2049,56 @@ button.text-link:active:not(:disabled) {
 /* What came of the last attempt at Anki. It stays until the next one, so it
    has room to say what happened and what to do about it — which is why it is
    a line and not a word on a button. */
+/* That the word's card is kept already, over what came of the ways out. */
+/* A line under a card's word, in the look of a corrected word in a
+   reading (.spelled), a step larger as a card's type is (author
+   2026-11-19): its base form suggested, or a card kept already, one at a
+   time; the action a link in the line, a question mark at its end whose
+   answer floats as the reviews' does. */
+.card-notice { margin: 6px 0 0; }
+.card-notice[hidden] { display: none; }
+.card-notice-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 3px 4px 3px 8px;
+  border-radius: 6px;
+  background: var(--brand-faint);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+.card-notice-line > svg { width: 12px; height: 12px; flex: 0 0 auto; color: var(--brand); stroke-width: 1.8; }
+.card-notice-text { flex: 1; min-width: 0; }
+.card-base-value { font-weight: 600; color: var(--ink); }
+.card-notice .learn-review-help { position: relative; flex: none; align-self: flex-start; }
+.card-notice .learn-review-help-mark {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--ink-soft);
+  background: none;
+  border: 1px solid var(--ink-faint);
+  box-shadow: none;
+  cursor: pointer;
+}
+/* Under the line, not over the word being written. */
+.card-notice .learn-review-help-card { top: calc(100% + 6px); bottom: auto; right: -2px; --help-from: translateY(-4px); transform: var(--help-from); }
+.card-notice .learn-review-help:has(.learn-review-help-mark[aria-expanded="true"]) .learn-review-help-card { transform: none; }
+.card-base-about { margin: 0; font-size: 12px; line-height: 1.45; color: var(--ink); }
+.card-base-about + .card-base-about { margin-top: 6px; }
+.card-base-about[hidden], .card-notice .learn-review-help[hidden] { display: none; }
+@media (hover: hover) {
+  .card-notice .learn-review-help-mark:hover { color: var(--ink); background: var(--lift-row); }
+  .card-notice .learn-review-help.hover-open .learn-review-help-card { transform: none; }
+}
+.card-known[hidden] { display: none; }
 .card-status {
   margin: 0;
   font-size: 12px;
@@ -1890,7 +2121,64 @@ button.text-link:active:not(:disabled) {
    with a gap in the middle of it. Each setting in it a box of its own, the
    same gap apart as on the rest of the page. */
 .anki, .anki-body { display: flex; flex-direction: column; gap: 8px; }
-.settings .anki-per-language { margin: 18px 0 2px; }
+/* Each learned language's rules: the same gaps as the Anki questions; a
+   number typed in as narrow as four digits. */
+.learn-rules { display: flex; flex-direction: column; gap: 8px; }
+/* What a chosen file would bring, under its field, and the buttons that
+   take it or put it aside. */
+.import-plan { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.import-plan p { margin: 0; }
+.import-plan .button-row { margin-top: 6px; }
+/* A row of buttons in the settings is as wide as its buttons, not the
+   page, each as wide as the widest; stacked, they stand one under the
+   other. */
+.settings-page .button-row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: max-content; max-width: 100%; align-self: flex-start; }
+.settings-page .button-row.stacked { grid-auto-flow: row; }
+/* Its fields stand among the page's own, spaced as they are. */
+.vocabulary-exchange { display: contents; }
+input.count {
+  font: inherit;
+  width: 84px;
+  height: 26px;
+  box-sizing: border-box;
+  padding: 2px 6px 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--field);
+  color: inherit;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+/* The arrows a little apart from the number. */
+input.count::-webkit-inner-spin-button { margin-left: 8px; }
+
+/* A row of choices joined into a bar (`joinedLines`, elements.js): the
+   Anki decks' languages, the learning rules', the vocabulary's. Where they
+   do not fit on one line, each line is a bar of its own with both ends
+   rounded, a little air between the lines, every line across the whole
+   width. Measured, every choice stands at its own width on a line of its
+   own length. */
+.joined { display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; }
+.joined-line { display: flex; align-items: stretch; min-width: 0; }
+.joined .joined-line > * { position: relative; }
+.joined .joined-line > :first-child { border-radius: 8px 0 0 8px; margin-left: 0; }
+.joined .joined-line > :last-child { border-radius: 0 8px 8px 0; }
+.joined .joined-line > :only-child { border-radius: 8px; }
+.joined .joined-line > [aria-pressed="true"] { color: var(--ink); background: var(--control-hover); }
+/* A bar along the chosen button's whole bottom edge, cut off by the
+   rounded corners at a line's ends rather than running past them or
+   bending up with them: the bar is the bottom of a layer as large as the
+   button and shaped like it. */
+.joined .joined-line > [aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  background: linear-gradient(to top, var(--brand) 2px, transparent 2px);
+  pointer-events: none;
+}
+.joined.measuring .joined-line { width: max-content; }
+.joined.measuring .joined-line > * { flex: none; }
 
 /* Which language's deck the questions under it are about: one segmented
    row, the language shown marked by the app's colour underneath. A language
@@ -1898,7 +2186,6 @@ button.text-link:active:not(:disabled) {
    pop-up of the languages left, the system's own list lying over it. */
 /* Across the whole page, the languages sharing it alike and the plus at the
    end only as wide as itself. */
-.anki-targets { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0; width: 100%; }
 .anki-targets button, .anki-add {
   border-radius: 0;
   margin-left: -1px;
@@ -1910,26 +2197,6 @@ button.text-link:active:not(:disabled) {
 }
 .anki-targets button { flex: 1 1 0; min-width: 96px; min-height: 30px; }
 .anki-add { flex: none; }
-.anki-targets > :first-child { border-radius: 8px 0 0 8px; margin-left: 0; }
-.anki-targets > :last-child { border-radius: 0 8px 8px 0; }
-.anki-targets > :only-child { border-radius: 8px; }
-.anki-targets button { position: relative; }
-.anki-targets button[aria-pressed="true"] {
-  color: var(--ink);
-  background: var(--control-hover);
-}
-/* A bar along the chosen button's whole bottom edge, cut off by the
-   rounded corners of the first and last rather than running past them or
-   bending up with them: the bar is the bottom of a layer as large as the
-   button and shaped like it. */
-.anki-targets button[aria-pressed="true"]::after {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  border-radius: inherit;
-  background: linear-gradient(to top, var(--brand) 2px, transparent 2px);
-  pointer-events: none;
-}
 .anki-targets .remove { display: inline-flex; color: var(--ink-soft); }
 @media (hover: hover) {
   .anki-targets .remove:hover { color: var(--ink); }
@@ -1960,11 +2227,15 @@ button.text-link:active:not(:disabled) {
 .mapping { display: flex; flex-direction: column; gap: 6px; }
 .mapping-row { display: flex; align-items: center; gap: 8px; }
 .mapping-row .name {
-  flex: 0 0 132px;
+  flex: 1 0 auto;
+  white-space: nowrap;
   font-size: 12px;
   color: var(--ink-soft);
 }
-.mapping-row select { flex: 1; }
+/* At the line's right end, as every single list beside its name. */
+.settings .mapping-row select { flex: 0 1 auto; width: auto; min-width: 0; max-width: min(300px, 100%); margin-left: auto; }
+/* The reminder's time, a line of its own in the reminder's box. */
+.remind-at { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
 /* Windows draws classic scroll bars with arrow buttons, a hand wide, where a
    Mac shows a thin one only while scrolling. A thin one, as close to that as
@@ -1986,9 +2257,16 @@ button.text-link:active:not(:disabled) {
    the fields stood narrower until it went. Its room is kept whether it is
    there or not, and taken from the right padding, so the fields end where
    they always do. */
-:root[data-system="windows"] .sheet { scrollbar-gutter: stable; padding-right: 2px; }
-:root[data-system="windows"] .card-window { scrollbar-gutter: stable; padding-right: 6px; }
 :root[data-system="windows"] .settings { scrollbar-gutter: stable; padding-right: 10px; }
+
+/* The reading and the card window have no scroll bar at all (author
+   2026-12-08). Both grow to what they hold, a moment after it has grown, and
+   wherever a bar is drawn always — Windows, a Mac with a mouse — one flashed
+   in that moment. They still scroll, by wheel, trackpad and keys, where the
+   screen's edge or a hand-made size leaves the page taller than the window;
+   only the sign of it is gone, as it is on a Mac's trackpad until it scrolls. */
+:root:not([data-system="ios"]) .sheet,
+:root:not([data-system="ios"]) .card-window { scrollbar-width: none; }
 
 /* ---- the first steps ---- */
 
@@ -2002,7 +2280,7 @@ button.text-link:active:not(:disabled) {
 .welcome-sheet { display: flex; flex-direction: column; gap: 12px; font-size: 13px; line-height: 1.5; }
 .welcome-icon { width: 40px; height: 40px; align-self: center; }
 .welcome-sheet h1 { margin: 0; font-size: 18px; font-weight: 600; text-align: center; }
-.welcome-sheet .label { margin: 6px 0 0; }
+.welcome-sheet > .label { margin: 6px 0 0; }
 .welcome-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
 .welcome-more { margin: 0; color: var(--ink-soft); }
 
@@ -2080,16 +2358,30 @@ body.drop-target::after {
    in this file were set: the main text comes to 15 px, the lower end of
    what a phone's own apps use. One factor, so nothing is sized twice. */
 :root[data-system="ios"] body { overflow: hidden; }
+/* The page reaches the screen's foot, under the home bar (index.html), so
+   that the areas' bar can stand lower there (author 2026-11-25); its top
+   stays under the clock. Everything fixed in it is placed in it, not in
+   the screen (`contain`). */
+:root[data-system="ios"] body {
+  position: fixed;
+  top: env(safe-area-inset-top, 0px);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: auto;
+  contain: layout;
+}
 :root[data-system="ios"] { --zoom: 1.15; --keyboard: 0px; }
 :root[data-system="ios"] #app,
 :root[data-system="ios"] .settings-sheet { zoom: var(--zoom); }
-/* Above the keyboard while it is up (app.js), the bar along the bottom
-   gone: a length inside the enlarged page counts by the same factor. */
+/* Above the keyboard while it is up (app.js), the areas' bar gone (below):
+   a length inside the enlarged page counts by the same factor. The first
+   line keeps its chevrons and question mark: the field is written in under
+   them. */
 :root[data-system="ios"].keyboard #app {
   height: calc(100% - var(--keyboard) / var(--zoom));
   padding-bottom: 0;
 }
-:root[data-system="ios"].keyboard .window-actions { display: none; }
 :root[data-system="ios"].keyboard .settings-sheet { bottom: calc(var(--keyboard) / var(--zoom)); }
 /* A finger held on the bar starts no selection of its words and no menu
    of the system's: held, the plus reads what was copied and the card's
@@ -2107,14 +2399,25 @@ body.drop-target::after {
    the sentence under a word has only the mark. */
 :root[data-system="ios"] .words .w.glance-lit,
 :root[data-system="ios"] .words .g.glance-lit,
-:root[data-system="ios"]:not(.touch-marking) .sel { background: var(--group); }
-/* A row tapped lights its spots in the stronger: the one thing lit. */
-:root[data-system="ios"]:not(.touch-marking) #app[data-hl="sel"] .sel { background: var(--mark); }
+:root[data-system="ios"]:not(.touch-marking) .sel { background: var(--group-solid); }
+/* The page is enlarged on a phone, so the words' edges fall between the
+   screen's pixels, and two grounds side by side left a white hair between
+   them (author 2026-11-25). Each reaches a pixel into the next, in a ground
+   that does not darken where it lies twice. */
+:root[data-system="ios"] .words .glance-lit:not(.glance-end) { box-shadow: 1px 0 0 var(--group-solid); }
+:root[data-system="ios"] .touch-words .touch-marked:not(.touch-last) { box-shadow: 1px 0 0 var(--mark); }
+:root[data-system="ios"] .touch-words.touch-plain .touch-marked:not(.touch-last) { box-shadow: 1px 0 0 var(--group-solid); }
+/* The first steps' example on a phone: the tapped word marked, as in a
+   reading while a finger's mark stands, its frame and its spots' ground
+   stepping back (example-view.js). */
+:root[data-system="ios"] .welcome-example .sel { background: none; box-shadow: none; }
 :root[data-system="ios"] .touch-words .w.touch-marked,
 :root[data-system="ios"] .touch-words .g.touch-marked {
   position: relative;
   background: var(--mark);
 }
+:root[data-system="ios"] .touch-words.touch-plain .w.touch-marked,
+:root[data-system="ios"] .touch-words.touch-plain .g.touch-marked { background: var(--group-solid); }
 /* Its ends rounded and reaching halfway into the space beside them, in
    front of the group's ground: a mark of its own, not a cut out of it. */
 :root[data-system="ios"] .touch-words .touch-marked.touch-first {
@@ -2129,59 +2432,166 @@ body.drop-target::after {
   border-top-right-radius: 3px;
   border-bottom-right-radius: 3px;
 }
-:root[data-system="ios"] .window-actions #new-card svg { width: 23px; height: 23px; }
-.card-layer .card-wand + .card-wand { margin-left: 2px; }
+/* Where nothing is looked up (an example sentence), what was marked is
+   part of what is lit and drawn as it is: an end of its own only where the
+   lit stretch ends too, so the whole stretch is one grey with round ends
+   (author 2026-11-18). Where nothing is lit, its own ends stay. */
+:root[data-system="ios"] .touch-words.touch-plain .glance-lit.touch-marked.touch-first:not(.glance-start) {
+  padding-left: 0;
+  margin-left: 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+:root[data-system="ios"] .touch-words.touch-plain .glance-lit.touch-marked.touch-last:not(.glance-end) {
+  padding-right: 0;
+  margin-right: 0;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
 :root:not([data-system="ios"]) #new-card { display: none; }
 :root[data-system="ios"] #pin,
 :root[data-system="ios"] #close { display: none; }
-/* The window's buttons as a phone has them: a bar along the bottom edge,
-   under the thumb, the same five across its width. The first line keeps
-   only what the sheet under it is. */
+/* On a phone the areas' bar along the bottom edge, under the thumb
+   (phone-areas.js): the page ends above it (author 2026-11-18). The
+   first line keeps the chevrons through the kept translations. */
 :root[data-system="ios"] #app {
   box-sizing: border-box;
-  /* The bar, and room for the row a mark lays over it (selection.js): a
-     word marked in the last line can still come up above it. */
-  padding-bottom: calc(39px + 44px / var(--zoom));
+  padding-bottom: var(--areas);
   overflow-x: hidden;
   overflow-y: auto;
   /* Its end is the end: a drag past it does not move the page behind. */
   overscroll-behavior: none;
 }
+/* Room for the row a mark lays over the bar (selection.js) only while it
+   stands: a word marked in the last line can still come up above it. */
+:root[data-system="ios"].touch-marking:has(.touch-pick:not([hidden])) #app { padding-bottom: calc(var(--areas) + 124px / var(--zoom)); }
 /* With nothing left in it to press, the first line is a heading like the
    others and goes up with the page. */
 :root[data-system="ios"] .sheet { flex: 0 0 auto; overflow: visible; }
-:root[data-system="ios"] .window-actions {
+:root[data-system="ios"] .window-actions { gap: 0; margin-right: -10px; }
+:root[data-system="ios"] .window-actions .icon { width: 40px; height: 32px; }
+/* The row reaches 10px past the fields for the symbols' own padding; the
+   question mark's circle ends where the fields end. */
+:root[data-system="ios"] .window-help { margin-right: 10px; }
+:root[data-system="ios"] .window-help .learn-review-help-card { right: 7px; top: calc(100% - 1px); }
+
+/* The areas' bar: the three areas' symbols, the plus beside the
+   translation's and the card's button beside the vocabulary's, each pair
+   an island (author 2026-11-25). The area shown in the app's colour on its
+   raised island; the actions never marked. It
+   stays over every sheet, a card's too: the sheets end above it. */
+/* The islands 3 px under the bar's top; under them what the home bar
+   leaves free, less 12.6 px it shares with them (20 pt over the screen's
+   foot on a phone with a home bar), and 6 px where there is none. */
+:root[data-system="ios"] { --areas: calc(49px + max(6px, env(safe-area-inset-bottom, 0px) / var(--zoom) - 12.6px)); }
+.phone-areas { display: none; }
+:root[data-system="ios"] .phone-areas {
   position: fixed;
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 10;
-  margin: 0;
-  gap: 0;
-  justify-content: space-around;
-  padding: 1px 8px 0;
+  z-index: 30;
+  zoom: var(--zoom);
+  height: var(--areas);
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-start;
+  padding: 3px 12px 0;
   background: var(--ground);
-  border-top: 1px solid transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
-:root[data-system="ios"] #app.more-below .window-actions { border-top-color: var(--line); }
-:root[data-system="ios"] #app.more-above::before {
-  content: "";
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 10;
-  height: 1px;
-  background: var(--line);
+/* Every bar at a foot — the areas' bar, a card's ways out, the reviews'
+   answers — has its line exactly while the page goes on under it, worked
+   out from what stands above it on the screen (footBarLines): a sheet
+   with ways out at its foot has its line above them, none between them
+   and the bar (author 2026-11-25, 2026-12-03). */
+.foot-bar { border-top: 1px solid transparent; }
+.foot-bar.bar-line { border-top-color: var(--line); }
+:root[data-system="ios"].keyboard .phone-areas { display: none; }
+.phone-area-tabs {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 46px;
 }
+/* Islands (author 2026-11-25, the workshop's third design): the
+   translation and its plus one island, every other area one of its own
+   (four since 2026-12-03). Only the island of the area shown is raised,
+   white on the ground; the others stand bare on it. */
+.phone-area-tabs > .phone-area,
+.phone-area-pair {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  border-radius: 23px;
+}
+/* An island with a plus holds its area's symbol and the plus 8 px apart,
+   the room it grows by on either side of the two. */
+.phone-area-pair { flex: 1 1 auto; gap: 8px; padding: 0 6px; }
+/* Four areas and two pluses fit the narrowest iPhone (375 pt): an area
+   alone at least as wide as the bar is tall; what the screen has to spare
+   goes to the islands, alike, and 4 px stay between them. */
+.phone-area-tabs > .phone-area { flex: 1 1 46px; }
+.phone-area-pair:has(.phone-area[aria-selected="true"]),
+.phone-area-tabs > .phone-area[aria-selected="true"] {
+  background: var(--field);
+  box-shadow: inset 0 0 0 0.5px var(--line);
+}
+.phone-area-tabs .phone-area,
+.phone-area-tabs .phone-area-action {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--ink-soft);
+  -webkit-tap-highlight-color: transparent;
+}
+.phone-area-pair .phone-area { width: 40px; height: 40px; border-radius: 20px; }
+.phone-area-tabs > .phone-area { height: 100%; }
+.phone-area-pair .phone-area-action { width: 30px; height: 34px; border-radius: 15px; }
+.phone-area-tabs svg { width: 22px; height: 22px; stroke-width: 1.6; }
+/* The two cards fill less of their square than the rows and the gear do:
+   a size larger, the line as strong as theirs (author 2026-11-25). */
+.phone-area-tabs .phone-area[data-area="vocabulary"] svg { width: 25px; height: 25px; stroke-width: 1.41; }
+/* The bulb as tall as the gear and the cards look, its line as strong. */
+.phone-area-tabs .phone-area[data-area="learning"] svg { width: 25px; height: 25px; stroke-width: 1.41; }
+/* The action's plus a little smaller than the areas' symbols: a thing done
+   beside a place gone to. */
+.phone-area-tabs .phone-area-action svg { width: 17px; height: 17px; stroke-width: 1.9; }
+.phone-area-tabs .phone-area[aria-selected="true"] { color: var(--brand); }
+.phone-area-pair:has(.phone-area[aria-selected="true"]) .phone-area-action { color: var(--ink); }
+.phone-area-tabs .phone-area-action:active { opacity: 0.5; }
+/* A tab pressed takes no pressed ground of its own (`button:active`): for a
+   moment it stood narrower than the island lit after it. */
+.phone-area-tabs .phone-area:active:not(:disabled) { background: none; }
+.phone-area-tabs > .phone-area[aria-selected="true"]:active:not(:disabled) { background: var(--field); }
+/* Cards ready: the flag on learning's mountain in the accent, the rest of
+   it as the other symbols (author 2026-12-03). */
+.phone-area.due .learn-flag { color: var(--brand); }
+
+/* The vocabulary's and the settings' areas end above the bar; laid over
+   a card, the vocabulary covers it as the card does. */
+:root[data-system="ios"] [data-area-sheet] { z-index: 16; bottom: var(--areas); }
+:root[data-system="ios"] [data-area-sheet][hidden] { display: none; }
+:root[data-system="ios"] .learn-sheet.learn-sheet-over { z-index: 20; }
+/* Every other sheet ends above the bar as well: it is always there. */
+:root[data-system="ios"] .settings-sheet { bottom: var(--areas); }
+:root[data-system="ios"].keyboard .settings-sheet { bottom: calc(var(--keyboard) / var(--zoom)); }
+:root[data-system="ios"] .settings-sheet[hidden] { display: none; }
+:root[data-system="ios"].keyboard [data-area-sheet] { bottom: calc(var(--keyboard) / var(--zoom)); }
+/* The line under the title line, only while the page lies under it. */
+:root[data-system="ios"] .topline { border-bottom: 1px solid transparent; }
+:root[data-system="ios"] #app.more-above .topline { border-bottom-color: var(--line); }
 :root[data-system="ios"] .icon { width: 28px; height: 28px; }
-:root[data-system="ios"] .window-actions .icon { width: 48px; height: 37px; }
-:root[data-system="ios"] .window-actions .icon svg { width: 20px; height: 20px; }
-/* One stroke across the bar: the card drawn larger draws it thinner, so
-   that it comes out as the others' (1.9 of 16 at 20 px), and the gear's
-   ring, drawn heavier on a computer, is drawn as the rest here. */
-:root[data-system="ios"] .window-actions #new-card svg { stroke-width: 1.65; }
-:root[data-system="ios"] .window-actions #open-settings circle { stroke-width: 1.9; }
+:root[data-system="ios"] .window-actions .icon svg { width: 18px; height: 18px; }
 :root[data-system="ios"] .icon svg { width: 16px; height: 16px; }
 :root[data-system="ios"] .actions,
 :root[data-system="ios"] .row .row-actions { opacity: 1; }
@@ -2194,13 +2604,15 @@ body.drop-target::after {
 :root[data-system="ios"] .frame:has(> .actions) > .box.writing,
 :root[data-system="ios"] .frame:has(> .actions):not(:has(> .actions > :nth-child(2))) > .box.writing { padding-right: 0; }
 /* A text being written stands exactly where it stands once it is read:
-   the box's own type, its padding, and the room its two buttons will take. */
+   the box's own type, its padding, and the room of its one button, as the
+   copy button alone takes while it is read. */
 :root[data-system="ios"] .box.writing textarea { min-height: calc(1.45em + 21.2px); padding-top: 10.6px; padding-bottom: 10.6px; }
 :root[data-system="ios"] .actions { top: 7px; right: 6px; }
 :root[data-system="ios"] .frame:has(> .actions) > .box:not(.writing) { padding-right: 76px; }
 :root[data-system="ios"] .frame:has(> .actions):not(:has(> .actions > :nth-child(2))) > .box:not(.writing) { padding-right: 42px; }
-:root[data-system="ios"] .frame:has(> .actions) > .box.writing > textarea,
-:root[data-system="ios"] .frame:has(> .actions):not(:has(> .actions > :nth-child(2))) > .box.writing > textarea { padding-right: 76px; }
+:root[data-system="ios"] .frame:has(> .actions) > .box.writing > textarea { padding-right: 76px; }
+:root[data-system="ios"] .frame:has(> .actions):not(:has(> .actions > :nth-child(2))) > .box.writing > textarea { padding-right: 42px; }
+:root[data-system="ios"] .frame.room-for-more:has(> .actions):not(:has(> .actions > :nth-child(2))) > .box.writing > textarea { padding-right: 76px; }
 /* A row's buttons on a line of their own under what it says: beside it they
    would take a third of the width from the words. */
 :root[data-system="ios"] .row-head { padding-right: 0; }
@@ -2225,6 +2637,95 @@ body.drop-target::after {
   margin-top: 0;
   gap: 6px;
 }
+/* A verb's, a term's or the picked word's row: its card and the three
+   dots on its first line, spaced as a dictionary entry's two buttons, the
+   rest behind the dots (`phoneRowActions`). */
+/* The first line's words stand at one height beside the buttons whether
+   the line wraps or not: centred in the buttons' 28 px a single line stood
+   4.6 px lower than a wrapped one, and a word being looked up — always one
+   line — jumped up when its answer wrapped (author 2026-12-09). Laid from
+   the top, the first line's middle on the buttons' middle. */
+:root[data-system="ios"] .row.with-menu .row-head {
+  min-height: 0;
+  align-content: flex-start;
+  padding-top: calc((28px - 1.45em) / 2);
+  padding-right: calc(var(--actions, 0px) * 1.25 + 12px);
+}
+/* The line at the edge starts as far into the words as it ends before
+   them: moved down by the room the first line has above it, or it stood
+   4.6 px further over the words than under them (author 2026-12-09). */
+:root[data-system="ios"] .row.with-menu::before { top: calc(8px + (28px - 1.45em) / 2); }
+:root[data-system="ios"] .row.with-menu .row-actions {
+  position: absolute;
+  top: 7px;
+  right: 6px;
+  height: 28px;
+  margin-top: 0;
+  gap: 6px;
+}
+/* The dots stay last, a pressed button before them. */
+:root[data-system="ios"] .row.with-menu .row-actions .row-menu-button { order: 2; }
+/* While its menu is shown the dots stand in the app's colour, as a
+   question mark does while its card is. */
+:root[data-system="ios"] .row-menu-button[aria-expanded="true"] { color: var(--brand); background: var(--group-solid); }
+
+/* The menu behind the dots (elements.js), drawn as the phone's own menus
+   are (author 2026-12-09, the second of three drafts): rounder than a
+   question mark's card, a soft wide shadow with a hairline round it, no
+   lines between the entries but room, the one pressed on a rounded
+   ground. The ground is a question mark's card's, and it comes in as that
+   card does, from just above or below. The word it belongs to greyed at
+   its top, each entry's symbol before its word. */
+.row-menu {
+  position: fixed;
+  z-index: 41;
+  min-width: 200px;
+  max-width: min(270px, calc(100vw - 16px));
+  overflow: hidden;
+  padding: 6px;
+  background: var(--tip);
+  border-radius: 16px;
+  box-shadow: 0 0 0 0.5px var(--tip-line), 0 8px 28px rgba(0, 0, 0, 0.14);
+  color: var(--ink);
+  --help-from: translateY(-4px);
+  animation: help-card-in 0.14s;
+}
+.row-menu.upward { --help-from: translateY(4px); }
+/* Drawn again under an answer arriving: standing, not coming in. */
+.row-menu.again { animation: none; }
+:root[data-system="ios"] .row-menu { zoom: var(--zoom); }
+@media (prefers-reduced-motion: reduce) { .row-menu { animation: none; } }
+.row-menu-title {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--ink-soft);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.row-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+}
+/* The symbols in their grey, as a word's buttons have them. */
+.row-menu-item svg { flex: none; width: 17px; height: 17px; color: var(--ink-soft); }
+.row-menu-item:active:not(:disabled) { background: var(--group-solid); }
+.row-menu-item:disabled { color: var(--ink-faint); opacity: 1; }
+.row-menu-item:disabled svg { color: var(--ink-faint); }
+
 /* The fields of the settings a little larger than their labels; the
    system does not zoom into a field (index.html), whatever its size. */
 :root[data-system="ios"] .settings input,
@@ -2247,6 +2748,9 @@ body.drop-target::after {
 :root[data-system="ios"] .settings-layout.on-list .settings,
 :root[data-system="ios"] .settings-layout:not(.on-list) .settings-nav { display: none; }
 :root[data-system="ios"] .settings { overflow: visible; padding: 16px; }
+/* A large title's words sit lower in its line: under a sheet's top line it
+   takes less room above it, to stand as far below as any page's start. */
+:root[data-system="ios"] .sheet-frame > .sheet-top:not([hidden]) + .settings-window .settings-layout > .settings { padding-top: 10px; }
 :root[data-system="ios"] .settings-nav {
   width: auto;
   gap: 0;
@@ -2282,66 +2786,98 @@ body.drop-target::after {
 :root[data-system="ios"] .settings-nav .settings-entry svg:last-child { width: 13px; height: 13px; color: var(--ink-faint); }
 /* The system's own dark flash on a tap is not the list's: the row lights
    up as the system's settings do instead. */
-:root[data-system="ios"] .settings-nav .settings-entry,
-.settings-sheet-bar button { -webkit-tap-highlight-color: transparent; }
+:root[data-system="ios"] .settings-nav .settings-entry { -webkit-tap-highlight-color: transparent; }
+/* No button takes the system's grey box on a tap, which is drawn over the
+   whole button, square and past a joined row's edges (author 2026-11-18):
+   its own pressed ground (`button:active`) answers the finger instead. */
+:root[data-system="ios"] button { -webkit-tap-highlight-color: transparent; }
 :root[data-system="ios"] .settings-nav .settings-entry:active { background: var(--lift-strong); }
 :root[data-system="ios"] .settings .group { font-size: 26px; margin: 0 0 6px; }
+:root[data-system="ios"] .settings .group.within { font-size: 17px; margin: 26px 0 6px; }
+.settings-list-title { margin: 10px 16px 0; font-size: 26px; font-weight: 650; color: var(--ink); }
+.settings-layout:not(.on-list) .settings-list-title { display: none; }
+.learn-list-title { margin: 10px 4px 16px; }
+/* Learning's name with its question mark at the line's end. */
+.learn-heading-row.learn-title-row { margin: 10px 0 16px 4px; }
+.learn-title-row .learn-list-title { margin: 0; flex: 1; }
+/* An area's list has no way back above it, and no top line. */
+.sheet-frame { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+:root[data-system] .sheet-frame > .sheet-top[hidden] { display: none; }
+.sheet-frame > .sheet-top { padding: 12px 16px 10px; }
+:root[data-system="ios"] .settings-list-title + .settings-nav { margin-top: 12px; }
 /* A list under its name on a phone, the width of the box: beside it there
    is room only for a few words of what it says. A switch stays beside. */
 :root[data-system="ios"] .field.beside:has(> select) { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
 :root[data-system="ios"] .settings .field.beside > select { width: 100%; max-width: none; }
 :root[data-system="ios"] .field.beside:has(> select) > .hint { margin-top: 0; }
-.settings-sheet-bar {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 16px;
-  font-weight: 600;
-  border-bottom: 1px solid transparent;
-}
-/* A hairline under the bar only while the page under it has been scrolled
-   (app.js), as at the top of the reading. */
-.settings-sheet.scrolled > .settings-sheet-bar { border-bottom-color: var(--line); }
-.settings-sheet-bar button { color: var(--brand); border: 0; background: transparent; box-shadow: none; font-weight: 600; padding: 6px 0 6px 14px; }
-.settings-sheet-bar button.closes { color: var(--vmark2); }
-.settings-sheet-bar .settings-back { display: inline-flex; align-items: center; gap: 2px; padding-left: 0; font-weight: 400; }
-.settings-sheet-bar .settings-back[hidden], .settings-sheet-bar span[hidden] { display: none; }
-.settings-sheet-bar .settings-back svg { width: 18px; height: 18px; margin-left: -4px; }
+/* A sheet's way back (.way-back), the first thing on its page where there
+   is no line at the top (author 2026-11-18). */
+.sheet-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; }
+.phone-sheet-body > .sheet-top { margin: 8px 0 0; }
+.phone-sheet-title { margin: 14px 0 10px; font-size: 22px; font-weight: 650; line-height: 1.25; }
 .settings-sheet .settings-window { flex: 1; height: auto; }
+/* A step back swept with a finger (edge-swipe.js): the page it leads to
+   lies beneath, the page leaving casts a light shadow over it. */
+.edge-underlay { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; background: var(--ground); }
+.edge-moving { box-shadow: -6px 0 18px rgba(0, 0, 0, 0.14); }
+/* A page moved within its sheet lies over the page drawn beneath; a whole
+   sheet keeps its own place on the screen. */
+.edge-moving:not(.settings-sheet) { position: relative; z-index: 1; background: var(--ground); }
 
 /* A card lies under the settings it opens: both are sheets over the
-   reading, the later one on top. Its wand stands before the way out. */
+   reading, the later one on top. */
 .card-layer { z-index: 19; }
-.card-layer .card-window { flex: 1; height: auto; padding-top: 14px; overflow-x: hidden; overscroll-behavior: none; }
-.card-layer .card-wand { margin-left: auto; display: flex; }
-.card-layer .card-wand .icon { width: 34px; height: 30px; padding: 0; color: var(--ink-soft); }
-.card-layer .card-wand .icon svg { width: 18px; height: 18px; }
-.card-layer .card-box { font-size: 14px; }
+.card-layer .card-window { flex: 1; height: auto; padding-top: 12px; overflow-x: hidden; overscroll-behavior: none; }
+.card-layer .card-top-action { margin-left: auto; display: flex; }
+.card-layer .card-top-action .card-paste { margin: 0 -8px 0 0; }
+/* The ways a card leaves stay at the sheet's foot, always to be found
+   (author 2026-11-18). */
+.card-layer .card-window { display: flex; flex-direction: column; padding-bottom: 0; }
+.card-layer .card-host,
+.card-layer .card-sheet { flex: 1 0 auto; display: flex; flex-direction: column; }
+.card-layer > .card-actions {
+  flex: none;
+  overflow: visible;
+  margin: 0;
+  padding: 10px 12px 12px;
+  background: var(--ground);
+}
+.card-layer:has(.card-sheet.creating) > .card-actions { display: none; }
+/* Under the part that scrolls (learn-page.js), as a card's ways out. */
+.learn-sheet > .learn-review-bar { position: static; flex: none; margin: 0; }
+/* A field brought into sight over the keyboard stops short of the line
+   on top and the ways out at the foot, which both lie over the page. */
+.card-layer .card-window { scroll-padding: 56px 0 12px; }
+.card-layer .card-box, .card-layer .card-aside { font-size: 14px; }
 
 /* Nothing in the settings is wider than the phone. */
 .settings-sheet .settings-window { overflow-x: hidden; overflow-y: auto; overscroll-behavior: none; }
 
-/* The row that looks up what a finger marked (selection.js): laid on the
-   bar along the bottom edge (its place set there) as more of the bar — its
-   ground, a hairline over and under it — what is marked at the left, the lookup at
-   the right in the colour of the sheets' "Fertig". */
+/* The card that looks up what a finger marked (selection.js), floating over
+   the bar along the bottom edge (its place set there) by 10 px, as wide as
+   the screen less 10 px a side, rounded, with a soft shadow (author
+   2026-11-30, the workshop's third design). What is marked on its first
+   line, its first letter under the page's text, the copy symbol beside it
+   where the panels have theirs, as grey and as large (16 px enlarged by the
+   page's factor, the card lying outside it); under them the lookup over
+   the whole width, filled with the accent, its symbol before its word.
+   Behind the card the page fades into its ground, so nothing shows beside
+   it. */
 .touch-pick {
   position: fixed;
-  left: 0;
-  right: 0;
+  left: 10px;
+  right: 10px;
   bottom: 0;
-  z-index: 11;
-  height: 44px;
-  padding: 0 18px 0 26px;
+  z-index: 18;
+  translate: 0 -10px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  column-gap: 6px;
+  padding: 4px 8px 8px 15px;
   border: 0;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  background: var(--ground);
+  border-radius: 20px;
+  background: transparent;
   box-shadow: none;
   color: var(--ink);
   font: inherit;
@@ -2350,56 +2886,167 @@ body.drop-target::after {
   text-align: left;
   -webkit-tap-highlight-color: transparent;
 }
+/* The frame every card at the foot shares — the lookup's and the notes
+   (.foot-note, author 2026-12-01): the card drawn behind what it holds,
+   on a field's ground with a soft shadow, and over the phone's bar the
+   page fading into its ground behind it, so nothing shows beside it. */
+.touch-pick::before,
+.touch-pick::after,
+.foot-note::after,
+body > .foot-note::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+.touch-pick::before,
+body > .foot-note::before {
+  inset: -26px -10px -11px;
+  background: linear-gradient(to bottom, transparent, var(--ground) 26px);
+}
+.touch-pick::after,
+.foot-note::after {
+  inset: 0;
+  border-radius: inherit;
+  background: var(--field);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.13), 0 0 0 0.5px var(--line);
+}
 .touch-pick[hidden] { display: none; }
+/* While a finger sweeps, it reaches the words under the card (selection.js). */
+.touch-pick.sweeping { pointer-events: none; }
+/* …and over the card the card all but clears, the words under it seen. */
+.touch-pick { transition: opacity 0.12s; }
+.touch-pick.sweeping.see-through { opacity: 0.12; }
+/* Over the vocabulary's sheet, which lies over the bar. */
+.touch-pick.in-sheet { z-index: 21; }
+/* Above the areas' bar. */
+:root[data-system="ios"] .touch-pick { z-index: 31; }
 .touch-pick-text {
   flex: 1;
   min-width: 0;
+  height: 46px;
+  line-height: 46px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-.touch-pick-action {
-  flex: 0 0 auto;
-  color: var(--brand);
-}
-.touch-pick:active:not(:disabled) { background: var(--ground); border: 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-.touch-pick:active .touch-pick-action { opacity: 0.5; }
-/* Between row and bar the row's own line, none of the bar's beside it. */
-:root[data-system="ios"].touch-marking #app.more-below .window-actions,
-:root[data-system="ios"].touch-marking #app .window-actions { border-top-color: transparent; }
-/* A field grows with what is written in it; a finger has no corner to drag. */
-.card-layer .card-box { resize: none; }
-/* What came of a card that has left its sheet: over the bar, in the
-   middle, in the app's one colour so it is not read past. */
-.phone-note {
-  position: fixed;
-  left: 50%;
-  bottom: 78px;
-  transform: translateX(-50%);
-  z-index: 25;
-  max-width: calc(100% - 48px);
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  padding: 13px 22px 13px 18px;
-  border-radius: 26px;
-  background: var(--brand);
-  color: var(--ground);
   font-size: 16px;
   font-weight: 600;
-  white-space: nowrap;
-  box-shadow: 0 3px 14px var(--lift-strong);
-  animation: phone-note 4.5s ease both;
 }
-.phone-note svg { width: 20px; height: 20px; flex: 0 0 auto; }
-@keyframes phone-note {
-  0% { opacity: 0; transform: translate(-50%, 8px); }
-  5%, 90% { opacity: 1; transform: translate(-50%, 0); }
-  100% { opacity: 0; transform: translate(-50%, 0); }
+/* The way on over the card's whole width, as far from its left edge as
+   from its right: the lookup's filled with the accent, a note's way back
+   an ordinary button (author 2026-12-01). */
+.touch-pick-action,
+.foot-note .row-button {
+  flex: 0 0 calc(100% + 7px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 50px;
+  min-height: 0;
+  margin-left: -7px;
+  padding: 0 16px;
+  border-radius: 13px;
+  font-size: 16px;
+  font-weight: 600;
 }
-/* Takes the caret for the moment between a press and the field it is for. */
-#keyboard-hold { position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; font-size: 16px; }
-
+.touch-pick-action {
+  background: var(--brand);
+  color: var(--ground);
+  transition: opacity 0.12s ease;
+}
+/* The symbol a little heavier than in a reading, beside the button's bold
+   word, as the areas' bar's are. */
+.touch-pick-action svg,
+.foot-note .row-button svg { flex: none; width: 17px; height: 17px; stroke-width: 1.6; }
+/* Its middle where the panels' copy symbols have theirs, 37 px from the
+   screen's right edge. */
+.touch-pick-copy {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 46px;
+  margin-right: -3px;
+  color: var(--ink-faint);
+}
+.touch-pick-copy svg { width: calc(16px * var(--zoom, 1)); height: calc(16px * var(--zoom, 1)); }
+.touch-pick-copy[hidden] { display: none; }
+.touch-pick:active:not(:disabled) { background: transparent; border: 0; }
+.touch-pick:active:not(:has(.touch-pick-copy:active)) .touch-pick-action { opacity: 0.6; }
+.touch-pick .touch-pick-copy:active { opacity: 0.5; }
+/* Between row and bar the row's own line, none of the bar's beside it. */
+:root.touch-marking:has(.touch-pick:not([hidden])) .phone-areas.bar-line,
+:root:has(body > .foot-note) .phone-areas.bar-line { border-top-color: transparent; }
+/* A field grows with what is written in it; a finger has no corner to drag. */
+.card-layer .card-box, .card-layer .card-aside { resize: none; }
+/* A note that comes and goes at the foot (`footNote`, elements.js) — a
+   card filed, a word taken off, and any to come — in the frame of the
+   card that looks up what a finger marked (author 2026-12-01): what it
+   says on its first line, a way back as an ordinary button over its whole
+   width under it. On a phone it lies in the page itself, over the bar by
+   10 px, as wide as the screen less 10 px a side, above everything. */
+.foot-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 9px;
+  padding: 13px 15px;
+  border-radius: 20px;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+  transition: opacity 200ms ease-out;
+}
+.foot-note:has(.row-button) { padding: 4px 8px 8px 15px; }
+.foot-note > svg { width: 20px; height: 20px; flex: 0 0 auto; color: var(--brand); }
+/* What it says: whole, on a second or third line where it is long (a
+   deck's name with its parents), cut short only past the third. */
+.foot-note > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+.foot-note:has(.row-button) > span { padding: 11px 0; }
+.foot-note.going { opacity: 0; pointer-events: none; }
+body > .foot-note {
+  position: fixed;
+  left: 10px;
+  right: 10px;
+  bottom: calc(var(--areas) * var(--zoom) + 10px);
+  z-index: 31;
+  margin: 0;
+}
+/* On a computer, under the card's ways out, a card filed (card-view.js):
+   the note in the card's own flow, its frame drawn behind it. */
+.card-status > .foot-note { position: relative; z-index: 0; margin-top: 2px; }
+/* On a computer a note at the foot lies on the ground of the card's own
+   notices (.card-notice-line), so it is seen at a glance beside the
+   window's fields. */
+:root:not([data-system="ios"]) .foot-note::after {
+  background: linear-gradient(var(--brand-faint), var(--brand-faint)), var(--ground);
+}
+:root:not([data-system="ios"]) .foot-note {
+  border-radius: 14px;
+  font-size: 14px;
+}
+:root:not([data-system="ios"]) .foot-note:not(:has(.row-button)) { padding: 11px 14px; }
+:root:not([data-system="ios"]) .foot-note .row-button { height: 38px; border-radius: 10px; font-size: 14px; }
+:root:not([data-system="ios"]) .foot-note:has(.row-button) > span { padding: 8px 0; }
+/* One that passes by itself (`sayAtFoot`). */
+.foot-note.passing { animation: foot-note 4.5s ease both; }
+@keyframes foot-note {
+  0% { opacity: 0; transform: translateY(8px); }
+  5%, 90% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(0); }
+}
 /* ---- a note without the reading window ---- */
 
 .note-body { overflow: hidden; }
@@ -2420,8 +3067,10 @@ body.drop-target::after {
 .phone-sheet-body { flex: 1; overflow-y: auto; padding: 4px 16px 24px; }
 .phone-welcome { display: flex; flex-direction: column; gap: 12px; font-size: 13px; line-height: 1.5; }
 .phone-welcome h1, .phone-consent h1 { margin: 8px 0 0; font-size: 20px; font-weight: 600; }
-.phone-welcome .label { margin: 6px 0 0; }
+.phone-welcome > .label { margin: 6px 0 0; }
 .inline-icon { display: inline-flex; vertical-align: -3px; color: var(--brand); }
+/* The bar's plus, wherever a sentence names it, in the ink it has there. */
+.inline-icon.in-bar { color: var(--ink); }
 .inline-icon svg { width: 17px; height: 17px; }
 .phone-consent { display: flex; flex-direction: column; gap: 12px; font-size: 14px; line-height: 1.5; }
 .phone-consent p { margin: 0; }
@@ -2434,3 +3083,1349 @@ body.drop-target::after {
    rows of two (author 2026-11-06): four across left a word a quarter of the
    phone's width. */
 .text-sources { margin-top: 8px; display: grid; grid-template-columns: 1fr 1fr; }
+.learn-heading.text-sources-title { margin: 20px 4px 8px; }
+.text-sources-title + .text-sources { margin-top: 0; }
+
+/* ---- a card's parts (card-form.js) ---- */
+
+.card-form { display: flex; flex-direction: column; gap: 14px; }
+.card-form .card-field { gap: 4px; }
+/* A heading as tall as a reading's (`.label`), its buttons hung over the
+   line rather than making it taller (author 2026-11-22). */
+.card-form .card-field-head { height: 16px; min-height: 16px; padding: 0 2px; }
+.card-form .card-field-head > .icon,
+.card-form .card-field-head > .card-third-name { margin-top: -6px; margin-bottom: -6px; }
+/* Several meanings, several examples: fields one under the other, closer
+   than two parts of the card are. */
+.card-list { display: flex; flex-direction: column; gap: 4px; }
+.card-list:empty { display: none; }
+/* A sentence and its translation belong together: one box of two lines,
+   the translation in the softer ink. */
+.card-example, .card-context { display: flex; flex-direction: column; }
+.card-context { gap: 0; }
+.card-sentence { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.card-translation {
+  margin-top: -1px;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  color: var(--ink-soft);
+  font-style: italic;
+}
+.card-box::placeholder, .card-aside::placeholder { color: var(--ink-faint); font-style: normal; }
+.card-sentence:focus, .card-translation:focus { position: relative; z-index: 1; }
+/* A field of a card grows with its text; nothing to drag. */
+.card-form .card-box, .card-form .card-aside { resize: none; }
+/* A meaning or an example with its cross beside it: the cross faint until
+   the pointer or the caret is on the item, and none where the one meaning
+   left cannot go. */
+/* The cross stands inside the field's top right corner, as a row's buttons
+   stand inside a reading's panel, so every field is the card's whole width. */
+.card-item { position: relative; display: flex; flex-direction: column; }
+.card-item > .card-box, .card-item .card-sentence { padding-right: 30px; }
+.card-item > .card-remove {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.card-item:hover > .card-remove, .card-item:focus-within > .card-remove { opacity: 1; }
+/* A field's arrow, while the caret is in it, in its top right corner
+   (card-form.js places it); its text keeps clear of it. */
+.card-noted, .card-example { position: relative; }
+.card-form .card-go { position: absolute; z-index: 2; }
+.card-form .card-go[hidden] { display: none; }
+.card-form .card-box.card-going { padding-right: 34px; }
+.card-item .card-sentence.card-going { padding-right: 62px; }
+.card-list > .card-item:only-child > .card-remove:where(.card-field:not(.card-examples):not(.card-third) *) { display: none; }
+/* A part with nothing in it is its heading and its plus. */
+.card-field.empty > .card-box, .card-field.empty > .hint, .card-field.empty > .card-item { display: none; }
+.card-field:not(.empty) > .card-field-head > .card-add[data-icon="add"]:where(.card-notes *, .card-context *) { display: none; }
+/* A field waiting for the model's suggestion. */
+.card-box.suggesting::placeholder, .card-aside.suggesting::placeholder { font-style: italic; }
+/* The parts an improving card will most likely gain, waiting in their
+   places as faint lines the height of a field. */
+.card-waiting {
+  height: 34px;
+  border-radius: 9px;
+  background: var(--line);
+  opacity: 0.5;
+  animation: card-waiting 1.4s ease-in-out infinite;
+}
+.card-waiting-pair { height: 56px; }
+.card-waiting + .card-waiting { margin-top: 0; }
+@keyframes card-waiting { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .card-waiting { animation: none; } }
+
+/* The plus stands beside the other buttons of its heading. */
+.card-field-head .card-add { margin-left: auto; margin-right: -4px; }
+/* The swap stands left of the plus, only while it has two to swap. */
+.card-field-head .card-swap { margin-left: auto; }
+.card-field-head .card-swap[hidden] { display: none; }
+.card-field-head .card-swap:not([hidden]) + .card-add { margin-left: 0; }
+.card-field-head .card-add:last-child { margin-right: 0; }
+.card-field-head .card-add + [data-icon="copy"] { margin-left: 0; }
+/* The longer explanation beside the notes' plus, at the heading's end. */
+.card-field-head .card-explain { margin-left: auto; }
+/* Gone once asked, until the notes are cleared (card-form.js): a symbol
+   button's own display would otherwise keep it drawn. */
+.card-field-head .card-explain[hidden] { display: none; }
+.card-field-head .card-explain:not([hidden]) + .card-add { margin-left: 0; }
+
+/* ---- the vocabulary window ---- */
+
+/* The home on a computer (learn-window.js): its three buttons along the
+   top, the vocabulary or the first steps scrolling under them, the bar's
+   hairline only while something lies behind it. */
+.home-window { position: fixed; inset: 0; display: flex; flex-direction: column; }
+/* The three buttons stand still over the page scrolling under them
+   (author 2026-11-25). */
+.home-bar {
+  flex: 0 0 auto;
+  padding: 12px 12px 10px;
+  border-bottom: 1px solid transparent;
+}
+.home-bar.more-above { border-bottom-color: var(--line); }
+/* The card is flatter than the translation's lines and the gear: a little
+   larger beside them, so the three read as one size (author 2026-11-25). */
+.home-bar .row-button[data-icon="card"] svg { transform: scale(1.2); }
+.home-window > .learn-window,
+.home-window > .welcome-window { flex: 1; height: auto; min-height: 0; }
+.home-window > .learn-window { padding-top: 4px; }
+.home-window > [hidden] { display: none; }
+
+/* One column, as narrow as a phone's page and laid out for it: a list of
+   words, or one word in its place. */
+.learn-window {
+  display: block;
+  height: 100%;
+  overflow-y: auto;
+  padding: 12px 12px 12px;
+}
+/* The vocabulary on a phone (learn-sheet.js): a sheet under the card and
+   the settings it opens, the page scrolling under its bar. */
+.learn-sheet { z-index: 16; }
+.learn-sheet.learn-sheet-over { z-index: 20; }
+.learn-sheet .learn-window { flex: 1; height: auto; min-height: 0; overflow-x: hidden; overscroll-behavior: none; }
+
+/* What is pressed and is no button: the way back (elements.js), on every
+   page and sheet alike — a word of text after its symbol, on a rounded
+   ground under the pointer. Weighted past the buttons' own grounds. */
+button.way-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: -8px;
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  background: none;
+  border: 0;
+  border-radius: 7px;
+  box-shadow: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (hover: hover) {
+  button.way-back:hover:not(:disabled) { background: var(--lift-row); color: var(--ink); }
+}
+button.way-back:active:not(:disabled) { background: var(--lift-strong); }
+button.way-back:disabled { opacity: 0.45; cursor: default; background: none; color: var(--ink-soft); }
+.way-back svg { width: 14px; height: 14px; }
+
+/* The languages: a row of choices joined into one, the chosen one marked
+   by the app's colour along its foot — the settings' row of languages,
+   flush with the table under it. */
+.learn-segments .learn-segment {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 28px;
+  margin-left: -1px;
+  border-radius: 0;
+  color: var(--ink-soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  padding: 0 10px;
+}
+.learn-languages { margin-bottom: 8px; }
+.learn-languages .learn-segment { min-width: 96px; font-weight: 600; }
+
+/* A language's words by how well they sit, above its list (growth-view.js):
+   one bar in the colours of the list's own bars, the new in their empty
+   grey; tapped, the same parts stacked over time (author 2026-12-02). A
+   number stands only in a part wide enough for it. */
+/* The bar as tall as the search field under it (author 2026-12-02), on
+   the ground of a language's line under "Learning", without a frame, so
+   the page stays calm (author 2026-12-03); 8 px from the heading and the
+   search as the page's other parts stand apart; the coloured parts inside
+   with room around them, in their colours closed as well. */
+.growth { margin: 0 0 8px; }
+/* Nothing in a chart to select: a finger held on it on the iPhone brought
+   up the text tools (author 2026-12-03). */
+.growth, .growth * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+[data-tone="0"], [data-tone="kept"] { --level: color-mix(in srgb, var(--ink-faint) 35%, transparent); }
+[data-tone="1"] { --level: var(--vmark1); }
+[data-tone="2"] { --level: var(--vmark0); }
+[data-tone="3"] { --level: color-mix(in oklch, var(--vmark0), var(--wmark0)); }
+[data-tone="4"] { --level: var(--wmark0); }
+/* Hidden from the terms in the app's colour, not mistaken for what sits
+   (author 2026-12-03). */
+[data-tone="hidden"] { --level: var(--brand); }
+/* The days learned on, under "Learning" (days-view.js): the growth's bar
+   and ground; closed, the last thirty days in two greys, quiet; opened, in
+   the app's colour, and a calendar under it, a column a week. */
+.learn-days { margin: 0 0 8px; }
+.days-strip { gap: 2px; }
+.days-count { flex: none; margin-left: 8px; font-size: 12px; color: var(--ink-soft); font-variant-numeric: tabular-nums; align-self: center; }
+.day-cell { flex: 1 1 0; min-width: 0; border-radius: 3px; background: var(--shade); }
+.day-cell[data-shade="0"] { --shade: color-mix(in srgb, var(--ink-faint) 13%, transparent); }
+.day-cell[data-shade="3"] { --shade: color-mix(in srgb, var(--ink-faint) 50%, transparent); }
+:is(.learn-days.open, .days-calendar) .day-cell[data-shade="1"] { --shade: color-mix(in srgb, var(--brand) 30%, transparent); }
+:is(.learn-days.open, .days-calendar) .day-cell[data-shade="2"] { --shade: color-mix(in srgb, var(--brand) 55%, transparent); }
+:is(.learn-days.open, .days-calendar) .day-cell[data-shade="3"] { --shade: color-mix(in srgb, var(--brand) 78%, transparent); }
+:is(.learn-days.open, .days-calendar) .day-cell[data-shade="4"] { --shade: var(--brand); }
+/* The weekdays' letters in a narrow column at the left; the calendar as
+   tall as half a year's square days, whichever span it shows — a year's
+   are half as wide (author 2026-12-03). */
+.days-grid { display: flex; gap: 4px; margin: 0 4px 6px 0; }
+.days-weekdays { flex: none; width: 10px; display: grid; grid-template-rows: repeat(7, minmax(0, 1fr)); gap: 2px; font-size: 8.5px; line-height: 1; color: var(--ink-faint); text-align: center; }
+.days-weekdays span { display: flex; align-items: center; justify-content: center; }
+.days-frame { flex: 1 1 auto; min-width: 0; container-type: inline-size; touch-action: pan-y; }
+.days-calendar {
+  display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--weeks), minmax(0, 1fr)); gap: 2px;
+  height: calc((100cqw - 50px) / 26 * 7 + 12px);
+}
+.days-calendar { column-gap: var(--gap); }
+.days-calendar .day-cell { border-radius: 2px; }
+.days-calendar[data-span="year"] .day-cell { border-radius: 1.5px; }
+.days-calendar .day-cell.later { visibility: hidden; }
+/* What is pointed at, one line around its days (days-view.js). */
+.days-frame { position: relative; }
+.days-frame { --gap: 2px; }
+.days-frame:has([data-span="year"]) { --gap: 1px; }
+.days-ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.days-ring path { fill: none; stroke: var(--ink-soft); stroke-width: 1.5; }
+.days-grades[hidden], .days-strip[hidden], .days-count[hidden] { display: none; }
+[data-tone="wrong"] { --level: var(--grade-1); }
+[data-tone="hard"] { --level: var(--grade-2); }
+[data-tone="right"] { --level: var(--grade-3); }
+
+/* The colours' names behind the vocabulary's question mark, a dot each. */
+.help-list.colour-key { list-style: none; padding-left: 0; }
+.help-list.colour-key li { display: flex; align-items: center; gap: 7px; }
+.colour-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--level); }
+.growth-bar {
+  display: flex; box-sizing: border-box; width: 100%; height: 31px; padding: 4px; margin: 0;
+  border: 0; border-radius: 10px; background: var(--box); box-shadow: none;
+  font: inherit; color: var(--ink-faint); cursor: pointer;
+}
+:root:not([data-system="ios"]) .growth-bar { height: 28px; }
+.growth-bar:disabled { cursor: default; opacity: 1; }
+@media (hover: hover) { .growth-bar:not(:disabled):hover { background: var(--lift-row); } }
+.growth-bar:active:not(:disabled) { background: var(--lift-row); }
+.growth-bar:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.growth-parts { flex: 1 1 auto; display: flex; gap: 2px; min-width: 0; }
+.growth-part {
+  flex: 1 1 0; min-width: 4px; border-radius: 4px;
+  background: var(--level); container-type: inline-size;
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+.growth-part[hidden] { display: none; }
+.growth-number { font-size: 12px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; color: var(--field); }
+.growth-part:is([data-tone="0"], [data-tone="kept"]) .growth-number { color: var(--ink-soft); }
+.growth-icon { flex: none; width: 13px; height: 13px; margin-right: 4px; color: var(--field); }
+@container (max-width: 44px) { .growth-icon { display: none; } }
+@container (max-width: 16px) { .growth-number[data-digits="1"] { display: none; } }
+@container (max-width: 24px) { .growth-number[data-digits="2"] { display: none; } }
+@container (max-width: 32px) { .growth-number[data-digits="3"] { display: none; } }
+@container (max-width: 40px) { .growth-number[data-digits="4"] { display: none; } }
+@container (max-width: 48px) { .growth-number[data-digits="5"] { display: none; } }
+.growth-head { display: flex; justify-content: space-between; gap: 8px; height: 18px; margin: 8px 4px 4px; overflow: hidden; line-height: 18px; white-space: nowrap; }
+.growth-words { font-size: 12.5px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.growth-caption { font-size: 12.5px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.growth-chart { position: relative; height: 120px; margin: 0 4px; touch-action: pan-y; cursor: crosshair; }
+.growth-chart svg { display: block; width: 100%; height: 100%; }
+.growth-area { fill: var(--level); }
+.growth-cursor { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px solid var(--ink-soft); pointer-events: none; }
+.growth-axis { display: flex; justify-content: space-between; width: calc(100% - 8px); margin: 0 4px; padding: 4px 0 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; font: inherit; font-size: 11.5px; color: var(--ink-faint); }
+button.growth-axis { cursor: pointer; }
+@media (hover: hover) { button.growth-axis:hover { background: none; color: var(--ink-soft); } }
+button.growth-axis:active { background: none; color: var(--ink-soft); }
+
+/* What is due today, a line per language: the language, its new cards
+   and those to review, a dot where cards are ready — each line a grey box
+   as a setting has, quieter than the list's panel below, its columns
+   lined up with the other lines', the whole line the way to its
+   language's page (author 2026-11-25). */
+.learn-today {
+  display: grid;
+  grid-template-columns: max-content 1fr max-content;
+  column-gap: 18px;
+  row-gap: 6px;
+}
+.learn-today-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  padding: 8px 10px 8px 12px;
+  font: inherit;
+  color: var(--ink);
+  text-align: left;
+  appearance: none;
+  background: var(--box);
+  border: 0;
+  border-radius: 10px;
+  box-shadow: none;
+  cursor: pointer;
+}
+.learn-today-row > svg { width: 14px; height: 14px; color: var(--ink-faint); }
+@media (hover: hover) {
+  .learn-today-row:hover { background: var(--lift-row); }
+}
+.learn-today-row:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+/* "Review today" and "My vocabulary": headings as a page of the settings
+   has them, in ordinary type, larger than the rows under them; a gap
+   parts the two. */
+.learn-heading { margin: 0 0 8px; font-size: 14px; font-weight: 650; color: var(--ink); }
+.learn-section + .learn-heading { margin-top: 24px; }
+.learn-heading.learn-days-title { margin: 28px 4px 8px; }
+.learn-today-language { font-weight: 600; }
+/* The counts in one grey: what is ready the dot alone says (author
+   2026-11-25), as the phone's bar says it. */
+.learn-today-counts { display: flex; align-items: center; gap: 14px; color: var(--ink-soft); white-space: nowrap; }
+/* In a line of the list at its right end, as on a phone (author 2026-11-25). */
+.learn-today-row > .learn-today-counts { justify-self: end; }
+.learn-today-lead { margin-right: -6px; }
+.learn-today-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--brand); }
+
+.learn-search {
+  display: block;
+  width: 100%;
+  margin-bottom: 8px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 4px 9px;
+  min-height: 28px;
+  box-sizing: border-box;
+  outline: none;
+}
+.learn-search:focus { border-color: var(--ink-faint); }
+.learn-search::placeholder { color: var(--ink-faint); }
+/* The field with its own cross inside its right end while it holds
+   anything (learn-view.js); the system's own cross never, so both systems
+   show the same one. */
+.learn-search-field { position: relative; flex: 1 1 auto; min-width: 0; }
+.learn-search-field > .learn-search { width: 100%; padding-right: 28px; }
+.learn-search::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+.learn-search-clear { position: absolute; top: 50%; right: 3px; transform: translateY(-50%); z-index: 1; }
+.learn-search-clear[hidden] { display: none; }
+.learn-search-clear > .pill-label { display: none; }
+/* The heading of the words found elsewhere on their card, the size of the
+   table's own, on the page's grey between the two tables. */
+.learn-rows-heading {
+  grid-column: 1 / -1;
+  padding: 16px 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+.learn-count { font-weight: 400; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+
+/* The list on the ground a panel of a reading has, so that it reads as one
+   thing: a line of headings, then a word a line. Four columns — the word,
+   what it means as far as the line goes, when it came, how well it sits —
+   shared by the headings and every row, the last two as wide as they need. */
+/* The tables share their columns: the one with the words found by name or
+   meaning, and below it, after its heading on the page's grey, the one with
+   those found elsewhere on their card. */
+.learn-tables {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr) auto auto;
+  column-gap: 12px;
+}
+.learn-tables > [hidden] { display: none; }
+.learn-table {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 4px;
+}
+.learn-columns, .learn-rows, .learn-row {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+}
+.learn-columns { align-items: center; padding: 4px 8px 5px; border-bottom: 1px solid var(--line); margin-bottom: 2px; }
+.learn-rows > .learn-empty { grid-column: 1 / -1; }
+.learn-window .learn-column {
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  background: none;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  min-height: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+  cursor: pointer;
+  justify-self: start;
+}
+.learn-window .learn-column.learn-mark { justify-self: end; }
+@media (hover: hover) {
+  .learn-window .learn-column:hover { color: var(--ink-soft); background: none; }
+}
+.learn-window .learn-column[aria-pressed="true"] { color: var(--ink-soft); }
+.learn-arrow { font-size: 10px; }
+.learn-arrow.idle { visibility: hidden; }
+.learn-window .learn-row {
+  align-items: baseline;
+  font: inherit;
+  color: var(--ink);
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 7px;
+  box-shadow: none;
+  padding: 7px 8px;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .learn-window .learn-row:hover:not(:disabled) { background: var(--lift-row); }
+}
+.learn-window .learn-row:active:not(:disabled) { background: var(--lift-strong); }
+.learn-row .learn-word { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.learn-row .learn-meaning { color: var(--ink-soft); display: flex; align-items: center; gap: 6px; min-width: 0; }
+.learn-meaning-first { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* How many meanings more: quiet, in the meaning's own size (author
+   2026-11-23). */
+.learn-meaning-more {
+  flex: none; font-size: inherit; line-height: inherit; padding: 0 5px; border-radius: 7px;
+  color: var(--ink-faint); background: color-mix(in srgb, var(--ink-faint) 12%, transparent); font-variant-numeric: tabular-nums;
+}
+.learn-row .learn-added { font-size: 12px; color: var(--ink-faint); text-align: left; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.learn-mark { display: inline-flex; align-items: center; justify-content: flex-end; gap: 5px; align-self: center; }
+
+/* How well a word sits: four bars, filled from the left in the accent. */
+.learn-level { flex: none; display: inline-flex; gap: 2px; }
+.learn-level span { width: 4px; height: 11px; border-radius: 1.5px; background: color-mix(in srgb, var(--ink-faint) 35%, transparent); }
+/* The filled bars in the colour of how far the word is (author
+   2026-11-17): orange at the first step, through yellow, to green. */
+.learn-level { --level: var(--vmark1); }
+.learn-level[data-level="2"] { --level: var(--vmark0); }
+.learn-level[data-level="3"] { --level: color-mix(in oklch, var(--vmark0), var(--wmark0)); }
+.learn-level[data-level="4"] { --level: var(--wmark0); }
+.learn-level span.on { background: var(--level); }
+.learn-hidden { flex: none; display: inline-flex; color: var(--ink-faint); }
+.learn-hidden svg { width: 14px; height: 14px; }
+
+.learn-empty { color: var(--ink-soft); margin: 14px 8px; }
+.learn-empty > p { margin: 0 0 8px; }
+.learn-empty-ways { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+/* A word taken off, and the way back (a .foot-note): on a computer
+   fixed at the window's foot, always, under a short list as under a long
+   one (author 2026-12-04); on a phone over the bar (learn-page.js), only
+   while the area it was taken off in is the one shown. */
+:root:not([data-system="ios"]) .learn-removed {
+  position: fixed;
+  left: 50%;
+  bottom: 12px;
+  z-index: 4;
+  width: min(380px, calc(100% - 20px));
+  margin: 0;
+  transform: translateX(-50%);
+}
+:root:not([data-area="vocabulary"]) body > .learn-removed[data-for="vocabulary"],
+:root:not([data-area="learning"]) body > .learn-removed[data-for="learning"] { display: none; }
+
+/* One word, as a dictionary has it. */
+.learn-entry-head { display: flex; align-items: flex-start; gap: 10px; margin-top: 10px; }
+.learn-headword { flex: 1; min-width: 0; margin: 0; font-size: 22px; font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
+.learn-actions { flex: none; display: flex; gap: 4px; padding-top: 3px; }
+/* On a phone as far apart as a reading's row's buttons (author 2026-11-18). */
+:root[data-system="ios"] .learn-actions { gap: 12px; }
+.learn-state { display: flex; align-items: center; gap: 6px; margin: 4px 0 12px; font-size: 12.5px; color: var(--ink-soft); }
+.learn-meanings p { margin: 0 0 2px; font-size: 16px; }
+.learn-note { margin: 10px 0 0; white-space: pre-line; }
+.learn-examples { margin-top: 14px; display: grid; gap: 8px; }
+/* The line along an example's edge rounded at its ends, as a reading's
+   rows have theirs (author 2026-11-30). */
+.learn-example { position: relative; padding-left: 12.5px; }
+.learn-example::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2.5px;
+  border-radius: 2px;
+  background: var(--line);
+}
+.learn-example p { margin: 0; }
+/* An example's loudspeaker in its top right corner, the sentence kept
+   clear of it. */
+.learn-example.learn-spoken { position: relative; }
+/* The translation under it keeps clear of it too: the loudspeaker is taller
+   than a line, and a long translation ran into it (author 2026-11-30). */
+.learn-example.learn-spoken > :is(.learn-sentence, .learn-translation) { padding-right: 30px; }
+.learn-sentence-speak { position: absolute; top: 0; right: 0; }
+.learn-fields .learn-sentence-speak { top: 4px; right: 4px; }
+.learn-translation { color: var(--ink-soft); font-style: italic; }
+/* The sentence the word was read in: a thicker, darker line along its
+   edge, and nothing else — no heading, no accent (author 2026-11-27). */
+.learn-read::before { width: 4px; background: var(--ink-faint); }
+.learn-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 18px;
+  padding: 8px 12px;
+  background: var(--box);
+  border-radius: 10px;
+}
+/* What is set outside the settings stands in such a box everywhere
+   (author 2026-11-18): its name in ordinary type, the field at the
+   right, or under the name where it needs the width, a hint under it. */
+.learn-setting { flex-wrap: wrap; }
+.learn-setting > .hint { flex-basis: 100%; margin: -4px 0 0; font-size: 12px; line-height: 1.4; color: var(--ink-soft); }
+.card-direction { margin: 4px 0 0; }
+.welcome-sheet > .learn-setting { margin: 0; }
+.learn-setting > .hint.failed { color: var(--vmark2); }
+.learn-setting > .hint.failed:empty { display: none; }
+/* A word's last answers, under how it is asked (answers-view.js): in the
+   same grey box, its name as the box above names its own; a square an
+   answer in the answer buttons' colours, twenty to a row, the newest at
+   the right edge, so that two rows line up by their latest. */
+.word-answers { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding: 10px 12px; background: var(--box); border-radius: 10px; }
+.word-answers-row { display: flex; flex-direction: column; gap: 4px; }
+.word-answers-way { font-size: 12px; color: var(--ink-soft); }
+.word-answers-chain { display: flex; justify-content: flex-end; gap: 3px; }
+.word-answer { flex: 0 0 min(calc((100% - 19 * 3px) / 20), 16px); aspect-ratio: 1; border-radius: 3px; background: var(--level); }
+/* A word's way of being asked while its learning is off: there, greyed
+   (author 2026-11-23). */
+.learn-setting-off > .name { color: var(--ink-faint); }
+.learn-setting select:disabled { opacity: 0.5; }
+.learn-setting select {
+  font: inherit;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--field);
+  color: inherit;
+  max-width: 60%;
+}
+.learn-since { margin: 16px 0 0; font-size: 12.5px; color: var(--ink-faint); }
+.learn-editing .card-form { margin-top: 12px; }
+
+/* ---- the reviews (learn-view.js) ---- */
+
+.learn-review-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+/* A word often forgotten: a quiet mark in the list; on its page and under
+   its card in the reviews a box saying so, with a tip for the card. */
+.learn-forgotten-mark { display: inline-flex; color: var(--ink-faint); }
+.learn-forgotten-mark svg { width: 13px; height: 13px; }
+.learn-forgotten {
+  margin: 12px 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.learn-forgotten p { margin: 0; }
+.learn-forgotten-line { font-size: 12.5px; color: var(--ink-soft); display: flex; align-items: center; gap: 6px; }
+.learn-forgotten .learn-forgotten-ideas { margin-bottom: 4px; font-size: 12.5px; color: var(--ink-soft); line-height: 1.45; }
+.learn-review-right { display: flex; align-items: center; gap: 10px; }
+.learn-review-left { font-size: 12.5px; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+/* The card asked: on a panel's ground, the question in grey above it, the
+   word or its meanings large; the answer under a hairline. */
+.learn-review-card {
+  margin-top: 12px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px 16px;
+}
+.learn-review-ask {
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+/* Its lines packed at the top: the word stands where it stood when the
+   line of how many meanings goes with the answer (author 2026-12-01). */
+.learn-review-front { display: flex; align-items: center; align-content: flex-start; gap: 8px; min-height: 34px; }
+.learn-review-front .learn-headword { flex: 0 1 auto; font-size: 24px; }
+.learn-review-meanings p { font-size: 17px; }
+.learn-review-back { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.learn-review-back > .learn-entry-head { margin: 0 0 6px; align-items: center; }
+.learn-review-back > .learn-entry-head .learn-headword { flex: 0 1 auto; }
+/* The question with the card's two buttons at its right; where the
+   question leaves them no room, the buttons on the next line. */
+.learn-review-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 10px; row-gap: 2px; margin: -5px -6px 8px 0; }
+.learn-review-head .learn-review-ask { margin: 0; }
+.learn-review-tools { margin-left: auto; padding-top: 0; }
+/* A meaning's note beside it while both fit on one line, else under it,
+   as a reading's row has it. */
+.learn-review-card .learn-meanings p,
+.learn-review-card .learn-third p:not(.learn-hook-title) { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
+.learn-review-card .learn-meanings .learn-aside,
+.learn-review-card .learn-third .learn-aside { margin-left: 0; min-width: 0; }
+.learn-review-front, .learn-review-back > .learn-entry-head { flex-wrap: wrap; row-gap: 0; }
+.learn-review-front > .learn-review-meanings { flex: 1 1 100%; min-width: 0; }
+/* The language of a card's meanings, over them, where it is not the
+   reader's own (a card kept from before the first language changed). */
+.learn-review-front > .learn-meanings-language { flex: 1 1 100%; }
+.learn-meanings-language { margin-bottom: 4px; }
+/* A third language's meanings set as the card's own, close under their
+   heading. */
+.learn-third p:not(.learn-hook-title) { margin: 0 0 2px; font-size: 16px; }
+.learn-hook.learn-third { gap: 0; }
+.learn-third .learn-hook-title { margin-bottom: 4px; }
+/* Several meanings of one language each on a faint field of its own, the
+   same space between them in every language; a single one stands bare
+   (author 2026-11-23), but for a third language's under several of the
+   card's own, which then takes the same field (author 2026-11-28). */
+.learn-review-card .learn-meanings:has(> p + p) > p,
+.learn-review-card .learn-third:has(> p:not(.learn-hook-title) + p) > p:not(.learn-hook-title),
+.learn-review-card:has(.learn-meanings > p + p) .learn-third > p:not(.learn-hook-title) {
+  margin: 0 0 4px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--box);
+}
+.learn-review-card .learn-meanings:has(> p + p) > p:last-child,
+.learn-review-card .learn-third:has(> p:not(.learn-hook-title) + p) > p:last-child,
+.learn-review-card:has(.learn-meanings > p + p) .learn-third > p:last-child { margin-bottom: 0; }
+/* While the model writes: a faint line where its answer will stand. */
+.learn-waiting { color: var(--ink-faint); font-style: italic; }
+.learn-example.learn-waiting { margin: 0; }
+.learn-fault { color: var(--ink-soft); }
+.learn-example.learn-fault { margin: 0; }
+.learn-review-answers .pill-key { margin-left: 6px; color: var(--ink-faint); font-weight: 400; }
+.learn-review-done { margin-top: 40px; text-align: center; }
+.learn-review-done-title { margin: 0; font-size: 16px; font-weight: 600; }
+/* Why cards still wait, and the way on: under the day's last word. */
+.learn-review-held { max-width: 440px; margin: 14px auto 0; font-size: 13px; line-height: 1.45; color: var(--ink-soft); }
+.learn-review-held .text-link { font-size: inherit; }
+
+/* The notes and examples behind a second space: a line of text to press,
+   the key named after it in grey. */
+.learn-window .learn-review-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 12px;
+  margin-left: -8px;
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  background: none;
+  border: 0;
+  border-radius: 7px;
+  box-shadow: none;
+  cursor: pointer;
+}
+.learn-review-more svg { width: 14px; height: 14px; }
+.learn-review-more .pill-key { color: color-mix(in srgb, var(--ink-faint) 65%, transparent); margin-left: 4px; }
+@media (hover: hover) {
+  .learn-window .learn-review-more:hover { background: var(--lift-row); color: var(--ink); }
+}
+/* The three answers are said in words, no symbol beside them: the words
+   are what has to be read, and they keep the whole width. A long one
+   breaks onto a second line rather than being cut. */
+.learn-review-answers .row-button[data-icon="close"] svg,
+.learn-review-answers .row-button[data-icon="unsure"] svg,
+.learn-review-answers .row-button[data-icon="done"] svg,
+.learn-review-answers .row-button[data-icon="open"] svg { display: none; }
+.learn-review-answers .row-button-label { white-space: normal; overflow: visible; text-overflow: clip; text-align: center; line-height: 1.25; }
+.learn-review-answers .row-button { min-height: 38px; }
+/* Each answer with a strip of its colour along its foot, the colours the
+   reading window marks with (author 2026-11-17): enough to find the one
+   meant at a glance, and none of the three louder than the others. */
+.learn-review-answers .row-button[data-icon="close"] { --answer: var(--grade-1); }
+.learn-review-answers .row-button[data-icon="unsure"] { --answer: var(--grade-2); }
+.learn-review-answers .row-button[data-icon="done"] { --answer: var(--grade-3); }
+.learn-review-answers .row-button { box-shadow: 0 1px 1px var(--lift), inset 0 -3px 0 var(--answer, transparent); }
+.learn-review-answers .row-button:active:not(:disabled) { box-shadow: inset 0 -3px 0 var(--answer, transparent); }
+/* The reviews keep their answers at the window's foot: the page fills the
+   window, the card under its top line, the row of answers last, staying
+   there while a long card scrolls under it. */
+.learn-window:has(> .learn-review) { display: flex; flex-direction: column; padding-bottom: 0; }
+.learn-review { flex: 1 0 auto; display: flex; flex-direction: column; }
+.learn-review-bar {
+  position: sticky;
+  bottom: 0;
+  margin: auto -12px 0;
+  padding: 12px 12px 12px;
+  background: var(--ground);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.learn-review-bar .learn-review-answers { flex: 1; min-width: 0; margin: 0; }
+.learn-review > .learn-review-card { margin-bottom: 14px; }
+/* A small round question mark (help-mark.js); under the pointer or
+   clicked, its card floats beside it. */
+.learn-review-help { position: relative; flex: none; }
+.practice-word-answers { position: relative; }
+.learn-window .learn-review-help-mark {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--ink-soft);
+  background: none;
+  border: 1px solid var(--line);
+  box-shadow: none;
+  cursor: pointer;
+}
+.learn-review-help-mark[aria-expanded="true"] { color: var(--ink); border-color: var(--ink-faint); }
+.learn-review-help-card {
+  position: absolute;
+  right: -4px;
+  bottom: calc(100% + 10px);
+  /* As wide as the screen leaves, on a phone's enlarged page too. */
+  width: min(340px, calc((100vw - 32px) / var(--zoom, 1)));
+  box-sizing: border-box;
+  padding: 8px 10px;
+  /* The look of every other hover label (.pill-label): its ground, its
+     hairline and its slight shadow (author 2026-11-18). */
+  background: var(--tip);
+  border: 1px solid var(--tip-line);
+  border-radius: 9px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  opacity: 0;
+  /* Closed it takes no room at all (display, not only opacity): a card
+     that hangs below its mark would otherwise lengthen the page it sits
+     on, an empty stretch to scroll through. Opening comes in with an
+     animation, going out is a transition that keeps the card drawn until
+     it has faded. */
+  display: none;
+  --help-from: translateY(4px);
+  transform: var(--help-from);
+  pointer-events: none;
+  transition: opacity 0.14s, transform 0.14s, display 0.14s allow-discrete;
+  z-index: 3;
+}
+@keyframes help-card-in { from { opacity: 0; transform: var(--help-from); } }
+.learn-review-help:has(.learn-review-help-mark[aria-expanded="true"]) .learn-review-help-card { display: block; opacity: 1; transform: none; pointer-events: auto; animation: help-card-in 0.14s; }
+@media (hover: hover) {
+  .learn-window .learn-review-help-mark:hover { color: var(--ink); background: var(--lift-row); }
+  /* Under the pointer (help-mark.js, after its pause): the card can be
+     gone into, and stays while the pointer is in it. */
+  .learn-review-help.hover-open .learn-review-help-card { display: block; opacity: 1; transform: none; pointer-events: auto; animation: help-card-in 0.14s; }
+}
+@media (prefers-reduced-motion: reduce) { .learn-review-help-card { transition: none; animation: none !important; } }
+/* On a phone a little wider than the fields, so that nothing behind shows
+   at its sides, with the same room on either side. */
+:root[data-system="ios"] .learn-review-help-card { width: calc((100vw - 22px) / var(--zoom, 1)); }
+/* Its height set where it opens (help-mark.js): what does not fit scrolls
+   inside it, never the page behind. */
+:root[data-system="ios"] .learn-review-help-card { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+/* A little past the list's right edge, as the width is past both. */
+:root[data-system="ios"] .learn-heading-help .learn-review-help-card { right: -3px; }
+/* Under a card's notice the same: the mark stands 4px inside the notice's
+   edge, which is the fields' edge. */
+:root[data-system="ios"] .card-notice .learn-review-help-card { right: -7px; }
+/* The circle is small; the place that answers a click or a tap is as big
+   as a button's. */
+.learn-review-help-mark { position: relative; }
+.learn-review-help-mark::after { content: ""; position: absolute; inset: -7px; border-radius: 50%; }
+/* The question marks beside a heading and in the reading window's first
+   line (reading-help.js): the card hangs under the mark, its right edge
+   at the mark's. */
+.window-help .learn-review-help-mark,
+.learn-heading-help .learn-review-help-mark {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 50%;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--ink-soft);
+  background: none;
+  border: 1px solid var(--line);
+  box-shadow: none;
+  cursor: pointer;
+}
+/* In the reading window the card hangs from the right end of the row of
+   buttons, not from the mark with the pin and the cross beside it: a
+   narrow window still holds it whole. */
+.window-help { margin: 0 5px; position: static; }
+.window-actions { position: relative; }
+.window-help .learn-review-help-card,
+.learn-heading-help .learn-review-help-card { top: calc(100% + 6px); bottom: auto; right: -4px; --help-from: translateY(-4px); transform: var(--help-from); z-index: 20; }
+.window-help .learn-review-help-card { right: 0; }
+.window-help:has(.learn-review-help-mark[aria-expanded="true"]) .learn-review-help-card,
+.learn-heading-help:has(.learn-review-help-mark[aria-expanded="true"]) .learn-review-help-card { transform: none; }
+@media (hover: hover) {
+  .window-help .learn-review-help-mark:hover,
+  .learn-heading-help .learn-review-help-mark:hover { color: var(--ink); background: var(--lift-row); }
+  .window-help.hover-open .learn-review-help-card,
+  .learn-heading-help.hover-open .learn-review-help-card { transform: none; }
+}
+/* While its card is shown, the circle stands filled in the app's colour
+   (author 2026-11-28): clicked, tapped, or under the pointer. */
+.learn-review-help .learn-review-help-mark[aria-expanded="true"] { color: var(--ground); background: var(--brand); border-color: var(--brand); }
+@media (hover: hover) {
+  .learn-review-help .learn-review-help-mark:hover,
+  .learn-review-help.hover-open .learn-review-help-mark { color: var(--ground); background: var(--brand); border-color: var(--brand); }
+}
+/* A margin around a card shown under the pointer, reaching over the gap
+   to its mark: the pointer on its way in, or a little past the edge,
+   keeps it. Behind the card's own text and links. */
+.learn-review-help.hover-open .learn-review-help-card::before { content: ""; position: absolute; inset: -12px; z-index: -1; }
+/* Beside its mark rather than below it, where below would not fit
+   (help-mark.js sets its place and width): it comes in from the side. */
+.learn-review-help .learn-review-help-card.beside { --help-from: translateX(4px); transform: var(--help-from); }
+.learn-review-help:has(.learn-review-help-mark[aria-expanded="true"]) .learn-review-help-card.beside,
+.learn-review-help.hover-open .learn-review-help-card.beside { transform: none; }
+.help-part + .help-part { margin-top: 10px; }
+.help-title { margin: 0 0 4px; font-size: 12.5px; font-weight: 600; line-height: 1.4; color: var(--ink); }
+.help-text, .help-line, .help-words { margin: 0; font-size: 12px; line-height: 1.45; color: var(--ink); }
+.help-line + .help-line { margin-top: 2px; }
+.help-text + .help-text, .help-text + .help-list,
+.help-text + .help-meanings, .help-meanings + .help-text { margin-top: 7px; }
+.help-list + .help-text { margin-top: 12px; }
+.help-line-label { color: var(--ink-soft); }
+.help-words { margin-top: 3px; font-weight: 600; }
+.help-list { margin: 4px 0 0; padding-left: 16px; font-size: 12px; line-height: 1.45; color: var(--ink); }
+.help-list li + li { margin-top: 3px; }
+/* In a question mark's card a symbol has the colour it has where it
+   stands: a word's buttons grey, the bar's plus beside the area shown in
+   ink (author 2026-11-28). */
+.learn-review-help-card .inline-icon:not(.in-bar) { color: var(--ink-soft); }
+/* "Select" in a card's line as the pill at the foot has it: the accent,
+   rounded, bold; smaller, so the line keeps its height. */
+.inline-pill {
+  display: inline-block;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--brand);
+  color: var(--ground);
+  font-size: 0.92em;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.help-meanings { display: flex; flex-direction: column; gap: 5px; }
+.help-meanings p { margin: 0; font-size: 12px; line-height: 1.4; color: var(--ink-soft); }
+.help-meanings strong { display: block; font-weight: 600; color: var(--ink); }
+/* A heading with its question mark at the line's right end. */
+.learn-heading-row { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.learn-heading-row .learn-heading { margin: 0; flex: 1; min-width: 0; }
+.learn-section + .learn-heading-row { margin-top: 24px; }
+.learn-heading-help { position: relative; flex: none; }
+
+/* The word's page in the shape of its card's form: each part in a field of
+   the same size and place, without the frame a field being written has, so
+   that switching to correcting it moves nothing. */
+.learn-fields { margin-top: 12px; }
+.learn-fields .learn-box {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: var(--field);
+  white-space: pre-line;
+}
+.learn-fields .learn-example { padding-left: 0; display: flex; flex-direction: column; }
+.learn-fields .learn-example::before { content: none; }
+.learn-fields .learn-pair > .learn-box:not(:only-of-type):first-child { border-bottom-left-radius: 0; border-bottom-right-radius: 0; padding-bottom: 1px; }
+/* A sentence and its translation one field, with no line between them,
+   the translation close under it (author 2026-11-19). */
+.learn-fields .learn-pair > .learn-translation { margin-top: -1px; padding-top: 1px; border-top-left-radius: 0; border-top-right-radius: 0; }
+.learn-fields .learn-note.learn-waiting, .learn-fields .learn-example.learn-waiting,
+.learn-fields .learn-note.learn-fault, .learn-fields .learn-example.learn-fault { margin: 0; font-size: 12.5px; }
+/* The line under a card's notes while the model writes them, or what came instead. */
+.card-explaining { margin: 2px 0 0; font-size: 12.5px; }
+/* Correcting a card: its two ways out where the word's page has its way
+   back — saving on the left, letting go on the right. */
+.learn-edit-bar { display: flex; align-items: center; justify-content: space-between; }
+.learn-window .learn-edit-bar .learn-discard { margin-left: 0; margin-right: -8px; }
+.learn-forgotten-text { flex: 1; }
+.learn-forgotten-line .learn-forgotten-dismiss { margin: -4px 0; }
+.learn-forgotten-line .learn-forgotten-dismiss { margin-right: -6px; }
+/* A plus at its ceiling keeps its place, so nothing under it moves. */
+.card-add[hidden] { display: inline-flex; visibility: hidden; }
+
+/* A word or meaning and its note side by side, the note the narrower and
+   in grey, as the dictionary mode sets one. */
+/* A word or meaning and its note side by side, the note the narrower and
+   in grey, as the dictionary mode sets one. The gap between the two stands
+   at one place in every row, the word's and each meaning's, whatever the
+   language (author 2026-11-19): the first field a fixed share of the
+   card's width. The note runs to the right edge, and gives room to a cross
+   only where there are several meanings to take one from; "Anmerkung" and
+   "Observação" fit it with room to spare on a phone. */
+.card-form { container-type: inline-size; }
+.card-noted { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 0; flex: 1; min-width: 0; }
+/* One field split in the middle, as an example's two lines are one box
+   (author 2026-11-22): the halves share a border, the cross inside the
+   note's corner where there are several meanings to take one from. */
+.card-noted > .card-box { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.card-noted > .card-aside { margin-left: -1px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.card-noted > textarea:focus { position: relative; z-index: 1; }
+.card-list > .card-item:not(:only-child) .card-aside, .card-third .card-aside { padding-right: 30px; }
+/* While the model writes a meaning, the field takes its note's room too:
+   "Vorschlag wird geschrieben" is not cut short beside a cross. */
+.card-noted:has(> .suggesting) { grid-template-columns: minmax(0, 1fr); }
+.card-noted:has(> .suggesting) > .card-box { border-radius: 9px; }
+.card-noted:has(> .card-box.suggesting) > .card-aside { display: none; }
+/* The side being learned, named so before its language. */
+.card-field-head .card-learning { display: inline-flex; align-items: center; min-width: 0; }
+.card-field-head .card-learning .language-choice { margin-left: 0; }
+/* The globe adding a third language, left of the meanings' plus; the
+   third language's cross after its own plus. */
+.card-field-head .card-add-language { margin-left: auto; }
+.card-field-head .card-add-language[hidden] { display: none; }
+.card-field-head .card-swap:not([hidden]) + .card-add-language { margin-left: 0; }
+.card-field-head .card-add-language:not([hidden]) + .card-add { margin-left: 0; }
+/* The meanings' plus at its ceiling: the globe moves into its place at
+   the right edge (author 2026-12-01). */
+.card-field-head .card-add-language:not([hidden]) + .card-add[hidden] { display: none; }
+.card-field-head .card-add-language:not([hidden]):has(+ .card-add[hidden]) { margin-right: -4px; }
+.card-field-head .card-third-name { display: inline-flex; min-width: 0; }
+.card-field-head .add-language { justify-content: center; text-transform: none; letter-spacing: 0; }
+.card-field-head .add-language .pill-label { left: auto; right: 0; }
+/* A typo corrected under its field, in the base form's line's look. */
+.card-item > .card-spelled { margin-top: 4px; }
+/* On a phone there is no pointer to bring them: the crosses always stand
+   (author 2026-11-19). */
+:root[data-system="ios"] .card-item > .card-remove { opacity: 1; }
+.card-aside { color: var(--ink-soft); }
+/* As the reading window sets a line's note: a size smaller, a little apart. */
+.learn-aside { color: var(--ink-faint); font-size: 0.78em; margin-left: 8px; }
+.learn-headword-group .learn-aside, .learn-review-front .learn-aside { margin-left: 0; }
+.learn-word-aside { align-self: center; font-size: 14px; }
+.learn-hook { display: flex; flex-direction: column; gap: 4px; margin-top: 14px; }
+.learn-hook-title { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-faint); }
+.learn-headword-group { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1; flex-wrap: wrap; }
+.learn-headword-group > .icon { align-self: center; }
+.learn-headword-group .learn-word-aside { align-self: baseline; }
+.learn-headword-group .learn-headword, .learn-review-back > .learn-entry-head .learn-headword { flex: 0 1 auto; }
+.learn-hook .learn-note { margin: 0; }
+.learn-notes .learn-note + .learn-note { margin-top: 6px; }
+
+/* The reviews in sentences (practice-view.js). */
+
+/* A language's page (practice-view.js, `startPage`): its name and today's
+   counts, then the two ways in as equals, one above the other (author
+   2026-11-25) — each a grey box as a setting outside the
+   settings has, its button at the box's foot. Compact enough for a
+   phone's screen without scrolling (author 2026-11-25). */
+.practice-start > .learn-top { align-self: stretch; }
+.learn-ways-title { margin: 2px 0 2px; font-size: 18px; font-weight: 650; color: var(--ink); }
+.practice-start > .learn-today-counts { margin-bottom: 12px; }
+.learn-ways { display: grid; grid-template-columns: 1fr; gap: 10px; }
+.learn-way { display: flex; flex-direction: column; min-width: 0; padding: 10px 12px 12px; background: var(--box); border-radius: 10px; }
+.learn-way-name { margin: 0 0 2px; font-size: 13.5px; font-weight: 650; color: var(--ink); }
+.learn-way-lead { margin: 0 0 10px; font-size: 12px; line-height: 1.4; color: var(--ink-soft); }
+.learn-way-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.learn-way-field > .name, .learn-way-count > .name { font-size: 12px; color: var(--ink); }
+.learn-way-field > .hint { font-size: 11.5px; line-height: 1.35; color: var(--ink-soft); }
+.learn-way-count { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.learn-way-hint { margin: 0 0 8px; font-size: 11.5px; line-height: 1.35; color: var(--ink-soft); }
+.learn-way-hint[hidden] { display: none; }
+/* The button at the box's foot, the two boxes' buttons on one line. */
+.learn-way-go { margin: auto 0 0; }
+.learn-way-off > :is(.learn-way-name, .learn-way-field, .learn-way-count) { opacity: 0.5; }
+/* A phone's count of sentences (author 2026-11-25): the number, a minus
+   and a plus in one white frame as the system's stepper has them — each
+   part wide enough for a finger, its sign in its middle, a short line
+   between the parts; the number and the signs as thin as a button's words
+   (author 2026-11-25). No keyboard. */
+.practice-stepper {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--field);
+}
+.practice-stepper-buttons { display: inline-flex; align-items: center; height: 100%; }
+.practice-stepper-value { min-width: 44px; padding: 0 4px; text-align: center; font-size: 15px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--ink); }
+:root[data-system="ios"] .practice-stepper .practice-step {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 100%;
+  padding: 0;
+  border-radius: 0;
+  color: var(--ink);
+}
+:root[data-system="ios"] .practice-stepper .practice-step svg { display: block; width: 15px; height: 15px; stroke-width: 1.3; }
+.practice-stepper .practice-step::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 1px; background: var(--line); }
+.practice-stepper .practice-step .pill-label { display: none; }
+.practice-wish, .practice-input {
+  display: block;
+  width: 100%;
+  font: inherit;
+  color: var(--ink);
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 10px;
+  outline: none;
+}
+input.count { outline: none; }
+/* An idea in the empty wish: paler than any hint, never taken as typed. */
+.practice-wish::placeholder { color: var(--ink-faint); opacity: 0.55; font-style: italic; }
+.practice-wish:focus::placeholder { color: transparent; }
+
+/* A sentence: its words underlined in the app's colour, and in the colour
+   of their answer once it is shown. */
+.practice-front { display: flex; align-items: flex-start; gap: 8px; }
+.practice-sentence { flex: 1; min-width: 0; margin: 0; font-size: 16px; line-height: 1.45; color: var(--ink); }
+.practice-other, .practice-yours { font-size: 14.5px; }
+/* The reader's own version set apart from the solution as the field it
+   was typed in: its ground and edge, the window's ink (author
+   2026-11-29). */
+.practice-yours {
+  flex: none;
+  color: var(--ink);
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 5px 10px 7px;
+}
+/* The story so far, over the sentence asked: small and quiet, as the
+   sentence before stands over a reading's field; its last three lines,
+   the earlier ones faded out above them (author 2026-11-27). */
+.practice-so-far {
+  margin: 10px 2px 0; font-size: 12px; line-height: 1.5; color: var(--ink-faint);
+  max-height: 4.5em; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end;
+}
+.practice-so-far p { margin: 0; }
+.practice-so-far.practice-so-far-cut { mask-image: linear-gradient(to bottom, transparent, #000 1.6em); -webkit-mask-image: linear-gradient(to bottom, transparent, #000 1.6em); }
+/* A practised word marked as a reading marks a term (.mark, which it
+   also carries): the same solid line, as close under the text, unbroken
+   between words and square at its ends; only its colour is the answer's. */
+.practice-mark { --c: var(--brand); background-image: linear-gradient(var(--c) 0 0); }
+.practice-mark[role="button"] { border-radius: 3px 3px 0 0; cursor: pointer; }
+@media (hover: hover) {
+  .practice-mark[role="button"]:hover { background-color: var(--lift-row); }
+}
+.practice-mark[data-grade="3"] { --c: var(--grade-3); }
+.practice-mark[data-grade="2"] { --c: var(--grade-2); }
+.practice-mark[data-grade="1"] { --c: var(--grade-1); }
+/* The starts given away: a row of small chips under the sentence. */
+.practice-hints { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
+.practice-hint { font-size: 13px; padding: 1px 9px 2px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink-soft); }
+.practice-hint-start { color: var(--ink); }
+.practice-help { margin: 6px 0 0; font-size: 12px; color: var(--ink-faint); }
+/* The field written in is part of the card, not a box in it: a line over
+   it, as the answer has, and nothing round it (author 2026-11-17). */
+.practice-wish, .practice-input { box-sizing: border-box; }
+.practice-card .practice-input {
+  margin-top: 14px;
+  padding: 12px 0 2px;
+  font-size: 15px;
+  line-height: 1.45;
+  resize: none;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  /* Lines wrap; the field never moves sideways (iOS let it). */
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+  touch-action: pan-y;
+}
+.practice-caption { margin: 12px 0 3px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-faint); }
+.practice-back .practice-caption:first-child { margin-top: 0; }
+/* The caption over the reader's version with the feedback's button at
+   its end, the version as wide as the solution (author 2026-12-01); the
+   feedback under it, a point to a line, quieter than the sentences. */
+.practice-caption-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 12px 0 8px; }
+.practice-caption-row .practice-caption { margin: 0; }
+.practice-back .practice-caption-row:first-child { margin-top: 0; }
+.practice-caption-row .pill { margin: -6px 0; }
+/* A word the feedback corrects: waved in the colour of a word not known,
+   at the height of the practised words' lines (`.mark`), which a text
+   decoration's wave, drawn below the font's underline, never met. */
+.practice-wrong {
+  position: relative;
+  padding: 0 0 2px;
+  margin: 0 0 -2px;
+}
+.practice-wrong::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -0.5px;
+  height: 3px;
+  background: var(--grade-1);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='3'%3E%3Cpath d='M0 1.5 Q1.5 0 3 1.5 T6 1.5' fill='none' stroke='black' stroke-width='1'/%3E%3C/svg%3E") repeat-x 0 0 / 6px 3px;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='3'%3E%3Cpath d='M0 1.5 Q1.5 0 3 1.5 T6 1.5' fill='none' stroke='black' stroke-width='1'/%3E%3C/svg%3E") repeat-x 0 0 / 6px 3px;
+}
+.practice-feedback { margin: 8px 2px 0; }
+.practice-feedback-line { margin: 0 0 3px; font-size: 13.5px; line-height: 1.45; color: var(--ink-soft); }
+.practice-feedback-line.muted { color: var(--ink-faint); font-style: italic; }
+.practice-note { margin: 10px 0 0; font-size: 13.5px; line-height: 1.4; color: var(--ink-soft); }
+.practice-waiting, .practice-fault { margin: 6px 0; }
+
+/* Each word on two lines: the word, its meaning and the ways to it; under
+   them its three answers, each with its colour along its foot, as the
+   reviews' answers have it, and the question mark saying what they mean. */
+.practice-words { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; }
+/* The question over the answers is a section's heading, as a panel's. */
+.practice-grades-label { padding: 0; }
+.practice-word {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px 10px 12px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.practice-word-head { display: flex; align-items: flex-start; gap: 8px; min-height: 28px; }
+/* The meanings beside the word where both fit one line, else on a line of
+   their own under it, wrapping on (author 2026-11-30): laid out, not
+   measured, so every web view does the same. The buttons stay at the top. */
+.practice-word-named { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 8px; padding-top: 5px; }
+.practice-word-word { font-weight: 600; white-space: nowrap; }
+.practice-word-meaning { min-width: 0; font-size: 12.5px; line-height: 1.35; color: var(--ink-soft); overflow-wrap: anywhere; }
+.practice-word-tools { flex: none; margin: 0 -6px 0 0; }
+.practice-word-answers { display: flex; align-items: center; gap: 8px; }
+.practice-word-answers .practice-answers { flex: 1; min-width: 0; margin: 0; }
+/* All three as ordinary buttons; the one chosen set apart only by its
+   colour along its foot (author 2026-11-17). */
+.practice-answers .row-button { min-height: 30px; }
+.learn-review-answers.practice-answers .row-button { box-shadow: 0 1px 1px var(--lift); }
+.learn-review-answers.practice-answers .row-button[aria-pressed="true"] { box-shadow: 0 1px 1px var(--lift), inset 0 -3px 0 var(--answer); }
+.learn-review-answers.practice-answers .row-button:active:not(:disabled) { box-shadow: none; }
+.practice-end .practice-story { margin-top: 14px; }
+/* The story whole, a language a panel, named as a reading's panels are. */
+/* The story's panels spaced as a reading's: the label close over its
+   text, the voice not making it taller (author 2026-11-29). */
+.practice-panel-label { margin: 8px 0 0; justify-content: space-between; }
+.practice-panel-label > button { margin-block: -4px; }
+.practice-panel { font-size: 14px; line-height: 1.55; white-space: normal; }
+.practice-panel-pane + .practice-panel-pane > .practice-panel-label { margin-top: 14px; }
+.practice-rest { margin-top: 22px; }
+/* At the story's end the ways on follow what stands above them and scroll
+   with it, the foot held by nothing (author 2026-11-23). */
+.learn-window .learn-review-bar.practice-end-bar { position: static; flex-wrap: wrap; margin: 22px -12px 0; }
+.practice-end-bar .practice-rest-line { flex: 1 0 100%; margin: 0 0 2px; text-align: left; font-size: 12.5px; }
+/* A word of a story lights up its counterpart and nothing more: no hand,
+   nothing to click (author 2026-11-17). */
+.learn-window .words .w { cursor: default; }
+/* A word of the language learned is picked as in a reading, once the
+   answer stands and in the story at the end (author 2026-11-18). */
+.learn-window .practice-pickable .w { cursor: pointer; }
+.practice-picked-area { margin: 4px 0 16px; }
+/* Under the story's two panels, apart from their last line. */
+.practice-panel-pane + .practice-picked-area { margin: 12px 0 0; }
+/* On a word's page among the card's fields, spaced as one of them. */
+.card-form > .practice-picked-area { margin: 0 0 -8px; }
+/* Under a card's examples in the reviews: its row's edge on the examples'
+   edges, its text where theirs begins. */
+.learn-examples > .practice-picked-area { margin: 6px 0 0; }
+.learn-examples > .practice-picked-area .row::before { left: 0; }
+.practice-rest-line { margin: 0; font-size: 14px; line-height: 1.45; color: var(--ink-soft); }
+
+/* The round's story, at its end. */
+.practice-story { margin-top: 28px; text-align: left; }
+.practice-story-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.practice-story-head .learn-heading { margin: 0; }
+
+/* Which way a word will be asked, on a card kept in the vocabulary. */
+.card-direction-choice {
+  max-width: 60%;
+  font: inherit;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--field);
+  color: inherit;
+}
+.card-direction-choice {
+  align-self: flex-start;
+  max-width: 100%;
+  font: inherit;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--field);
+  color: inherit;
+}
+
+/* The vocabulary at a phone's width (learn-sheet.js): a language's line
+   of what is due holds its name, then its counts at the box's right edge
+   (author 2026-11-23) and the way on; the list keeps the word, its meaning
+   and how well it sits — when it came is there to sort by, not to read on
+   a narrow screen. */
+:root[data-system="ios"] .learn-today { display: flex; flex-direction: column; gap: 8px; }
+:root[data-system="ios"] .learn-today-row {
+  grid-template-columns: auto 1fr auto;
+  column-gap: 12px;
+  min-height: 44px;
+  padding: 10px 10px 10px 12px;
+}
+/* A language's page on a phone: the language named as large as an area's
+   list is. */
+:root[data-system="ios"] .learn-ways-title { font-size: 26px; font-weight: 650; margin-top: 4px; }
+/* A phone's list: on white without a frame, as a word's page has its
+   parts, the word, its meaning
+   under it in grey, how well it sits at the right across both lines; a
+   hairline between words. */
+:root[data-system="ios"] .learn-tables { grid-template-columns: minmax(0, 1fr) auto; }
+:root[data-system="ios"] .learn-table { padding: 0; background: var(--field); border: 0; border-radius: 9px; overflow: hidden; }
+:root[data-system="ios"] .learn-table .learn-added { display: none; }
+:root[data-system="ios"] .learn-window .learn-row { row-gap: 2px; padding: 9px 12px; border-radius: 0; }
+:root[data-system="ios"] .learn-rows > .learn-row + .learn-row { border-top: 1px solid var(--line); }
+:root[data-system="ios"] .learn-rows-heading { padding: 18px 0 8px; }
+:root[data-system="ios"] .learn-row .learn-word { grid-column: 1; grid-row: 1; }
+:root[data-system="ios"] .learn-row .learn-meaning { grid-column: 1; grid-row: 2; font-size: 0.9em; }
+:root[data-system="ios"] .learn-row .learn-mark { grid-column: 2; grid-row: 1 / 3; }
+/* An answer's name stands in the middle of its button however many lines
+   it takes. */
+:root[data-system="ios"] .learn-review-answers .row-button { justify-content: center; }
+/* A time as wide as the system draws it. */
+.settings input.count[type="time"] { width: auto; min-width: 84px; }
+/* A word's page on a phone: the pencil and the dots beside the word, on
+   its first line, spaced as a reading's row's card and dots. */
+:root[data-system="ios"] .learn-entry > .learn-entry-head > .learn-actions { gap: 6px; padding-top: 0; margin-right: -6px; }
+
+/* A phone's search, as tall as the row of choices over it, then how many
+   words are listed (a fixed width, so the field keeps still), the filter
+   and the order (learn-view.js), each by its symbol alone, the system's
+   own list over it. */
+.learn-find { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.learn-find .learn-search { flex: 1 1 auto; width: 100%; min-width: 0; margin-bottom: 0; height: 31px; min-height: 31px; padding: 0 30px 0 10px; }
+.learn-find .learn-count-line { flex: none; min-width: 4.6em; margin-right: 2px; text-align: right; font-size: 12.5px; color: var(--ink-faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.learn-sort { position: relative; flex: none; display: flex; align-items: center; justify-content: center; width: 28px; height: 31px; color: var(--ink-soft); }
+.learn-sort svg { width: 19px; height: 19px; }
+.learn-sort .learn-sort-name { display: none; }
+.learn-filter.on { color: var(--brand); }
+/* A computer's filter names what it holds beside its symbol, its list
+   in the window's own type size (author 2026-11-23); search, count and
+   filter as tall as a computer's field, the count with as much room at
+   either side. */
+:root:not([data-system="ios"]) .learn-find { gap: 0; }
+:root:not([data-system="ios"]) .learn-find .learn-search { height: 28px; min-height: 28px; padding: 0 28px 0 9px; }
+:root:not([data-system="ios"]) .learn-find .learn-count-line { min-width: 0; margin: 0 6px 0 12px; }
+.learn-filter.named { width: auto; height: 28px; gap: 5px; padding: 0 6px; border-radius: 7px; white-space: nowrap; }
+.learn-filter.named svg { width: 16px; height: 16px; }
+.learn-filter.named select { font-size: 13px; }
+.learn-filter-name { font-size: 13px; }
+@media (hover: hover) {
+  .learn-filter.named:hover { background: var(--lift); }
+}
+/* The article a word or meaning is not sorted by. */
+.learn-article { color: var(--ink-faint); font-weight: inherit; }
+/* A meaning is grey already: its article fainter still. */
+.learn-meaning .learn-article { color: color-mix(in srgb, var(--ink-faint) 55%, transparent); }
+.learn-sort select { position: absolute; inset: 0; width: 100%; opacity: 0; font-size: 16px; }
+/* Hidden from the terms, on a line of its own under how the word stands. */
+.learn-state + .learn-state-hidden { margin-top: -8px; }
+
+/* A page's line with its way back stays at the top while the page scrolls
+   under it, divided from it only then (author 2026-11-18): the
+   vocabulary's pages, and every sheet's way back on a phone. */
+.learn-window .learn-top {
+  position: sticky;
+  /* Held at the scroller's edge, not below its padding. */
+  top: -12px;
+  z-index: 3;
+  margin: -12px -12px 0;
+  padding: 12px 12px 10px;
+  background: var(--ground);
+  border-bottom: 1px solid transparent;
+}
+.learn-window.scrolled .learn-top { border-bottom-color: var(--line); }
+/* Under every page's top line, on every sheet, the same room before what
+   follows (author 2026-11-18): whatever that is brings no margin of its own. */
+.learn-window .learn-top { margin-bottom: 16px; }
+.learn-window .learn-top + * { margin-top: 0; }
+.settings-sheet .sheet-top {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--ground);
+  border-bottom: 1px solid transparent;
+}
+.settings-sheet.scrolled .sheet-top { border-bottom-color: var(--line); }
+/* A page with no title line — the vocabulary's list, the settings' list —
+   has the same line at the screen's top edge while something has gone up
+   past it (author 2026-11-25). */
+:root[data-system="ios"] .settings-sheet::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 5;
+  height: 1px;
+  background: transparent;
+  pointer-events: none;
+}
+:root[data-system="ios"] .settings-sheet.scrolled:has(.sheet-top[hidden])::before,
+:root[data-system="ios"] .learn-sheet:has(.learn-window.scrolled):not(:has(.learn-top))::before { background: var(--line); }
+/* The card's first field heading stands in a line as tall as its plus:
+   its words sit lower in it, so less room above it reads as the same. */
+.card-layer .sheet-top { top: -12px; margin: -12px -12px 8px; padding: 12px 12px 10px; }
+/* On a phone every sheet's top line is one height and stands at the very
+   top, resting or scrolled (author 2026-11-18): its scroller keeps no room
+   above it, since WebKit holds a line at its scroller's edge or below its
+   room there depending on where the line sits, and a line taller for its
+   buttons stood lower. */
+:root[data-system="ios"] .learn-sheet .learn-window,
+:root[data-system="ios"] .card-layer .card-window { padding-top: 0; }
+:root[data-system="ios"] .learn-sheet .learn-window .learn-top,
+:root[data-system="ios"] .card-layer .sheet-top { top: 0; margin-top: 0; }
+:root[data-system="ios"] .learn-sheet .learn-window .learn-top,
+:root[data-system="ios"] .settings-sheet .sheet-top {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 52px;
+}
+.phone-sheet-body > .sheet-top { top: -4px; margin: -4px -16px 0; padding: 12px 16px 10px; }
+.phone-sheet-body > .sheet-top + .phone-sheet-title { margin-top: 16px; }
+/* What stays at a sheet's foot sits as low as the bar of the reading under
+   it, with no more room under its buttons than that bar keeps under its
+   symbols (author 2026-11-18). */
+:root[data-system="ios"] .card-layer > .card-actions,
+:root[data-system="ios"] .learn-sheet .learn-review-bar { padding-top: 8px; padding-bottom: 4px; }
+/* That the card is new, and how many meanings the answer holds, under
+   what is asked. */
+.learn-review-front > .learn-review-senses-line { flex: 1 1 100%; margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+.learn-review-front :is(.learn-review-senses, .learn-review-new) { display: inline-block; font-size: 13px; line-height: 20px; }
+

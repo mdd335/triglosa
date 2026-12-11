@@ -30,7 +30,6 @@ import {
   accessibilityGranted,
   keyLabels,
   openAccessibilitySettings,
-  readSelection,
   insertText,
   requestAccessibility,
   takenShortcuts,
@@ -437,6 +436,57 @@ test("a model that refuses a temperature is asked without one, and only it", asy
   assert.deepStrictEqual(impl.calls.map((c) => c.reasoning_effort), ["none", "none", "none"], "the reasoning rung untouched");
 });
 
+test("a question asked with thinking keeps it to itself: nothing it meets is kept for the others", async () => {
+  /* The practising story is the one question asked with thinking (author
+     2026-11-29); every other goes on without. */
+  const plain = picky(() => false);
+  const llm = createLlmBackend({ endpoint: "http://x/v1", model: "m" }, plain);
+  assert.strictEqual(await llm.chat({ system: "s", user: "u", maxTokens: 100, think: "low" }), "fine");
+  await llm.chat({ system: "s", user: "u", maxTokens: 100 });
+  assert.deepStrictEqual(plain.calls.map((c) => c.reasoning_effort), ["low", "none"]);
+  /* A field refused by this question alone is left out of it, and only of it. */
+  const warm = picky((sent) => sent.reasoning_effort === "low" && "temperature" in sent);
+  warm.refusal = "`temperature` is not supported with reasoning.";
+  const second = createLlmBackend({ endpoint: "http://x/v1", model: "m" }, warm);
+  assert.strictEqual(await second.chat({ system: "s", user: "u", maxTokens: 100, temperature: 0.8, think: "low" }), "fine");
+  await second.chat({ system: "s", user: "u", maxTokens: 100, temperature: 0 });
+  assert.deepStrictEqual(warm.calls.map((c) => [c.reasoning_effort, "temperature" in c]), [["low", true], ["low", false], ["none", true]]);
+  /* A service that will not think on request: asked as every other question. */
+  const cold = picky((sent) => sent.reasoning_effort === "low");
+  cold.refusal = "Unsupported value: reasoning_effort 'low' is not supported.";
+  const third = createLlmBackend({ endpoint: "http://x/v1", model: "m" }, cold);
+  assert.strictEqual(await third.chat({ system: "s", user: "u", maxTokens: 100, think: "low" }), "fine");
+  assert.deepStrictEqual(cold.calls.map((c) => c.reasoning_effort), ["low", "none"]);
+  assert.strictEqual(third.reasoning, "none", "the rung untouched");
+});
+
+test("a thinking question that fails in a way only it may cause is asked once without thinking", async () => {
+  /* A provider that cannot think on request: 400 with no field named. */
+  const vague = picky((sent) => sent.reasoning_effort === "low");
+  vague.refusal = "Provider returned error";
+  const llm = createLlmBackend({ endpoint: "http://x/v1", model: "m" }, vague);
+  assert.strictEqual(await llm.chat({ system: "s", user: "u", maxTokens: 100, think: "low" }), "fine");
+  assert.deepStrictEqual(vague.calls.map((c) => c.reasoning_effort), ["low", "none"]);
+  /* A slow machine that thought past the time. */
+  const calls = [];
+  const slow = async (_url, init) => {
+    const sent = JSON.parse(init.body);
+    calls.push(sent.reasoning_effort);
+    if (sent.reasoning_effort === "low") throw Object.assign(new Error("The operation timed out."), { name: "TimeoutError" });
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "fine" } }] }) };
+  };
+  assert.strictEqual(await createLlmBackend({ endpoint: "http://x/v1", model: "m" }, slow).chat({ system: "s", user: "u", maxTokens: 100, think: "low" }), "fine");
+  assert.deepStrictEqual(calls, ["low", "none"]);
+  /* A wrong key is said at once: the plain question would meet it too. */
+  const locked = async () => ({ ok: false, status: 401, statusText: "Unauthorized", headers: { get: () => "" }, text: async () => "" });
+  await assert.rejects(createLlmBackend({ endpoint: "http://x/v1", model: "m" }, locked).chat({ system: "s", user: "u", maxTokens: 100, think: "low" }), (error) => error.fault?.kind === "key");
+});
+
+test("a reasoning block never closed, the room run out, is thinking and not an answer", () => {
+  assert.throws(() => readAnswer({ choices: [{ finish_reason: "length", message: { content: "<think>Let me plan the story. SENTENCE: draft" } }] }), (error) => error.onlyReasoned);
+  assert.strictEqual(readAnswer({ choices: [{ message: { content: "<think>plan</think>SENTENCE: Hola." } }] }), "SENTENCE: Hola.");
+});
+
 test("a model that wants its length limit under the newer name gets it there", async () => {
   /* OpenAI's reasoning models: "Unsupported parameter: 'max_tokens' is not
      supported with this model. Use 'max_completion_tokens' instead." */
@@ -665,6 +715,47 @@ test("the note carries the reader's own mapping and nothing else", async () => {
   assert.deepStrictEqual(sent.fields, { Wort: "fianza", Bedeutung: "Kaution" });
 });
 
+/* An AnkiConnect older than its rework of 2026 sets the deck in a way
+   Anki 26 no longer reads: every note landed in "Default", whatever deck it
+   named (author 2026-12-06). The card is looked for after it is added and
+   moved where it belongs; only where it cannot be is that said. */
+function deckOf(start, { moves = true } = {}) {
+  const asked = [];
+  let lies = start;
+  const post = async (raw) => {
+    const { action, params } = JSON.parse(raw);
+    asked.push(action);
+    if (action === "version") return JSON.stringify({ result: 6 });
+    if (action === "addNote") return JSON.stringify({ result: 41 });
+    if (action === "findCards") return JSON.stringify({ result: params.query === "nid:41" ? [42] : [] });
+    if (action === "cardsInfo") return JSON.stringify({ result: params.cards.map((cardId) => ({ cardId, deckName: lies })) });
+    if (action === "changeDeck") {
+      if (moves) lies = params.deck;
+      return JSON.stringify({ result: null, error: moves ? null : "refused" });
+    }
+    return JSON.stringify({ result: [] });
+  };
+  return { asked, post };
+}
+const TARGET = { deck: "Español::Verbos", noteType: "Basic", fields: { term: "Front", meaning: "Back", note: "" } };
+
+test("a card Anki put into another deck is moved into the one chosen", async () => {
+  const wrong = deckOf("Default");
+  assert.deepStrictEqual(await createAnkiBackend(wrong.post).add({ term: "x", meaning: "y" }, TARGET), { kind: "saved", detail: "" });
+  assert.ok(wrong.asked.includes("changeDeck"));
+  const right = deckOf("Español::Verbos");
+  assert.strictEqual((await createAnkiBackend(right.post).add({ term: "x", meaning: "y" }, TARGET)).kind, "saved");
+  assert.ok(!right.asked.includes("changeDeck"), "a card where it belongs is left alone");
+  const cased = deckOf("español::verbos");
+  assert.strictEqual((await createAnkiBackend(cased.post).add({ term: "x", meaning: "y" }, TARGET)).kind, "saved");
+  assert.ok(!cased.asked.includes("changeDeck"), "Anki's deck names know no case");
+});
+
+test("a card that cannot be moved says where it lies", async () => {
+  const stuck = deckOf("Default", { moves: false });
+  assert.deepStrictEqual(await createAnkiBackend(stuck.post).add({ term: "x", meaning: "y" }, TARGET), { kind: "misplaced", detail: "", lies: "Default" });
+});
+
 test("markup in a card is escaped and its line breaks survive", async () => {
   let sent = null;
   const anki = createAnkiBackend(async (raw) => {
@@ -768,7 +859,9 @@ test("a server that says how long to wait is believed, within reason", () => {
   assert.strictEqual(retryDelay("", 0), 1200, "no header means the plain backoff");
   assert.strictEqual(retryDelay("3", 0), 3000);
   assert.strictEqual(retryDelay("1", 0), 1200, "never shorter than the backoff");
-  assert.strictEqual(retryDelay("99999", 0), 1200, "longer than the timeout is not a wait");
+  assert.strictEqual(retryDelay("99999", 0), 20000, "a long request is waited out only so far");
+  assert.strictEqual(retryDelay("60", 0), 20000);
+  assert.strictEqual(retryDelay("15", 0), 15000);
   assert.strictEqual(retryDelay("not a number", 1), 2400);
 });
 
@@ -802,14 +895,45 @@ test("only an installed pair is one the run may use", async () => {
   assert.strictEqual(await backend.pairStatus("de", "pl"), PAIR_DOWNLOADABLE);
 });
 
+test("a pair not yet installed is asked about again", async () => {
+  /* A pack is fetched in the settings, a window of its own, while the reading
+     window lives on — on the iPhone for days. An answer kept from before the
+     download said the pack was missing long after it was there. */
+  let answer = "es supported";
+  let asked = 0;
+  const backend = createTranslationBackend({ helperUrl: "http://h" }, async (url) => {
+    if (String(url).endsWith("/ping")) return new Response("ok");
+    asked++;
+    return new Response(answer);
+  });
+  assert.strictEqual(await backend.pairStatus("de", "es"), PAIR_DOWNLOADABLE);
+  answer = "es installed";
+  assert.strictEqual(await backend.pairStatus("de", "es"), PAIR_INSTALLED);
+  assert.strictEqual(await backend.pairStatus("de", "es"), PAIR_INSTALLED);
+  assert.strictEqual(asked, 2, "an installed pair is kept");
+});
+
+test("a translation that failed has its pair asked about again", async () => {
+  /* What stands in an empty panel is decided by this answer, and it must be
+     the device's answer now, not one kept from before. */
+  let answer = "es installed";
+  const backend = createTranslationBackend({ helperUrl: "http://h" }, async (url) => {
+    if (String(url).endsWith("/ping")) return new Response("ok");
+    if (String(url).includes("/translate")) return new Response("failed", { status: 500 });
+    return new Response(answer);
+  });
+  assert.strictEqual(await backend.pairStatus("de", "es"), PAIR_INSTALLED);
+  answer = "es supported";
+  assert.strictEqual(await backend.translate("de", "es", "Hallo"), "");
+  assert.strictEqual(await backend.pairStatus("de", "es"), PAIR_DOWNLOADABLE);
+});
+
 test("the helper's recognition comes back as lines with their boxes", async () => {
   assert.deepStrictEqual(readRecognized("36 36 666 69\tWiderspruch einlegen\n39 85 775 103\tAls wir ankamen\n\nbroken line\n1 2 3 4\t  "),
-    [{ t: "Widerspruch einlegen", b: [36, 36, 666, 69], c: [] }, { t: "Als wir ankamen", b: [39, 85, 775, 103], c: [] }]);
-  assert.deepStrictEqual(readRecognized("0 0 30 10\tab c\t0 10,10 18,18 22,22 30")[0].c, [[0, 10], [10, 18], [18, 22], [22, 30]],
-    "and where each character stands");
-  assert.deepStrictEqual(readRecognized("0 0 300 40 -21\tschräg\t")[0], { t: "schräg", b: [0, 0, 300, 40], s: -21, c: [] },
+    [{ t: "Widerspruch einlegen", b: [36, 36, 666, 69] }, { t: "Als wir ankamen", b: [39, 85, 775, 103] }]);
+  assert.deepStrictEqual(readRecognized("0 0 300 40 -21\tschräg")[0], { t: "schräg", b: [0, 0, 300, 40], s: -21 },
     "and how the line slopes");
-  assert.deepStrictEqual(readRecognized("640 480\n0 0 300 40 0\tganz\t").map((line) => line.f), [[640, 480]],
+  assert.deepStrictEqual(readRecognized("640 480\n0 0 300 40 0\tganz").map((line) => line.f), [[640, 480]],
     "and how large the piece was");
   let asked = "";
   const backend = createTranslationBackend({ helperUrl: "http://h" }, async (url) => {
@@ -817,7 +941,7 @@ test("the helper's recognition comes back as lines with their boxes", async () =
     asked = String(url);
     return new Response("0 0 10 10\tHola");
   });
-  assert.deepStrictEqual(await backend.recognize("/tmp/a b.png", [1.4, 2, 30, 40], ["es", "de"]), [{ t: "Hola", b: [0, 0, 10, 10], c: [] }]);
+  assert.deepStrictEqual(await backend.recognize("/tmp/a b.png", [1.4, 2, 30, 40], ["es", "de"]), [{ t: "Hola", b: [0, 0, 10, 10] }]);
   assert.ok(asked.includes("path=%2Ftmp%2Fa%20b.png&rect=1,2,30,40&langs=es,de"), asked);
   const silent = createTranslationBackend({ helperUrl: "http://h" }, async () => { throw new Error("nothing there"); });
   assert.strictEqual(await silent.recognize("/tmp/a.png", [0, 0, 1, 1]), null, "no helper, no answer — not an empty one");
@@ -828,6 +952,25 @@ test("without the helper nothing is known about a pair, which is not the same as
     throw new Error("nothing there");
   });
   assert.strictEqual(await backend.pairStatus("de", "es"), "");
+});
+
+test("a translation refused at once is asked once more, and not a third time", async () => {
+  let asked = 0;
+  const backend = createTranslationBackend({ helperUrl: "http://h" }, async (url) => {
+    if (String(url).endsWith("/ping")) return new Response("ok 2");
+    asked++;
+    return asked === 1 ? new Response("translation failed", { status: 500 }) : new Response("hola");
+  });
+  assert.strictEqual(await backend.translate("de", "es", "hallo"), "hola");
+  assert.strictEqual(asked, 2);
+  asked = 0;
+  const never = createTranslationBackend({ helperUrl: "http://h" }, async (url) => {
+    if (String(url).endsWith("/ping")) return new Response("ok 2");
+    asked++;
+    return new Response("translation failed", { status: 500 });
+  });
+  assert.strictEqual(await never.translate("de", "es", "hallo"), "");
+  assert.strictEqual(asked, 2);
 });
 
 test("a question that ran out of time knows nothing either", async () => {
@@ -961,10 +1104,9 @@ test("outside the app the window seam answers instead of reaching for the shell"
   stop();
 });
 
-test("reading and replacing refuse with the same word the shell would use", async () => {
+test("replacing refuses with the same word the shell would use", async () => {
   /* The window turns these words into sentences in the reader's own
      language, so they have to be the words and not descriptions of them. */
-  await assert.rejects(readSelection(), /accessibility/);
   await assert.rejects(insertText(0, "text"), /accessibility/);
 });
 
@@ -1075,7 +1217,7 @@ test("on a phone a picture's text is asked of the app itself, and a cancelled pi
     const { pasteHeld } = await import("../../src/platform/env.js");
     let chosen = 0;
     assert.deepStrictEqual(await readPicture("camera", ["de", "es"], () => chosen++),
-      { lines: [{ t: "Hola mundo", b: [10, 20, 200, 40], c: [] }], by: "device" });
+      { lines: [{ t: "Hola mundo", b: [10, 20, 200, 40] }], by: "device" });
     assert.deepStrictEqual(asked.at(-1), { command: "apple_translation", route: "/recognize?from=picked&langs=de,es", body: "" });
     assert.strictEqual(asked.at(-2).route, "/pick?from=camera", "the system's sheet first");
     await readPicture("files", ["de"], () => chosen++, { cancel: "Abbrechen", done: "Übersetzen" });
@@ -1127,4 +1269,44 @@ test("the search's service is named as the settings name it, and a phone's is no
   assert.strictEqual(searchNameFor(SEARCH_URLS.google), "Google");
   assert.strictEqual(searchNameFor(SEARCH_URLS.brave), "Brave Search");
   assert.strictEqual(searchNameFor("x-web-search://?"), "");
+});
+
+test("Anki that cannot even be started is given two seconds, not fourteen", async () => {
+  const anki = createAnkiBackend(async () => { throw new Error("down"); });
+  const waited = [];
+  const wait = async (ms) => { waited.push(ms); };
+  const refused = async () => { throw new Error("Anki is not installed."); };
+  assert.strictEqual(await anki.start(wait, refused), false);
+  assert.strictEqual(waited.length, 3);
+  waited.length = 0;
+  assert.strictEqual(await anki.start(wait, async () => {}), false);
+  assert.strictEqual(waited.length, 20, "a start that took still gets the long wait");
+});
+
+test("an answer that ran out of room with something written is handed over and said to be cut", async () => {
+  const answer = (content, finish_reason) => async () => ({
+    ok: true, status: 200, json: async () => ({ choices: [{ message: { content }, finish_reason }] }),
+  });
+  let cut = 0;
+  const llm = (reply) => createLlmBackend({ endpoint: "http://x/v1", model: "m" }, answer(...reply));
+  assert.strictEqual(await llm(["Der alte Hund ging über den", "length"]).chat({ system: "s", user: "u", maxTokens: 10, onCut: () => cut++ }),
+    "Der alte Hund ging über den");
+  assert.strictEqual(cut, 1);
+  await llm(["Der Hund.", "stop"]).chat({ system: "s", user: "u", maxTokens: 10, onCut: () => cut++ });
+  assert.strictEqual(cut, 1, "a whole answer is not reported");
+});
+
+test("two windows' worth of callers asking for the app's fetch at once both get the shell's", async () => {
+  /* The second caller once left with the page's own fetch while the
+     shell's module was still loading — and the card window kept it, so
+     Apple's translation could not be reached from it at all. */
+  globalThis.__TAURI_INTERNALS__ = {};
+  try {
+    const { appFetch } = await import("../../src/platform/env.js?concurrent-fetch");
+    const [first, second] = await Promise.all([appFetch(), appFetch()]);
+    assert.strictEqual(first, second);
+    assert.notStrictEqual(second, globalThis.fetch);
+  } finally {
+    delete globalThis.__TAURI_INTERNALS__;
+  }
 });

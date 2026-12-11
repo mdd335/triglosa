@@ -34,6 +34,7 @@ struct Photograph {
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 enum Framed {
     /// The Mac: the framed piece's file and its size.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     File(PathBuf, [u32; 4]),
     /// Windows: the framed piece itself.
     Picture(ocr::Picture),
@@ -86,6 +87,7 @@ fn is_overlay(label: &str) -> bool {
     label.starts_with(LABEL)
 }
 
+#[cfg(target_os = "macos")]
 fn folder(app: &AppHandle) -> Option<PathBuf> {
     let dir = app.path().app_cache_dir().ok()?.join("screen");
     std::fs::create_dir_all(&dir).ok()?;
@@ -227,178 +229,6 @@ fn pick(app: &AppHandle) {
             fail(app, "capture");
         }
     }
-}
-
-/// The piece of the screen read around the pointer: where its top left
-/// stands on the screen and how much of the screen one of its pixels
-/// covers — points on the Mac, the screen's pixels on Windows, as the
-/// highlight counts — so what was read can be lit up where it stands.
-static AROUND: Mutex<Option<(f64, f64, f64)>> = Mutex::new(None);
-
-/// How much of the screen around the pointer is read, in points: a word's
-/// line and those beside it, or enough lines for a sentence around it.
-const AROUND_WORD: (f64, f64) = (640.0, 140.0);
-const AROUND_SENTENCE: (f64, f64) = (1500.0, 480.0);
-
-/// The piece around a point, kept inside the display it is on — the
-/// system cuts off what lies beyond, and the piece would then not start
-/// where it is reckoned to. Near an edge the point is off its middle.
-/// `display` is the display's left, top, width and height.
-fn within(
-    (px, py): (f64, f64),
-    (wide, high): (f64, f64),
-    display: Option<(f64, f64, f64, f64)>,
-) -> (f64, f64, f64, f64) {
-    let (x, y) = (px - wide / 2.0, py - high / 2.0);
-    let Some((left, top, width, height)) = display else {
-        return (x, y, wide, high);
-    };
-    let (wide, high) = (wide.min(width), high.min(height));
-    (
-        x.clamp(left, left + width - wide),
-        y.clamp(top, top + height - high),
-        wide,
-        high,
-    )
-}
-
-/// Where a program hands over no text under the pointer: a piece of the
-/// screen around it photographed, without anything shown, and the reading
-/// window told where in it the pointer stands, so it can find the word or
-/// the sentence there in what the recogniser reads (`pointer-screen`). A
-/// shortcut is never left unanswered: where there is no piece the window
-/// is told why (`pointer-failed`) — `permission` where the Mac may not
-/// photograph the screen, `screen` where the photograph was not taken.
-pub fn under_pointer(app: &AppHandle, sentence: bool) {
-    let piece = if permitted() {
-        around_pointer(app, sentence).ok_or("screen")
-    } else {
-        Err("permission")
-    };
-    match piece {
-        Ok((at, size)) => {
-            let _ = app.emit_to(
-                crate::desktop::reading_label().as_str(),
-                "pointer-screen",
-                PointerScreen { sentence, at, size },
-            );
-        }
-        Err(reason) => {
-            let _ = app.emit_to(
-                crate::desktop::reading_label().as_str(),
-                "pointer-failed",
-                reason,
-            );
-        }
-    }
-}
-
-/// The piece around the pointer, photographed: where the pointer stands in
-/// it and how large it is, in its pixels. None where it could not be taken.
-fn around_pointer(app: &AppHandle, sentence: bool) -> Option<([f64; 2], [f64; 2])> {
-    let (wide, high) = if sentence {
-        AROUND_SENTENCE
-    } else {
-        AROUND_WORD
-    };
-    #[cfg(target_os = "macos")]
-    let piece = {
-        let Some((px, py)) = mac::pointer() else {
-            return None;
-        };
-        let (x, y, wide, high) = within((px, py), (wide, high), mac::display_at(px, py));
-        let Some(dir) = folder(app) else {
-            return None;
-        };
-        let file = dir.join("around.png");
-        let _ = std::fs::remove_file(&file);
-        let rect = format!("{},{},{},{}", x.round(), y.round(), wide, high);
-        let taken = std::process::Command::new("/usr/sbin/screencapture")
-            .args(["-x", "-t", "png", "-R", &rect])
-            .arg(&file)
-            .status()
-            .is_ok_and(|status| status.success());
-        let Some((width, height)) = std::fs::read(&file).ok().and_then(|bytes| png_size(&bytes))
-        else {
-            return None;
-        };
-        if !taken {
-            return None;
-        }
-        let per_pixel = wide / width as f64;
-        *AROUND.lock().unwrap() = Some((x.round(), y.round(), per_pixel));
-        *FRAMED.lock().unwrap() = Some(Framed::File(file, [0, 0, width, height]));
-        Some((
-            [(px - x.round()) / per_pixel, (py - y.round()) / per_pixel],
-            [width as f64, height as f64],
-        ))
-    };
-    #[cfg(target_os = "windows")]
-    let piece = {
-        let Some((px, py)) = windows_screen::pointer() else {
-            return None;
-        };
-        let scale = app
-            .monitor_from_point(px as f64, py as f64)
-            .ok()
-            .flatten()
-            .map_or(1.0, |monitor| monitor.scale_factor());
-        let (w, h) = ((wide * scale) as i32, (high * scale) as i32);
-        let (x, y) = (px - w / 2, py - h / 2);
-        let Ok((width, height, bgra)) = windows_screen::copy(x, y, w, h) else {
-            return None;
-        };
-        *AROUND.lock().unwrap() = Some((x as f64, y as f64, 1.0));
-        *FRAMED.lock().unwrap() = Some(Framed::Picture(ocr::Picture::from_bgra(
-            width, height, &bgra,
-        )));
-        Some((
-            [(px - x) as f64, (py - y) as f64],
-            [width as f64, height as f64],
-        ))
-    };
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let piece: Option<([f64; 2], [f64; 2])> = {
-        let _ = (app, wide, high);
-        None
-    };
-    piece
-}
-
-/// The screen read around the pointer although the program handed over
-/// something: the window found only a word where a sentence was asked for.
-#[tauri::command]
-pub fn screen_under_pointer(app: AppHandle, sentence: bool) {
-    std::thread::spawn(move || under_pointer(&app, sentence));
-}
-
-/// Told to the reading window: what the shortcut asked for, where the
-/// pointer stands in the piece read around it and how large the piece is,
-/// in its pixels.
-#[derive(Clone, Serialize)]
-struct PointerScreen {
-    sentence: bool,
-    at: [f64; 2],
-    size: [f64; 2],
-}
-
-/// What was read around the pointer lit up where it stands: boxes in the
-/// piece's pixels, left, top, right, bottom, one a line.
-#[tauri::command]
-pub fn light_screen(app: AppHandle, boxes: Vec<[f64; 4]>) {
-    let Some((x, y, per_pixel)) = *AROUND.lock().unwrap() else {
-        return;
-    };
-    let marks = boxes
-        .iter()
-        .map(|[left, top, right, bottom]| crate::capture::Mark {
-            x: x + left * per_pixel,
-            y: y + top * per_pixel,
-            width: (right - left) * per_pixel,
-            height: (bottom - top) * per_pixel,
-        })
-        .collect();
-    std::thread::spawn(move || crate::highlight::show(&app, marks));
 }
 
 /// Whether a file's name says it is a picture the recognisers read.
@@ -695,58 +525,10 @@ fn bmp(width: usize, height: usize, bgra: &[u8]) -> Vec<u8> {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use std::ffi::c_void;
-
-    #[repr(C)]
-    struct Point {
-        x: f64,
-        y: f64,
-    }
-
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
         pub fn CGPreflightScreenCaptureAccess() -> bool;
         pub fn CGRequestScreenCaptureAccess() -> bool;
-        fn CGEventCreate(source: *const c_void) -> *const c_void;
-        fn CGEventGetLocation(event: *const c_void) -> Point;
-        fn CGGetDisplaysWithPoint(
-            point: Point,
-            max: u32,
-            displays: *mut u32,
-            count: *mut u32,
-        ) -> i32;
-        fn CGDisplayBounds(display: u32) -> crate::highlight::Rect;
-    }
-
-    #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
-        fn CFRelease(object: *const c_void);
-    }
-
-    /// Where the pointer is, in points from the top left of the main
-    /// display — as screencapture counts and the highlight draws.
-    pub fn pointer() -> Option<(f64, f64)> {
-        unsafe {
-            let event = CGEventCreate(std::ptr::null());
-            if event.is_null() {
-                return None;
-            }
-            let point = CGEventGetLocation(event);
-            CFRelease(event);
-            Some((point.x, point.y))
-        }
-    }
-
-    /// The left, top, width and height of the display a point is on, in
-    /// the same points.
-    pub fn display_at(x: f64, y: f64) -> Option<(f64, f64, f64, f64)> {
-        let (mut display, mut count) = (0u32, 0u32);
-        let found = unsafe { CGGetDisplaysWithPoint(Point { x, y }, 1, &mut display, &mut count) };
-        if found != 0 || count == 0 {
-            return None;
-        }
-        let bounds = unsafe { CGDisplayBounds(display) };
-        Some((bounds.x, bounds.y, bounds.width, bounds.height))
     }
 }
 
@@ -757,13 +539,6 @@ mod windows_screen {
         GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT,
         DIB_RGB_COLORS, SRCCOPY,
     };
-
-    /// Where the pointer is, in the screen's pixels.
-    pub fn pointer() -> Option<(i32, i32)> {
-        let mut point = windows::Win32::Foundation::POINT::default();
-        unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point) }.ok()?;
-        Some((point.x, point.y))
-    }
 
     /// An image file as a picture, through the Windows Imaging Component,
     /// which reads every format the system knows.
@@ -872,48 +647,6 @@ mod windows_screen {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_piece_around_the_pointer_stays_on_its_display() {
-        let display = Some((0.0, 0.0, 1440.0, 900.0));
-        assert_eq!(
-            within((700.0, 400.0), (640.0, 140.0), display),
-            (380.0, 330.0, 640.0, 140.0),
-            "in the middle, the pointer is the piece's middle"
-        );
-        assert_eq!(
-            within((130.0, 30.0), (640.0, 140.0), display),
-            (0.0, 0.0, 640.0, 140.0),
-            "at the top left corner, moved in"
-        );
-        assert_eq!(
-            within((1430.0, 890.0), (1100.0, 480.0), display),
-            (340.0, 420.0, 1100.0, 480.0),
-            "at the bottom right corner, moved in"
-        );
-        assert_eq!(
-            within(
-                (2000.0, 100.0),
-                (640.0, 140.0),
-                Some((1440.0, -200.0, 800.0, 600.0))
-            ),
-            (1600.0, 30.0, 640.0, 140.0),
-            "a second display beside the first"
-        );
-        assert_eq!(
-            within(
-                (100.0, 100.0),
-                (1100.0, 480.0),
-                Some((0.0, 0.0, 800.0, 400.0))
-            ),
-            (0.0, 0.0, 800.0, 400.0),
-            "a display smaller than the piece"
-        );
-        assert_eq!(
-            within((100.0, 100.0), (640.0, 140.0), None),
-            (-220.0, 30.0, 640.0, 140.0)
-        );
-    }
 
     #[test]
     fn a_bmp_says_its_size_and_runs_from_the_top() {

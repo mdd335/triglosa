@@ -24,7 +24,6 @@
    reading applies it to the panels the settings give it, so a text in the
    chosen language itself gets the configured one in that place. */
 
-import { languagePack } from "./languages/index.js";
 
 export const MAX_PANELS = 3;
 
@@ -50,12 +49,6 @@ export function panelLanguages(source, languages, choice = null) {
    the reader added. */
 export function configuredCount(source, languages) {
   return panelLanguages(source, languages).length;
-}
-
-/* The two languages a text gets translated into. The word explanation has to
-   name the same two, or field A points at the wrong panel. */
-export function targetLanguages(source, languages) {
-  return panelLanguages(source, languages).slice(1);
 }
 
 export function panelLanguage(index, source, languages) {
@@ -106,10 +99,4 @@ export function chooseLanguage(choice, { codes, configured, index, code }) {
     else swaps[original] = code;
   }
   return Object.keys(swaps).length || added ? { swaps, added } : null;
-}
-
-/* The English name of a panel's language, for the prompts — they are written
-   in English and name the languages in it. */
-export function panelEnglishName(index, source, languages) {
-  return languagePack(panelLanguage(index, source, languages)).englishName;
 }

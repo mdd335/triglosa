@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert";
 import { parseHeadword } from "../../src/parse/headword.js";
-import { headwordsFor } from "../../src/ask.js";
+import { cardHeadword, makeCard, translateText, translationTokens } from "../../src/ask.js";
+import { meaningsText } from "../../src/card.js";
 
 test("a noun comes back with its article", () => {
   assert.strictEqual(parseHeadword("la caja", "caja", "es"), "la caja");
@@ -15,6 +16,14 @@ test("a capital may change, and nothing else", () => {
   assert.strictEqual(parseHeadword("bezahlen", "Bezahlen", "de"), "bezahlen");
 });
 
+test("an article asked with the word is written small", () => {
+  /* A dictionary line opening with a capital: "Die Häuser" for "las casas". */
+  assert.strictEqual(parseHeadword("Die Häuser", "Die Häuser", "de"), "die Häuser");
+  assert.strictEqual(parseHeadword("Las casas", "Las casas", "es"), "las casas");
+  assert.strictEqual(parseHeadword("L'arbre", "L'arbre", "fr"), "l'arbre");
+  assert.strictEqual(parseHeadword("die Häuser", "die Häuser", "de"), "die Häuser");
+});
+
 test("anything but an article of the word's own language is refused", () => {
   /* A different word, an explanation, an article of another language. */
   assert.strictEqual(parseHeadword("el cajón", "caja", "es"), "caja");
@@ -23,23 +32,6 @@ test("anything but an article of the word's own language is refused", () => {
   assert.strictEqual(parseHeadword("", "caja", "es"), "caja");
   /* An article glued on without a space, where the language does not elide. */
   assert.strictEqual(parseHeadword("lacaja", "caja", "es"), "caja");
-});
-
-test("a card is asked about only on the sides whose language names articles", async () => {
-  const asked = [];
-  const llm = { chat: async ({ user }) => { const word = user.split("\n")[0]; asked.push(word); return { caja: "la caja", Kasse: "die Kasse", bezahlen: "bezahlen" }[word] || word; } };
-  const card = { term: "caja", termLanguage: "es", meaning: "Kasse, bezahlen", meaningLanguage: "de", note: "x" };
-  const better = await headwordsFor(llm, card);
-  assert.deepStrictEqual([better.term, better.meaning, better.note], ["la caja", "die Kasse, bezahlen", "x"]);
-  asked.length = 0;
-  assert.strictEqual(await headwordsFor(llm, { term: "checkout", termLanguage: "en", meaning: "касса", meaningLanguage: "ru" }), null);
-  assert.deepStrictEqual(asked, [], "English and Russian name no articles, so nothing is asked");
-});
-
-test("a side too long to be a headword is left alone", async () => {
-  const llm = { chat: async () => { throw new Error("not asked"); } };
-  const card = { term: "estar en las nubes todo el día", termLanguage: "es", meaning: "", meaningLanguage: "de" };
-  assert.strictEqual(await headwordsFor(llm, card), null);
 });
 
 test("a capital at the start is the model's habit, not the word's", () => {
@@ -78,24 +70,6 @@ test("a second form that is no form of the word is dropped, and the word keeps i
   assert.strictEqual(parseHeadword("el maestro / la maestra", "profesor", "es"), "profesor");
 });
 
-test("two meanings that come back as the same pair stand once", async () => {
-  const llm = { chat: async ({ user }) => { const word = user.split("\n")[0]; return { Lehrer: "der Lehrer / die Lehrerin", Lehrerin: "der Lehrer / die Lehrerin", Schule: "die Schule" }[word] || word; } };
-  const card = { term: "teacher", termLanguage: "en", meaning: "Lehrer;\nLehrerin", meaningLanguage: "de" };
-  assert.strictEqual((await headwordsFor(llm, card)).meaning, "der Lehrer / die Lehrerin");
-  const two = { ...card, meaning: "Lehrer; Schule; Lehrerin" };
-  assert.strictEqual((await headwordsFor(llm, two)).meaning, "der Lehrer / die Lehrerin; die Schule");
-});
-
-test("a side is a noun only where the other side is one too", async () => {
-  const answers = { moreno: "el moreno / la morena", braun: "braun", "dunkelhäutig": "dunkelhäutig", caja: "la caja", Kasse: "die Kasse" };
-  const llm = { chat: async ({ user }) => { const word = user.split("\n")[0]; return answers[word] || word; } };
-  assert.strictEqual(await headwordsFor(llm, { term: "moreno", termLanguage: "es", meaning: "braun;\ndunkelhäutig", meaningLanguage: "de" }), null);
-  const both = await headwordsFor(llm, { term: "caja", termLanguage: "es", meaning: "Kasse", meaningLanguage: "de" });
-  assert.deepStrictEqual([both.term, both.meaning], ["la caja", "die Kasse"]);
-  /* A side whose language names no articles tells nothing. */
-  assert.strictEqual((await headwordsFor(llm, { term: "moreno", termLanguage: "es", meaning: "brown", meaningLanguage: "en" })).term, "el moreno / la morena");
-});
-
 test("an elided article stands only before a letter its language elides it in front of", () => {
   assert.strictEqual(parseHeadword("l'/la malade", "malade", "fr"), "malade");
   assert.strictEqual(parseHeadword("l' malade / la malade", "malade", "fr"), "malade");
@@ -106,4 +80,61 @@ test("an elided article stands only before a letter its language elides it in fr
   assert.strictEqual(parseHeadword("l’acqua", "acqua", "it"), "l’acqua");
   assert.strictEqual(parseHeadword("l'acteur / l'actrice", "acteur", "fr"), "l'acteur / l'actrice");
   assert.strictEqual(parseHeadword("le/la malade", "malade", "fr"), "le/la malade");
+});
+
+/* A card as it is made asks the headword question as the base form's line
+   does (makeCard): only where a language names articles, never of what is
+   too long to be a headword. */
+const asking = (answers, asked = []) => ({
+  async chat(question) {
+    if (/as the headword of a/.test(question.system)) { asked.push(question.user); return answers[question.user] || question.user; }
+    if (/dictionary lists it under/.test(question.system)) return answers.base || question.user.replace(/^Words \([^)]*\): /, "");
+    if (/bilingual dictionary/.test(question.system)) return answers.dictionary || "";
+    return "";
+  },
+});
+
+test("a card is asked about only on the sides whose language names articles", async () => {
+  const asked = [];
+  const card = await makeCard(asking({ caja: "la caja", Kasse: "die Kasse", dictionary: "Kasse |" }, asked),
+    { term: "caja", termLanguage: "es", meanings: [], meaningLanguage: "de", note: "" }, { level: "B1" });
+  assert.deepStrictEqual([card.term, meaningsText(card.meanings)], ["la caja", "die Kasse"]);
+  asked.length = 0;
+  await makeCard(asking({ dictionary: "касса |" }, asked), { term: "checkout", termLanguage: "en", meanings: [], meaningLanguage: "ru", note: "" }, { level: "B1" });
+  assert.deepStrictEqual(asked, [], "English and Russian name no articles, so nothing is asked");
+});
+
+test("what is too long to be a headword is left alone", async () => {
+  const llm = { chat: async () => { throw new Error("not asked"); } };
+  assert.strictEqual(await cardHeadword(llm, { word: "estar en las nubes todo el día", source: "es" }), "estar en las nubes todo el día");
+});
+
+test("two meanings that come back as the same pair stand once", async () => {
+  const card = await makeCard(asking({ base: "teacher", dictionary: "Lehrer |\nLehrerin |", Lehrer: "der Lehrer / die Lehrerin", Lehrerin: "der Lehrer / die Lehrerin" }),
+    { term: "teacher", termLanguage: "en", meanings: [], meaningLanguage: "de", note: "" }, { level: "B1" });
+  assert.strictEqual(meaningsText(card.meanings), "der Lehrer / die Lehrerin");
+});
+
+test("a side is a noun only where the other side is one too; meanings that tell nothing leave the headword whole", async () => {
+  const answers = { moreno: "el moreno / la morena", braun: "braun", "dunkelhäutig": "dunkelhäutig", caja: "la caja", Kasse: "die Kasse" };
+  const make = (term, dictionary, meaningLanguage = "de") => makeCard(asking({ ...answers, base: term, dictionary }),
+    { term, termLanguage: "es", meanings: [], meaningLanguage, note: "" }, { level: "B1" });
+  const brown = await make("moreno", "braun |\ndunkelhäutig |");
+  assert.deepStrictEqual([brown.term, meaningsText(brown.meanings)], ["moreno", "braun;\ndunkelhäutig"]);
+  const both = await make("caja", "Kasse |");
+  assert.deepStrictEqual([both.term, meaningsText(both.meanings)], ["la caja", "die Kasse"]);
+  /* A side whose language names no articles tells nothing: the headword
+     stands, a person's two forms too (run 115: "el abogado / la abogada"
+     beside "lawyer"). */
+  assert.strictEqual((await make("moreno", "brown |", "en")).term, "el moreno / la morena");
+});
+
+test("a translation's room grows with the text, within what servers accept", async () => {
+  assert.strictEqual(translationTokens("short"), 2000);
+  assert.strictEqual(translationTokens("x".repeat(2000)), 5000);
+  assert.strictEqual(translationTokens("x".repeat(100000)), 8192);
+  let asked;
+  const llm = { chat: async (request) => { asked = request; return "ok"; } };
+  await translateText(llm, { text: "y".repeat(2000), target: "de" });
+  assert.strictEqual(asked.maxTokens, 5000);
 });
