@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { shownInput, wordsPrompt } from "../../src/prompts/words.js";
 import {
   abbreviationPrompt,
+  baseFormPrompt,
   meaningPrompt,
   synonymPrompt,
   tenseNames,
@@ -16,6 +17,7 @@ import {
 import { annotateVerbsPrompt, findVerbsPrompt } from "../../src/prompts/verbs.js";
 import { alternativesInput, alternativesPrompt, readerSpelling } from "../../src/prompts/translation.js";
 import { detectPrompt } from "../../src/prompts/detect.js";
+import { headwordPrompt } from "../../src/prompts/card.js";
 import { SUPPORTED, languagePack } from "../../src/languages/index.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -511,5 +513,32 @@ test("the word-class question offers the genders the pack names, and none where 
   assert.ok(!wordClassPrompt({ source: "Spanish", inText: false }).includes("THIS text"));
   for (const code of ["ar", "de", "en", "es", "fr", "it", "pt", "ru"]) {
     assert.ok(Array.isArray(languagePack(code).grammar.genders), `${code} names its genders`);
+  }
+});
+
+test("a card's person goes to the masculine only where the card writes both forms, and a word of its own stays (run 168)", () => {
+  const both = baseFormPrompt({ source: "Russian", inText: false, bothForms: true });
+  assert.match(both, /ALWAYS the masculine singular/);
+  assert.match(both, /word of its own for a woman or a girl, not the masculine with another ending, stays as given/);
+  assert.doesNotMatch(both, /relation/);
+  const english = baseFormPrompt({ source: "English", inText: false });
+  assert.doesNotMatch(english, /masculine/, "a card that writes one form keeps the one given");
+  assert.match(english, /keeps the gender of the form given/);
+  assert.match(english, /An animal/);
+  assert.doesNotMatch(baseFormPrompt({ source: "German" }), /An animal/);
+  const russian = headwordPrompt({ language: "Russian", articles: false });
+  assert.match(russian, /<masculine form> \/ <feminine form>/);
+  assert.doesNotMatch(russian, /definite article in front/);
+  assert.match(headwordPrompt({ language: "German" }), /definite article in front/);
+});
+
+test("a card's word says whether it is a noun only where the card names both forms (run 169)", () => {
+  const both = baseFormPrompt({ source: "Spanish", inText: false, bothForms: true });
+  assert.match(both, /<headword> \| <kind>/);
+  assert.match(both, /Where a meaning is given, it decides/);
+  assert.match(both, /If you are not sure: noun/);
+  for (const plain of [baseFormPrompt({ source: "English", inText: false }), baseFormPrompt({ source: "Spanish", bothForms: true })]) {
+    assert.doesNotMatch(plain, /<kind>/);
+    assert.match(plain, /the headword alone/);
   }
 });

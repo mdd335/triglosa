@@ -35,9 +35,12 @@ export const FAULTS = [
   /* 404 — the address is right as a host and wrong as a path, or the model
      name is not one this service has. */
   "notFound",
-  /* 400 — the service would not take the request. Almost always the model
-     name against a service that does not have it. */
+  /* 400 or 422 — the service would not take the request. Almost always the
+     model name against a service that does not have it. */
   "refused",
+  /* 402, or a 429 or 403 whose words are about money — the credit at the
+     provider is used up, and waiting changes nothing. */
+  "credit",
   /* 429 — too many requests. The app has already waited twice by the time
      this arrives. */
   "busy",
@@ -53,6 +56,9 @@ export const FAULTS = [
   /* The endpoint is there and holds no model, which LM Studio does with
      nothing loaded. */
   "noModel",
+  /* No model named for a service that lists hundreds (namesItsModel in
+     setup.js), where the first listed would be no choice at all. */
+  "unnamedModel",
   /* Windows: the program in front runs as administrator, which this app
      cannot read from. Said by the capture. */
   "elevated",
@@ -95,12 +101,24 @@ export function faultForRefusal(extra = {}) {
   return fault(pathUnknown(extra.detail) ? "notFound" : "refused", extra);
 }
 
+/* The statuses a service refuses a request with: 400 nearly everywhere,
+   422 where a validator answers (DeepSeek, Mistral). */
+export const isRefusal = (status) => status === 400 || status === 422;
+
+/* A refusal about money, by its words: OpenAI answers a used-up account with
+   429 "You exceeded your current quota, please check your plan and billing
+   details", which waiting would never cure. */
+function aboutCredit(detail) {
+  return /billing|balance|credits?\b|insufficient[_ ]quota|payment/i.test(String(detail || ""));
+}
+
 /* Which kind an HTTP answer is. */
 export function faultForStatus(status, detail) {
+  if (status === 402 || ((status === 429 || status === 403) && aboutCredit(detail))) return fault("credit", { status, detail });
   if (status === 401 || status === 403) return fault(keyStoreFailed ? "keyStore" : "key", { status, detail });
   if (status === 404) return fault("notFound", { status, detail });
-  if ((status === 400 || status === 405) && pathUnknown(detail)) return fault("notFound", { status, detail });
-  if (status === 400) return fault("refused", { status, detail });
+  if ((isRefusal(status) || status === 405) && pathUnknown(detail)) return fault("notFound", { status, detail });
+  if (isRefusal(status)) return fault("refused", { status, detail });
   if (status === 429) return fault("busy", { status, detail });
   if (status >= 500) return fault("server", { status, detail });
   return fault("status", { status, detail });

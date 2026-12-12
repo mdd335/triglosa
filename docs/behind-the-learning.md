@@ -51,7 +51,7 @@ flowchart TD
   BFM --> WF["Q8 · The word for it, the other way (Q2 where no entry comes)"]
   WF --> ENTRY
 
-  BF --> HW["Q18 · The word as a headword: its article, a person's two forms"]
+  BF -->|"a noun"| HW["Q18 · The word as a headword: its article, a person's two forms"]
   BF --> ENTRY["Q8 · The word's dictionary entry, with its sentence: the sense there first"]
   BF --> BM["Q17 · The base form of each meaning it brought"]
   ENTRY --> MW["Q18 · Each meaning written as a headword"]
@@ -66,8 +66,13 @@ flowchart TD
   class BF,BFM,WF,HW,ENTRY,BM,MW,SENT,EX model
 ```
 
-- Q18 is asked only in a language whose pack names its articles, and of
-  three words at most.
+- Q18 is asked only in a language whose pack names its articles, or in
+  Russian and Arabic, where it asks for a person's two forms alone, and of
+  three words at most. Q17 makes a person's word masculine only in those
+  languages and only where the feminine is the same word with another
+  ending, so that Q18 can write both; a word of its own for a woman stays.
+  There Q17 also says whether the word is a noun: Q18 is not asked of one
+  it calls no noun, nor of its meanings.
 - An expression too long to look up keeps the meaning it brought; a
   dictionary line of a word already in its base form keeps its entry. Q8 is
   then not asked.
@@ -243,7 +248,7 @@ word. Their rows are in
 
 | | Asks for | When | How many | Who answers otherwise |
 |---|---|---|---|---|
-| Q18 | a word or short phrase written as a dictionary's headword: a noun with its article, a person in both forms | a card's word and each of its meanings, in a language whose pack names articles; a word hidden from the terms | 1 each | nobody — the base form stands as it came |
+| Q18 | a word or short phrase written as a dictionary's headword: a noun with its article, a person in both forms | a card's word and each of its meanings, in a language whose pack names articles, and in Russian and Arabic for a person's pair alone; a word hidden from the terms | 1 each | nobody — the base form stands as it came |
 | Q19 | a card's sentence or example translated, the card's word or one of its meanings in it where that reads naturally | a card as it opens, with a sentence; a sentence's or example's arrow | 1 | Apple's translation (Mac and iPhone) |
 | Q20 | one more meaning, another sense or another word for it, or none; asked with thinking | the meanings' plus | 1 | nobody — the field stays the reader's |
 | Q21 | at most two notes on using the word right; asked with thinking | the notes' AI button | 1; once more where they failed or came back empty | nobody |

@@ -8,7 +8,8 @@
    reader as "no verbs found", which is worse than a message. */
 
 import { stripModelWrapping } from "../text.js";
-import { fault, faultForRefusal, faultForStatus, faultForThrow } from "../faults.js";
+import { namesItsModel, quietFields } from "../setup.js";
+import { fault, faultForRefusal, faultForStatus, faultForThrow, isRefusal } from "../faults.js";
 
 /* Every error that leaves this file carries a fault: which kind of failure it
    was, in a form the window can put into the reader's own language. The
@@ -65,6 +66,27 @@ export function pickModel(ids) {
   return tuned[0] || usable[0] || list[0];
 }
 
+/* An answer's text. Most services send a string; some send a list of parts
+   — Mistral, once a model thinks: a part of thinking, then parts of text.
+   Only the text is the answer. */
+function textOf(content) {
+  if (!Array.isArray(content)) return content;
+  return content.filter((part) => part?.type === "text").map((part) => part.text || "").join("");
+}
+
+/* Whether an answer shows thinking behind it: the reasoning a service sends
+   beside the text, a part of thinking, or thinking tokens counted. Where a
+   service hides it all (Anthropic), nothing can be said. */
+export function thoughtIn(body) {
+  const message = body?.choices?.[0]?.message || {};
+  return Boolean(
+    String(message.reasoning_content || "").trim()
+    || String(message.reasoning || "").trim()
+    || (Array.isArray(message.content) && message.content.some((part) => part?.type === "thinking"))
+    || (body?.usage?.completion_tokens_details?.reasoning_tokens || 0) > 0,
+  );
+}
+
 /* What a well-formed answer looks like, and what to do with the two ways it
    can be malformed. */
 export function readAnswer(body, onCut = null) {
@@ -78,19 +100,14 @@ export function readAnswer(body, onCut = null) {
   }
   const choice = (body.choices && body.choices[0]) || {};
   const message = choice.message || {};
-  const content = stripModelWrapping(message.content);
+  const content = stripModelWrapping(textOf(message.content));
   /* An empty answer with thinking behind it means the model spent the budget
-     before it began writing. Three ways an endpoint says so: its own field,
-     OpenRouter's, or nothing at all but a request that ended on "length".
+     before it began writing. An endpoint says so by the signs of `thoughtIn`,
+     or by nothing at all but a request that ended on "length".
      The flag is what lets `chat` ask again with room instead of handing the
      reader an empty section. */
   if (!content) {
-    const thought =
-      String(message.reasoning_content || "").trim() ||
-      String(message.reasoning || "").trim() ||
-      (body.usage?.completion_tokens_details?.reasoning_tokens || 0) > 0 ||
-      choice.finish_reason === "length";
-    if (thought) {
+    if (thoughtIn(body) || choice.finish_reason === "length") {
       const error = throwing(
         "The model only reasoned — it never wrote an answer.",
         "thinking",
@@ -152,10 +169,10 @@ export function nextReasoningMode(current, error) {
   return REASONING_LADDER[REASONING_LADDER.indexOf(current) + 1] || "";
 }
 
-/* A 400 naming reasoning is the one refusal worth answering differently. Any
-   other 400 is a wrong request and asking again changes nothing. */
+/* A refusal naming reasoning is the one worth answering differently. Any
+   other refusal is a wrong request and asking again changes nothing. */
 export function refusesReasoning(status, detail) {
-  return status === 400 && /reason/i.test(String(detail || ""));
+  return isRefusal(status) && /reason/i.test(String(detail || ""));
 }
 
 /* Fields of the request a service may refuse by name, and what is sent
@@ -169,30 +186,42 @@ export function refusesReasoning(status, detail) {
    The thinking field goes only where the service does not know it at all
    (author 2026-11-10): a model that must think says so, and climbs the
    ladder above instead. Left out, nothing is added for thinking — a model
-   that thinks anyway still runs out of room and is refused by name. */
+   that thinks anyway still runs out of room and is refused by name. So does
+   a service's own switch (`quietFields`), where the service refuses it. */
 export const REFUSABLE = {
   temperature: null,
   max_tokens: "max_completion_tokens",
   reasoning_effort: null,
+  thinking: null,
 };
 
 const UNKNOWN_FIELD = /unrecognized|unknown|unsupported|not supported|not permitted|not allowed|extra (inputs|fields)|unexpected/i;
 const MUST_THINK = /mandatory|required|cannot be disabled|must/i;
+/* A refusal of the value rather than the field — OpenAI's "Unsupported
+   value: 'reasoning_effort' does not support 'none' with this model.
+   Supported values are: 'low', …" — is a model that cannot stop thinking,
+   not a service that does not know the field. */
+const VALUE_REFUSED = /\bvalues?\b|['"`]none['"`]/i;
 
-/* Which of those a 400 names, or nothing. */
+/* Which of those a refusal names, or nothing. */
 export function refusedField(status, detail) {
-  if (status !== 400) return "";
+  if (!isRefusal(status)) return "";
   const said = String(detail || "");
   return Object.keys(REFUSABLE).find((field) => new RegExp(`\\b${field}\\b`, "i").test(said)
-    && (field !== "reasoning_effort" || (UNKNOWN_FIELD.test(said) && !MUST_THINK.test(said)))) || "";
+    && (field !== "reasoning_effort"
+      || (UNKNOWN_FIELD.test(said) && !MUST_THINK.test(said) && !VALUE_REFUSED.test(said)))) || "";
 }
 
-export function chatPayload({ model, system, user, maxTokens, temperature, reasoning, refused = new Set() }) {
+/* `quiet`: a service's own fields for answering without thinking
+   (`quietFields`), sent on the ladder's rungs and never with a question
+   asked with thinking. */
+export function chatPayload({ model, system, user, maxTokens, temperature, reasoning, refused = new Set(), quiet = {} }) {
   const mode = reasoning || "none";
   const fields = {
     temperature: typeof temperature === "number" ? temperature : DEFAULT_TEMPERATURE,
     max_tokens: maxTokens,
     reasoning_effort: mode,
+    ...(REASONING_LADDER.includes(mode) ? quiet : {}),
   };
   const sent = {};
   for (const [field, value] of Object.entries(fields)) {
@@ -220,7 +249,9 @@ async function errorDetail(response) {
     const raw = await response.text();
     if (!raw) return "";
     try {
-      const body = JSON.parse(raw);
+      /* Google's own endpoint wraps its refusal in a list. */
+      const parsed = JSON.parse(raw);
+      const body = Array.isArray(parsed) ? parsed[0] : parsed;
       return String(body?.error?.message || body?.message || "").slice(0, 200);
     } catch {
       /* A web page is not a message anybody wrote for the reader. */
@@ -231,15 +262,47 @@ async function errorDetail(response) {
   }
 }
 
+/* A 400 that names neither a field of REFUSABLE nor thinking: Google's own
+   endpoint answers "none" with "Request contains an invalid argument.", and
+   which part it means can only be found by asking again. */
+function unexplained(error) {
+  return isRefusal(error.status) && !error.refusedField && !error.reasoningRefused;
+}
+
+/* What may be changed to find out, one change at a time from the request
+   that was refused: "minimal" first, the one change that keeps a model quiet
+   that refuses "none"; then each other field of REFUSABLE left out or
+   renamed. One change only, so that what was measured stays as it was
+   wherever it is taken. The thinking field is never left out on a guess:
+   a model that refuses both rungs without a word may be one that must
+   think, and without the field it thinks as it likes — the cost the ladder
+   above stops at. It goes only where a service names it as unknown. */
+export function probes(reasoning, refused) {
+  const changes = [];
+  if (reasoning === REASONING_LADDER[0]) changes.push({ reasoning: REASONING_LADDER[1], refused });
+  for (const field of Object.keys(REFUSABLE)) {
+    if (field === "reasoning_effort" || field === "thinking" || refused.has(field)) continue;
+    changes.push({ reasoning, refused: new Set([...refused, field]) });
+  }
+  return changes;
+}
+
 /* settings: { endpoint, apiKey, model }. model may be empty, in which case
    the endpoint is asked what it has. fetchImpl exists so tests can answer
    without a server. */
 export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch) {
   const base = trimSlash(endpoint);
   let chosen = model || "";
+  const quiet = quietFields(endpoint);
   let reasoning = REASONING_LADDER[0];
   /* The fields this endpoint refused (REFUSABLE), found once and kept. */
   let refused = new Set();
+  /* The search after a refusal that named nothing (`probes`): one at a
+     time, shared by the questions refused together, and made only once. */
+  let probing = null;
+  let probed = false;
+  /* Whether an answer showed thinking behind it, for the connection test. */
+  let thought = false;
 
   const headers = () => ({
     "Content-Type": "application/json",
@@ -338,20 +401,22 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
         error.status = code;
         throw error;
       }
-      if (attempt < RETRIES && RETRY_STATUS.includes(response.status)) {
+      /* What the endpoint said, not only that it said no. "Answered 400 Bad
+         Request" alone throws the reason away — and the reason is sometimes
+         the whole of it: the GLM family refuses a request that asks it not
+         to think, and there is a rung for that. Read before waiting, too: a
+         429 about used-up credit is not waited out. */
+      const detail = await errorDetail(response);
+      const found = faultForStatus(response.status, detail);
+      if (attempt < RETRIES && RETRY_STATUS.includes(response.status) && found.kind !== "credit") {
         const wait = retryDelay(response.headers?.get?.("retry-after"), attempt);
         await new Promise((done) => setTimeout(done, wait));
         continue;
       }
-      /* What the endpoint said, not only that it said no. "Answered 400 Bad
-         Request" alone throws the reason away — and the reason is sometimes
-         the whole of it: the GLM family refuses a request that asks it not
-         to think, and there is a rung for that. */
-      const detail = await errorDetail(response);
       const error = throwing(
         `The endpoint answered ${response.status} ${response.statusText}.` +
           (detail ? ` ${detail}` : ""),
-        faultForStatus(response.status, detail),
+        found,
       );
       error.status = response.status;
       error.reasoningRefused = refusesReasoning(response.status, detail);
@@ -360,13 +425,35 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
     }
   }
 
+  /* Each change of `probes` in turn, until one is answered: that one is kept
+     for every later question and its answer returned. A refusal again goes on
+     to the next; anything else — no connection, the time run out — ends the
+     search and is said. Nothing answered: null. */
+  async function probe(ask) {
+    for (const state of probes(reasoning, refused)) {
+      try {
+        const body = await ask(state);
+        ({ reasoning, refused } = state);
+        return body;
+      } catch (error) {
+        if (!isRefusal(error.status)) throw error;
+      }
+    }
+    return null;
+  }
+
   async function listModels() {
     const body = await request("/models", { method: "GET" }, MODEL_LIST_TIMEOUT_MS);
     return (body.data || []).map((m) => m.id).filter(Boolean);
   }
 
+  function refuseUnnamed() {
+    if (namesItsModel(endpoint)) throw throwing("No model is named for this service.", "unnamedModel");
+  }
+
   async function modelName() {
     if (chosen) return chosen;
+    refuseUnnamed();
     const ids = await listModels();
     chosen = pickModel(ids);
     if (!chosen) throw throwing("The endpoint has no model loaded.", "noModel");
@@ -383,9 +470,11 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
        Only without a name is the endpoint asked what it has. */
     async test() {
       if (chosen) {
+        thought = false;
         await backend.chat({ system: "Reply with OK.", user: "OK?", maxTokens: 32, temperature: 0 });
-        return { reachable: true, models: [chosen], chosen };
+        return { reachable: true, models: [chosen], chosen, thinks: thought };
       }
+      refuseUnnamed();
       const ids = await listModels();
       return { reachable: true, models: ids, chosen: pickModel(ids) };
     },
@@ -406,6 +495,8 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
         if (typeof thought === "string") return thought;
         onPlain?.(thought.plain);
       }
+      /* An answer the search brought, read on the next turn. */
+      let found = null;
       for (;;) {
         /* Which rung this attempt is using. A reading asks eight questions at
            once, so by the time one of them fails another may already have
@@ -416,22 +507,39 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
            text. */
         const used = reasoning;
         const without = refused;
+        const ask = (state) => request(
+          "/chat/completions",
+          {
+            method: "POST",
+            body: JSON.stringify(chatPayload({ model: name, system, user, maxTokens, temperature, quiet, ...state })),
+          },
+          REQUEST_TIMEOUT_MS,
+        );
         try {
-          const body = await request(
-            "/chat/completions",
-            {
-              method: "POST",
-              body: JSON.stringify(
-                chatPayload({ model: name, system, user, maxTokens, temperature, reasoning: used, refused: without }),
-              ),
-            },
-            REQUEST_TIMEOUT_MS,
-          );
+          const body = found || await ask({ reasoning: used, refused: without });
+          found = null;
+          if (thoughtIn(body)) thought = true;
           return readAnswer(body, onCut);
         } catch (error) {
           if (reasoning !== used || refused !== without) continue;
           if (error.refusedField && !without.has(error.refusedField)) {
             refused = new Set([...without, error.refusedField]);
+            continue;
+          }
+          /* The one question that starts the search is answered by it, read
+             as any answer is; the others refused meanwhile ask again on
+             what it found. */
+          if (unexplained(error) && !probed) {
+            const own = !probing;
+            if (own) probing = probe(ask);
+            let body;
+            try {
+              body = await probing;
+            } finally {
+              probed = true;
+            }
+            if (!body) throw error;
+            if (own) found = body;
             continue;
           }
           const next = nextReasoningMode(used, error);

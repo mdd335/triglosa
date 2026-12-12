@@ -88,7 +88,7 @@ import { modelSetup } from "./model-setup.js";
 import { exchangeFields, exchangeOnDisk } from "./vocabulary-exchange.js";
 import { chooseFolder, syncNow as syncNowAsked } from "../platform/sync.js";
 import { allowReminders } from "../platform/reminders.js";
-import { LOCAL_SERVERS } from "../setup.js";
+import { CLOUD_SERVICES, LOCAL_SERVERS, namesItsModel } from "../setup.js";
 
 /* Asked once for the whole session rather than once per rendering. Changing a
    language redraws this view, and a pair that was asked about before must not
@@ -350,23 +350,28 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
   endpoint.addEventListener("change", () => onChange({ ...settings, endpoint: endpoint.value }));
   const endpointRow = element("div", "with-presets");
   endpointRow.append(endpoint);
-  const endpointControl = element("div", "endpoint-rows");
-  endpointControl.append(endpointRow);
-  /* A computer can run a model of its own, and these two have known addresses. */
-  if (settings.way === "own" && !onPhone()) {
-    const servers = element("div", "with-presets");
-    for (const { name, endpoint: address } of LOCAL_SERVERS) {
-      const fill = element("button", null, text.endpointPreset(name));
-      fill.addEventListener("click", () => onChange({ ...settings, endpoint: address }));
-      servers.append(fill);
+  /* Under the field and its hint, buttons that fill in a known address: the
+     cloud's everywhere, a computer's own servers on a computer. */
+  if (settings.way !== "online") {
+    const endpointField = field({ label: text.endpoint, hint: text.endpointHints.own, control: endpointRow });
+    if (settings.way === "own") {
+      endpointField.append(element("p", "hint standalone", text.endpointFill));
+      const buttons = element("div", "with-presets address-fills");
+      for (const { name, endpoint: address } of phone ? CLOUD_SERVICES : [...CLOUD_SERVICES, ...LOCAL_SERVERS]) {
+        const fill = element("button", null, name);
+        fill.addEventListener("click", () => onChange({ ...settings, endpoint: address }));
+        buttons.append(fill);
+      }
+      endpointField.append(buttons);
     }
-    endpointControl.append(servers);
+    page.append(endpointField);
   }
-  if (settings.way !== "online") page.append(field({ label: text.endpoint, hint: text.endpointHints.own, control: endpointControl }));
 
   const model = textInput(settings.model);
   model.addEventListener("change", () => onChange({ ...settings, model: model.value }));
-  page.append(field({ label: text.model, hint: hintOf(text.modelHints), control: model }));
+  /* A service of hundreds of models wants one named (namesItsModel). */
+  const modelHint = settings.way === "own" && namesItsModel(settings.endpoint) ? text.modelHints.named : hintOf(text.modelHints);
+  page.append(field({ label: text.model, hint: modelHint, control: model }));
 
   /* The key never reaches the settings file, and it is never shown back
      either. The field stands empty and its placeholder carries the last four
@@ -420,8 +425,8 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
         },
         await modelFetch(),
       );
-      const { chosen } = await backend.test();
-      result.textContent = text.testOk(chosen);
+      const { chosen, thinks } = await backend.test();
+      result.textContent = text.testOk(chosen, thinks);
     } catch (error) {
       /* The whole point of this button is to say what is wrong, so it says it
          the way the rest of the window would: in the reader's language, with
@@ -931,16 +936,22 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
 
   startPage("about", text.groupAbout);
   /* The anonymous count, asked in the first steps and changed here, under
-     the version. Only a computer counts (stats.js). */
-  const [versionRow, ...aboutRest] = aboutFields(text, { settings, apiKey, findUpdate, storeCopy });
-  page.append(versionRow);
+     the help. Only a computer counts (stats.js). */
+  const [versionRow, project, help, ...aboutRest] = aboutFields(text, { settings, apiKey, findUpdate, storeCopy });
+  page.append(versionRow, project, help);
   if (!phone) {
     const stats = field({
       label: text.statsSetting,
       hint: `${text.statsHint} `,
       control: switchFor(settings.stats === true, (on) => onChange({ ...settings, stats: on })),
     });
-    stats.querySelector(".hint").append(...text.statsPrivacy((word) => textLink(word, PRIVACY_URL)), ` ${text.statsThanks}`);
+    /* The same heart as the rating's box, and a sentence of its own in
+       ordinary ink saying why a yes helps: both ask a favour of the reader. */
+    stats.classList.add("about-stats");
+    const statsTitle = stats.querySelector("label");
+    statsTitle.prepend(icon("heart"));
+    statsTitle.after(element("p", "about-links", text.statsWhy));
+    stats.querySelector(".hint").append(...text.statsPrivacy((word) => textLink(word, PRIVACY_URL)));
     page.append(stats);
   }
   page.append(...aboutRest);
@@ -1247,7 +1258,9 @@ function aboutFields(text, { settings, apiKey, findUpdate, storeCopy }) {
   const diagnosticsRow = element("div", "with-presets diagnostics");
   diagnosticsRow.append(diagnostics);
   const feedback = element("div", "field about-feedback");
-  feedback.append(element("label", null, text.groupFeedback), sentence(text.aboutIssues, ISSUES_URL, MAIL_URL), diagnosticsRow, element("p", "hint", text.diagnosticsHint));
+  const feedbackTitle = element("label", null, text.groupFeedback);
+  feedbackTitle.prepend(icon("heart"));
+  feedback.append(feedbackTitle, sentence(text.aboutIssues, ISSUES_URL, MAIL_URL), diagnosticsRow, element("p", "hint", text.diagnosticsHint));
 
   /* A rating in the store the app came from, above the feedback: on a phone,
      and on Windows once the copy is known to be the Store's. A box of its

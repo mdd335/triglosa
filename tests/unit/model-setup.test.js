@@ -12,7 +12,7 @@ globalThis.fetch = async () => { throw new TypeError("fetch failed"); };
 
 const { helpPrompt, modelSetup } = await import("../../src/ui/model-setup.js");
 const { MODEL_HELP_URL } = await import("../../src/updates.js");
-const { LOCAL_SERVERS, ONLINE, keyAccount, setupOf } = await import("../../src/setup.js");
+const { CLOUD_SERVICES, LOCAL_SERVERS, ONLINE, keyAccount, setupOf } = await import("../../src/setup.js");
 const { normalizeSettings } = await import("../../src/settings.js");
 const { labels } = await import("../../src/ui/labels.js");
 
@@ -129,19 +129,21 @@ for (const code of ["de", "en"]) {
     assert.strictEqual(help.querySelector("button").textContent, text.setupPromptCopy, "the prompt inside the fold");
   });
 
-  test(`online offers the free model to try, and the recommended one back (${code})`, async () => {
+  test(`online offers the free model to try, and the recommended one back from any other (${code})`, async () => {
+    const buttons = (view) => [...view.querySelectorAll(".setup-steps button")].map((button) => button.textContent);
     let { view, text, changes } = await draw(code, { way: "online", endpoint: ONLINE.endpoint, model: ONLINE.model });
-    const button = () => view.querySelector(".setup-free button");
     assert.ok(view.querySelector(".setup-free").textContent.includes(text.setupOnlineFree(ONLINE.free.title)));
-    assert.strictEqual(button().textContent, text.setupOnlineFreeTake);
-    button().click();
+    assert.deepStrictEqual(buttons(view), [text.setupOnlineFreeTake]);
+    view.querySelector(".setup-free button").click();
     assert.strictEqual(changes.at(-1).model, ONLINE.free.model);
     ({ view, text, changes } = await draw(code, changes.at(-1)));
-    assert.strictEqual(button().textContent, text.setupOnlinePaidTake);
+    assert.deepStrictEqual(buttons(view), [text.setupOnlinePaidTake]);
     assert.ok(view.querySelector(".setup-steps").textContent.includes(text.setupRecommended(ONLINE.title, false)),
       "not said to be filled in while another stands there");
-    button().click();
+    view.querySelector(".setup-steps button").click();
     assert.strictEqual(changes.at(-1).model, ONLINE.model);
+    ({ view, text } = await draw(code, { way: "online", endpoint: ONLINE.endpoint, model: "openai/gpt-6-luna" }));
+    assert.deepStrictEqual(buttons(view), [text.setupOnlinePaidTake, text.setupOnlineFreeTake], "a third model typed in: both");
   });
 
   test(`the guide stands open, a key stored or not, until the reader folds it away (${code})`, async () => {
@@ -203,13 +205,14 @@ for (const code of ["de", "en", "es", "fr", "it", "pt", "ru"]) {
     assert.ok(prompt.includes(MODEL_HELP_URL) && prompt.includes("macOS"));
     assert.ok(prompt.includes("Gemma 4 E4B") && prompt.includes("16"), "what a local model needs, for the chatbot to judge the computer");
     assert.ok(prompt.includes("Triglosa") && !/Triglosa {2}/.test(prompt), "no version outside the app, and no gap for it");
-    for (const { endpoint } of LOCAL_SERVERS) assert.ok(prompt.includes(endpoint), "a computer's local servers");
+    for (const { endpoint } of [...CLOUD_SERVICES, ...LOCAL_SERVERS]) assert.ok(prompt.includes(endpoint), "every address a button fills in");
     assert.ok(!prompt.includes("secret.example") && !prompt.includes("my-model"), "nothing from the settings");
     assert.doesNotMatch(prompt, /\$\{|undefined/);
     globalThis.TRIGLOSA_SYSTEM = "ios";
     try {
       const phone = await helpPrompt(labels(code, "ios"));
       assert.ok(phone.includes("iOS") && !phone.includes("127.0.0.1"), "a phone runs no server");
+      for (const { endpoint } of CLOUD_SERVICES) assert.ok(phone.includes(endpoint), "the cloud's addresses on a phone too");
       assert.ok(!phone.includes("Gemma") && !phone.includes("LM Studio"), "nor is cloud against local weighed there");
       assert.match(phone, /^[^\n]+\n\n[^\n]+\n\n\S/, "no empty paragraph where it would stand");
     } finally {

@@ -11,7 +11,7 @@
    No card, no "recommended", no plus and minus: nothing here may look like
    something Triglosa sells. */
 
-import { LOCAL_SERVERS, ONLINE, presetOf } from "../setup.js";
+import { CLOUD_SERVICES, LOCAL_SERVERS, ONLINE, presetOf } from "../setup.js";
 import { MODEL_HELP_URL } from "../updates.js";
 import { currentSystem, onPhone } from "../system.js";
 import { appVersion, copyText } from "../platform/env.js";
@@ -55,6 +55,16 @@ function guide(text, { title, model }, current, parts, folded, onFold) {
   }
   box.append(list, element("p", null, text.setupRecommended(title, current === model)));
   return box;
+}
+
+/* A model to put into the field: its button only while another stands
+   there, whichever that is. */
+function takeButton(label, model, settings, onChange) {
+  if (settings.model === model) return [];
+  const take = element("button", null, label);
+  take.type = "button";
+  take.addEventListener("click", () => onChange({ ...settings, model }));
+  return [take];
 }
 
 /* Whether the help fold stands open, in this window only. */
@@ -110,14 +120,12 @@ export function modelSetup({ text, settings, onChange, link }) {
       (word) => link(word, OPENROUTER_KEYS),
       (word) => link(word, OPENROUTER_PRIVACY),
     ), settings.guideFolded, foldGuide);
-    /* The free model, for a try before any credit, and the way back to
-       the recommended one once it stands in the field. */
+    /* The recommended model back, from the free one or any other typed in,
+       and the free model, for a try before any credit. */
+    box.append(...takeButton(text.setupOnlinePaidTake, ONLINE.model, settings, onChange));
     const free = element("div", "setup-free");
-    const tried = settings.model === ONLINE.free.model;
-    const take = element("button", null, tried ? text.setupOnlinePaidTake : text.setupOnlineFreeTake);
-    take.type = "button";
-    take.addEventListener("click", () => onChange({ ...settings, model: tried ? ONLINE.model : ONLINE.free.model }));
-    free.append(element("p", null, text.setupOnlineFree(ONLINE.free.title)), take);
+    free.append(element("p", null, text.setupOnlineFree(ONLINE.free.title)),
+      ...takeButton(text.setupOnlineFreeTake, ONLINE.free.model, settings, onChange));
     box.append(free);
     below.append(lineOf(text.setupOnlineLine), box);
   }
@@ -136,7 +144,7 @@ export async function helpPrompt(text) {
     app: ["Triglosa", await appVersion()].filter(Boolean).join(" "),
     system: SYSTEM_NAMES[currentSystem()] || SYSTEM_NAMES.mac,
     computer,
-    servers: computer ? LOCAL_SERVERS.map(({ name, endpoint }) => `${name} (${endpoint})`) : [],
+    servers: (computer ? [...CLOUD_SERVICES, ...LOCAL_SERVERS] : CLOUD_SERVICES).map(({ name, endpoint }) => `${name} (${endpoint})`),
     url: MODEL_HELP_URL,
     n: {
       page: text.groupModel,

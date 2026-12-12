@@ -5,6 +5,7 @@
 
 import test from "node:test";
 import assert from "node:assert";
+import fs from "node:fs";
 import { JSDOM } from "jsdom";
 
 const dom = new JSDOM("<!doctype html><div id=\"app\"></div>", { pretendToBeVisual: true });
@@ -477,6 +478,11 @@ test("further languages are offered below the three once there is a third, one e
   assert.deepStrictEqual(five.changes.at(-1).moreLanguages, ["fr", "es"]);
 });
 
+test("a hidden field is not drawn, whatever its own display says", () => {
+  const css = fs.readFileSync(new URL("../../src/ui/style.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.match(css, /(^|\n)\.field\[hidden\]\s*\{\s*display:\s*none;\s*\}/);
+});
+
 for (const code of ["de", "en", "es", "fr", "it", "pt", "ru"]) {
   test(`a box asking for a rating in the store the app came from (${code})`, async (t) => {
     t.after(() => { delete globalThis.TRIGLOSA_SYSTEM; });
@@ -496,6 +502,10 @@ for (const code of ["de", "en", "es", "fr", "it", "pt", "ru"]) {
     assert.strictEqual(sentence, text.aboutRate("ios"));
     assert.match(sentence, /App Store/);
     assert.strictEqual(phone.querySelector("button").textContent, text.rateNow);
+
+    const mac = draw("mac", async () => true);
+    await Promise.resolve();
+    assert.ok(mac.hidden, "the Mac's copy comes from no store with a rating");
 
     const direct = draw("windows", async () => false);
     await Promise.resolve();
@@ -528,6 +538,7 @@ for (const code of ["de", "en", "es", "fr", "it", "pt", "ru"]) {
     const feedback = about.querySelector(".about-feedback");
     assert.strictEqual(help.firstElementChild.textContent, text.groupHelp);
     assert.strictEqual(feedback.firstElementChild.textContent, text.groupFeedback);
+    assert.ok(feedback.querySelector("label svg"), "a heart before the feedback's name too");
 
     const project = help.previousElementSibling;
     assert.ok(links(project).includes("https://github.com/mdd335/triglosa"), "the project above the help");
@@ -539,7 +550,9 @@ for (const code of ["de", "en", "es", "fr", "it", "pt", "ru"]) {
     assert.ok(again.compareDocumentPosition(readme) & window.Node.DOCUMENT_POSITION_FOLLOWING, "the first steps, the README under them");
 
     const rate = about.querySelector(".about-rate");
-    assert.strictEqual(help.nextElementSibling, rate, "the rating between help and feedback");
+    const stats = about.querySelector(".about-stats");
+    assert.strictEqual(help.nextElementSibling, stats, "the anonymous count right under the help");
+    assert.strictEqual(stats.nextElementSibling, rate, "the rating between it and feedback");
     assert.strictEqual(rate.nextElementSibling, feedback);
     assert.ok(rate.hidden, "a Mac's copy has no store to rate in");
     assert.strictEqual(feedback, about.lastElementChild, "feedback last");
@@ -865,6 +878,8 @@ test("the anonymous count is a switch under About on a computer, and not on a ph
   const view = settingsView({ settings: normalizeSettings({}), apiKey: "" }, { onChange: (next) => changes.push(next.stats) });
   const field = fieldNamed(view, text.statsSetting);
   assert.ok(field.closest('.settings-page[data-page="about"]'));
+  assert.ok(field.querySelector("label svg"), "a heart before the name, as the rating's box has");
+  assert.strictEqual(field.querySelector("label + .about-links").textContent, text.statsWhy, "why a yes helps, under the name in ordinary ink");
   const toggle = field.querySelector("input");
   assert.strictEqual(toggle.checked, false, "unanswered is off");
   toggle.checked = true;
@@ -1110,32 +1125,46 @@ test("on a computer there is no list screen, whatever the phone left", () => {
   assert.ok([...view.querySelectorAll(".settings-entry")].every((entry) => entry.querySelectorAll("svg").length === 1));
 });
 
-test("entering it yourself offers the two local servers' addresses, on a computer", () => {
-  const text = labels("en");
-  const draw = (way) => {
+test("entering it yourself offers known addresses as buttons under the hint, a computer's own servers on a computer", () => {
+  const text = labels("de");
+  const draw = () => {
     const changes = [];
-    const view = settingsView({ settings: normalizeSettings({ languages: ["en", "es"], way, endpoint: "https://api.mistral.ai/v1" }), apiKey: "" },
+    const view = settingsView({ settings: normalizeSettings({ languages: ["de", "es"], way: "own", endpoint: "https://llm.example/v1" }), apiKey: "" },
       { onChange: (next) => changes.push(next), onKeyChange: () => {} });
-    return { buttons: [...fieldNamed(view, text.endpoint).querySelectorAll("button")], changes };
+    const box = fieldNamed(view, text.endpoint);
+    return { box, buttons: [...box.querySelectorAll("button")], changes };
   };
-  const { buttons, changes } = draw("own");
-  assert.deepStrictEqual(buttons.map((button) => button.textContent),
-    [text.endpointPreset("LM Studio"), text.endpointPreset("Ollama")]);
+  const { box, buttons, changes } = draw();
+  assert.deepStrictEqual(buttons.map((button) => button.textContent), ["OpenAI", "Google Gemini", "Mistral", "Anthropic", "LM Studio", "Ollama"]);
+  assert.deepStrictEqual([...box.querySelectorAll(".hint:not(.standalone)")].map((hint) => hint.textContent), [text.endpointHints.own]);
+  assert.strictEqual(box.querySelector(".standalone").textContent, "Adresse eintragen für:", "ordinary text, no hint");
+  assert.ok(!box.querySelector("select"), "an action, not a setting");
   buttons[1].click();
+  assert.strictEqual(changes.at(-1).endpoint, "https://generativelanguage.googleapis.com/v1beta/openai");
+  buttons[5].click();
   assert.strictEqual(changes.at(-1).endpoint, "http://127.0.0.1:11434/v1");
   globalThis.TRIGLOSA_SYSTEM = "ios";
   try {
-    assert.strictEqual(draw("own").buttons.length, 0, "a phone runs neither");
+    assert.deepStrictEqual(draw().buttons.map((button) => button.textContent), ["OpenAI", "Google Gemini", "Mistral", "Anthropic"], "a phone runs no server");
   } finally {
     delete globalThis.TRIGLOSA_SYSTEM;
   }
+});
+
+test("a cloud service's address asks for the model's name; any other leaves it to the server", () => {
+  const text = labels("de");
+  const hint = (endpoint) => fieldNamed(settingsView({ settings: normalizeSettings({ languages: ["de", "es"], way: "own", endpoint }), apiKey: "" },
+    { onChange: () => {}, onKeyChange: () => {} }), text.model).querySelector(".hint").textContent;
+  assert.strictEqual(hint("https://api.mistral.ai/v1"), text.modelHints.named);
+  assert.strictEqual(hint("http://127.0.0.1:1234/v1"), text.modelHints.own);
+  assert.strictEqual(hint("https://llm.example/v1"), text.modelHints.own);
 });
 
 for (const code of ["de", "en"]) {
   test(`under the fields only what matters on the way chosen (${code})`, () => {
     const text = labels(code);
     const hints = (view, name) => fieldNamed(view, name).querySelector(".hint").textContent;
-    for (const [way, endpoint] of [["online", "https://openrouter.ai/api/v1"], ["own", "https://api.mistral.ai/v1"]]) {
+    for (const [way, endpoint] of [["online", "https://openrouter.ai/api/v1"], ["own", "https://llm.example/v1"]]) {
       const view = settingsView({ settings: normalizeSettings({ languages: [code, "es"], way, endpoint }), apiKey: "" },
         { onChange: () => {}, onKeyChange: () => {} });
       if (way === "own") assert.strictEqual(hints(view, text.endpoint), text.endpointHints.own, way);

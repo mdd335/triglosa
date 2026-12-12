@@ -175,7 +175,7 @@ test("an answer of 200 that is not JSON is a classified fault, not a parser's se
 test("a program that runs as administrator and a key store that will not answer have their sentences in every language", () => {
   const unknown = (code) => faultText(code, { kind: "unknown", detail: "" });
   for (const code of ["de", "en", "es", "fr", "it", "pt", "ru"]) {
-    for (const kind of ["elevated", "keyStore"]) {
+    for (const kind of ["elevated", "keyStore", "unnamedModel"]) {
       const said = faultText(code, { kind });
       assert.notStrictEqual(said, unknown(code), `${code}/${kind}`);
       assert.ok(said.length > 30, `${code}/${kind}`);
@@ -195,4 +195,41 @@ test("a rejected key is a key store fault while the store could not be read", ()
     keyStoreReadable(true);
   }
   assert.strictEqual(faultForStatus(403).kind, "key");
+});
+
+/* ---- what a service says about money, about thinking, and in 422 ---- */
+
+test("a refusal sent as 422 is a refusal like 400", () => {
+  assert.strictEqual(faultForStatus(422, "Invalid Parameters").kind, "refused");
+});
+
+test("credit used up is said as such, not as busy", () => {
+  assert.strictEqual(faultForStatus(402, "Insufficient Balance").kind, "credit");
+  assert.strictEqual(
+    faultForStatus(429, "You exceeded your current quota, please check your plan and billing details.").kind,
+    "credit",
+  );
+  assert.strictEqual(faultForStatus(429, "Rate limit reached for requests per minute").kind, "busy");
+  for (const code of ["de", "en", "es", "fr", "it", "pt", "ru"]) {
+    const said = faultText(code, { kind: "credit", status: 402, detail: "Insufficient Balance" });
+    assert.match(said, /\(402: Insufficient Balance\)/, code);
+  }
+});
+
+test("why a service is busy and why a model must think travel with the sentence", () => {
+  assert.match(faultText("en", { kind: "busy", status: 429, detail: "tokens per day" }), /\(429: tokens per day\)/);
+  assert.match(
+    faultText("de", { kind: "thinking", model: "m", detail: "reasoning_effort 'none' is not supported" }),
+    /^m denkt .*\(reasoning_effort 'none' is not supported\)\. Bitte/,
+  );
+});
+
+test("a 429 about used-up credit is said at once, not waited out", async () => {
+  let calls = 0;
+  const llm = createLlmBackend({ endpoint: "http://x/v1", model: "m" }, async () => {
+    calls++;
+    return new Response(JSON.stringify({ error: { message: "You exceeded your current quota, please check your plan and billing details." } }), { status: 429 });
+  });
+  await assert.rejects(() => llm.chat({ system: "s", user: "u", maxTokens: 10 }), (error) => error.fault.kind === "credit");
+  assert.strictEqual(calls, 1);
 });

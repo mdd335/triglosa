@@ -19,6 +19,7 @@
    (first-steps.js), so that the reader sees it and can turn it off. */
 
 import { buttonRow, element, loginField, rowButton } from "./elements.js";
+import { icon as symbol } from "./icons.js";
 
 function link(word, onClick) {
   const node = element("a", "text-link", word);
@@ -53,8 +54,11 @@ function consentBox(text, { consent, asking, answered }, onConsent, onPrivacy, a
   if (!asking) return null;
   const box = element("div", "welcome-consent");
   const body = element("p", "welcome-consent-body", `${text.statsHint} `);
-  body.append(...words.change(about), " ", ...text.statsPrivacy((word) => link(word, onPrivacy)), ` ${text.statsThanks}`);
-  box.append(element("p", "welcome-consent-question", words.question), body);
+  body.append(...words.change(about), " ", ...text.statsPrivacy((word) => link(word, onPrivacy)));
+  /* The heart and the sentence why, as the settings have them. */
+  const question = element("p", "welcome-consent-question", words.question);
+  question.prepend(symbol("heart"));
+  box.append(question, element("p", "welcome-consent-why", text.statsWhy), body);
   /* Side by side as one row, the yes last as on every other pair. */
   box.append(buttonRow([
     rowButton(words.no, "close", () => onConsent(false)),

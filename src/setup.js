@@ -18,12 +18,43 @@ export const ONLINE = {
      day: enough to try the app, not to read with it. */
   free: { model: "google/gemma-4-26b-a4b-it:free", title: "Gemma 4 26B" },
 };
-/* Servers on this machine, for the reader who enters their own: a button fills
-   in the address, the rest is theirs. */
+/* Addresses for the reader who enters their own provider, filled in by a
+   button under the field: the address is filled in, the rest is theirs. The
+   cloud's are offered everywhere, the servers on this machine on a computer.
+
+   `quiet` holds what a service needs besides reasoning_effort to answer
+   without thinking. Anthropic's compatible layer ignores that field, and its
+   Claude 5 models think unless told otherwise in its own: the thinking is
+   hidden and eats the room of every short question. */
+export const CLOUD_SERVICES = [
+  { name: "OpenAI", endpoint: "https://api.openai.com/v1" },
+  { name: "Google Gemini", endpoint: "https://generativelanguage.googleapis.com/v1beta/openai" },
+  { name: "Mistral", endpoint: "https://api.mistral.ai/v1" },
+  { name: "Anthropic", endpoint: "https://api.anthropic.com/v1", quiet: { thinking: { type: "disabled" } } },
+];
 export const LOCAL_SERVERS = [
   { name: "LM Studio", endpoint: "http://127.0.0.1:1234/v1" },
   { name: "Ollama", endpoint: "http://127.0.0.1:11434/v1" },
 ];
+
+/* An address as typed, without the spaces and slashes around it. */
+export const bareAddress = (endpoint) => String(endpoint || "").trim().replace(/\/+$/, "");
+
+/* Whether the address is a service that lists hundreds of models, where the
+   first one listed is no choice at all: there a model must be named. A
+   server on this machine lists the few the reader downloaded, and taking
+   the first of those is what an empty field means. */
+export function namesItsModel(endpoint) {
+  const address = bareAddress(endpoint);
+  return address.startsWith("https://openrouter.ai/")
+    || CLOUD_SERVICES.some((service) => service.endpoint === address);
+}
+
+/* The fields of `quiet` for this address, or none. */
+export function quietFields(endpoint) {
+  const address = bareAddress(endpoint);
+  return CLOUD_SERVICES.find((service) => service.endpoint === address)?.quiet || {};
+}
 
 export const WAYS = ["online", "own"];
 
@@ -40,7 +71,7 @@ export function keyAccount(settings) {
 }
 
 export function setupOf(settings) {
-  const endpoint = String(settings.endpoint || "").trim().replace(/\/+$/, "");
+  const endpoint = bareAddress(settings.endpoint);
   if (!endpoint) return "";
   if (endpoint.startsWith("https://openrouter.ai/")) return "online";
   return "own";

@@ -108,8 +108,8 @@ Triglosa fills in the address and the recommended model for you. You just paste 
 
 Three things go into the settings:
 
-- The *AI model's address* is where Triglosa sends its questions. It almost always ends in `/v1`.
-- The *model* is the provider's name for the model, for example `google/gemma-4-e4b`. If left empty, Triglosa takes the first model offered at that address.
+- The *server address* is the provider's or local server's base URL, where Triglosa sends its questions. It almost always ends in `/v1`. Buttons fill it in for OpenAI, Google Gemini, Mistral and Anthropic, and for LM Studio and Ollama.
+- The *model* is the provider's name for the model, for example `google/gemma-4-e4b`. At OpenAI, Google Gemini, Mistral and Anthropic it must be named; elsewhere, if left empty, Triglosa takes the first model offered at that address.
 - The *API key* is needed for an AI provider, not for a local model.
 
 Click *Test connection* to see whether the model answers.
@@ -125,24 +125,26 @@ What suits this app is a fast model whose thinking can be switched off: typicall
 > - GPT-6.1 Terra offers the best quality overall.
 > - Gemma 4 E4B (run locally) and Apple's on-device translation are free alternatives, with noticeably more mistakes.
 
-| Model | Quality: translations | Translation appears after around | 100 translations cost around | Quality: explanations and learning | Flashcard appears after around | 100 flashcards cost around | Answer with thinking after around | 100 answers with thinking cost around |
-|---|---|---|---|---|---|---|---|---|
-| `openai/gpt-6.1-terra` | 100 % | 2.5 s | $0.60 | 99 % | 2.9 s | $0.23 | 3 s | $0.10 |
-| `deepseek/deepseek-v4.1-flash-1017` | 99 % | 1.6 s | $0.06 | 94 % | 2.0 s | $0.02 | 6 s | $0.05 |
-| `deepseek/deepseek-v4-pro-0813` | 98 % | 0.9 s | $0.45 | 94 % | 1.5 s | $0.18 | 4 s | $0.32 |
-| `openai/gpt-6-luna` | 98 % | 2.3 s | $0.06 | 93 % | 3.5 s | $0.02 | 5 s | $0.01 |
-| `google/gemma-4-26b-a4b-it` | 99 % | 1.0 s | $0.05 | 87 % | 1.4 s | $0.02 | 73 s | $0.30 |
-| `anthropic/claude-haiku-5.5` | 95 % | 1.5 s | $0.09 | 85 % | 2.0 s | $0.04 | 2 s | $0.02 |
-| `google/gemma-4-e4b` (MLX, 6-bit, locally) | 95 % | 3.8 s | $0 | 84 % | 3.1 s | $0 | 19 s | $0 |
-| Apple's on-device translation, without an AI model | 71 % | 0.6 s | $0 | – | – | – | – | – |
+| Model | Runs on | Quality: translations | Translation appears after around | 100 translations cost around | Quality: explanations and learning | Flashcard appears after around | 100 flashcards cost around | Answer with thinking after around | 100 answers with thinking cost around |
+|---|---|---|---|---|---|---|---|---|---|
+| `openai/gpt-6.1-terra` | OpenRouter | 100 % | 2.5 s | $0.60 | 99 % | 2.9 s | $0.23 | 3 s | $0.10 |
+| `deepseek/deepseek-v4.1-flash-1017` | OpenRouter | 99 % | 1.6 s | $0.06 | 94 % | 2.0 s | $0.02 | 6 s | $0.05 |
+| `deepseek/deepseek-v4-pro-0813` | OpenRouter | 98 % | 0.9 s | $0.45 | 94 % | 1.5 s | $0.18 | 4 s | $0.32 |
+| `openai/gpt-6-luna` | OpenRouter | 98 % | 2.3 s | $0.06 | 93 % | 3.5 s | $0.02 | 5 s | $0.01 |
+| `google/gemma-4-26b-a4b-it` | OpenRouter | 99 % | 1.0 s | $0.05 | 87 % | 1.4 s | $0.02 | 73 s | $0.30 |
+| `gemini-3.5-flash-lite` | Google's Gemini API | 96 % | 1.2 s | $0.18 | 89 % | 1.1 s | $0.07 | 2 s | $0.16 |
+| `anthropic/claude-haiku-5.5` | OpenRouter | 95 % | 1.5 s | $0.09 | 85 % | 2.0 s | $0.04 | 2 s | $0.02 |
+| `google/gemma-4-e4b` (MLX, 6-bit) | LM Studio on an M2 MacBook Pro | 95 % | 3.8 s | $0 | 84 % | 3.1 s | $0 | 19 s | $0 |
+| `qwen/qwen3.5-9b` (MLX, 4-bit) | LM Studio on an M2 MacBook Pro | 78 % | 8.6 s | $0 | 53 % | 5.9 s | $0 | 3 min | $0 |
+| Apple's on-device translation, without an AI model | The device | 71 % | 0.6 s | $0 | – | – | – | – | – |
 
-All measurements were made in December 2026, with texts and readers of different languages. Cloud models were run via OpenRouter with default routing, through [ZDR](https://openrouter.ai/docs/guides/features/zdr) providers only. Gemma 4 E4B was run in LM Studio, on an M2 MacBook Pro. Triglosa is not affiliated with any of these providers or programs; their own terms and prices apply.
+All measurements were made in December 2026, with texts and readers of different languages. Models on OpenRouter were run with default routing, through [ZDR](https://openrouter.ai/docs/guides/features/zdr) providers only. Triglosa is not affiliated with any of these providers or programs; their own terms and prices apply.
 
 Quality is the share of single answers in which a learner finds nothing false or misleading. Small flaws that leave the answer right, such as stiff wording, a missing article or a repeated meaning, are not counted.
 
 Translation time and cost are an even mix of looking up a word or short phrase (dictionary mode) and translating a text of about 20 words into two languages. The time runs until the translations appear; terms and verbs follow afterward. The cost includes terms and verbs, plus one clicked word. A flashcard's time runs until it appears with its word and meanings; examples follow afterward. Its cost includes examples.
 
-Gemma 4 26B thinks at length where the app lets a model think, often a minute or more. Haiku writes the best practice stories, but makes more mistakes explaining single words. Apple's on-device translation often translates idioms and slang word for word, and in dictionary mode gives only one word per language, sometimes a wrong one.
+Gemma 4 26B thinks at length where the app lets a model think, often a minute or more. Qwen 3.5 9B thinks without end where the app lets it, so each such answer waits three minutes before the app asks again without thinking. Apple's on-device translation often translates idioms and slang word for word, and in dictionary mode gives only one word per language, sometimes a wrong one.
 
 ## What Triglosa does
 

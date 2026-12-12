@@ -10,7 +10,7 @@
    card without its article is worse than none only by the article, a card
    with a different word on it is simply wrong. */
 
-import { cleanLine, stripDiacritics, stripQuotes } from "../text.js";
+import { cleanLine, stripDiacritics, stripQuotes, unmarked } from "../text.js";
 import { languagePack, wordSet } from "../languages/index.js";
 
 const fold = (s) => stripDiacritics(String(s || "")).replace(/’/g, "'").toLowerCase().trim();
@@ -56,6 +56,25 @@ export function parseHeadword(raw, word, code) {
   return elidedRightly(headword, code) ? headword : String(word || "").trim();
 }
 
+/* A language without articles (Russian, Arabic) is asked for a person's
+   pair alone: two forms with a stroke, one of them the word asked about,
+   both beginning alike and each one word, in the order the model gave them
+   (the masculine first, as asked), without vowel signs the word was
+   written without. Anything else leaves the word as it was. */
+function pairWithoutArticles(line, asked) {
+  const forms = unmarked(line, asked).split(/\s*\/\s*/).map((form) => form.trim());
+  if (forms.length !== 2 || !forms.every((form) => /^[\p{L}\p{M}'’-]+$/u.test(form))) return asked;
+  const [a, b] = forms;
+  const [foldedA, foldedB, foldedAsked] = [fold(a), fold(b), fold(asked)];
+  if (foldedA === foldedB) return asked;
+  /* A word of two letters begins the other form whole (Arabic "أخ / أخت"). */
+  const [short, long] = [foldedA, foldedB].sort((x, y) => x.length - y.length);
+  if (!sameStem(a, b) && !(short.length === 2 && long.startsWith(short))) return asked;
+  if (foldedA === foldedAsked) return `${asked} / ${b}`;
+  if (foldedB === foldedAsked) return `${a} / ${asked}`;
+  return asked;
+}
+
 function headwordOf(raw, word, code) {
   const asked = String(word || "").trim();
   const line = stripQuotes(cleanLine(String(raw || "").split(/\r?\n/).find((l) => l.trim()) || ""))
@@ -73,6 +92,8 @@ function headwordOf(raw, word, code) {
     const lead = articled(same, code);
     return lead && !lead.rest.startsWith("/") ? written(lead, lead.rest.trim()) : same;
   }
+
+  if (!languagePack(code).definiteArticles) return pairWithoutArticles(line, asked);
 
   const first = articled(line, code);
   if (!first) return asked;

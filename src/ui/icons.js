@@ -177,7 +177,7 @@ const PATHS = {
   sync: '<path d="M12.9 6.2A5.1 5.1 0 0 0 3.4 5.2"/><path d="M3.1 2.6v2.8h2.8"/><path d="M3.1 9.8a5.1 5.1 0 0 0 9.5 1"/><path d="M12.9 13.4v-2.8h-2.8"/>',
   /* A circled i: about the app. */
   about: '<circle cx="8" cy="8" r="5.6"/><path d="M8 7.4v3.6M8 5.1h.01"/>',
-  /* A heart: the box asking for a rating. */
+  /* A heart: the boxes asking a favour (rating, feedback, the anonymous count). */
   heart: '<path d="M8 13.4S2.4 10.1 2.4 6.1A2.8 2.8 0 0 1 8 4.9a2.8 2.8 0 0 1 5.6 1.2C13.6 10.1 8 13.4 8 13.4z"/>',
 };
 

@@ -1,6 +1,6 @@
 /* The list of difficult words, and the one word the reader clicked. */
 
-import { cleanLine, containsWord, flattenField, stripDiacritics, stripQuotes, wordCount } from "../text.js";
+import { cleanLine, containsWord, flattenField, stripDiacritics, stripQuotes, unmarked, wordCount } from "../text.js";
 import { looksLikeAbbreviation, parseAbbreviation, withoutSecondMeaning } from "./abbreviations.js";
 import { parseSynonyms } from "./synonyms.js";
 import { isBaseForm, isPartOfTerm, repeatsTerm, trimToBaseForm } from "./terms.js";
@@ -171,12 +171,6 @@ export function dictionaryFormIn(raw, { term, code }) {
   return wordCount(head) <= wordCount(term) ? head : "";
 }
 
-/* Marks the term was written without — the vowel signs a model adds to
-   Arabic — are not the word's: dropped. A letter with its accent is one
-   character, written whole, and stays. */
-const unmarked = (answer, term) =>
-  /\p{M}/u.test(String(term || "").normalize("NFC")) ? answer : answer.normalize("NFC").replace(/\p{M}/gu, "");
-
 /* The base form question's answer (baseFormPrompt): one line, letters
    only, without an article or a verb's particle. A phrase out of a text
    keeps all its words but one, and two at least — "comí una manzana" is
@@ -191,6 +185,28 @@ export function baseFormIn(raw, { term, code, inText = true }) {
   const words = wordCount(head);
   if (words > asked + 1 || (inText && asked > 1 && words < Math.max(2, asked - 1))) return "";
   return head;
+}
+
+/* What the field says of a word that is no noun, beside a word class:
+   "other" as asked, and the two English names the local model writes for
+   an expression and a particle (run 169). A class named in the word's own
+   language says nothing here. */
+const NOT_A_NOUN = ["other", "expression", "particle"];
+
+/* A card's base form and whether it is a noun, "<headword> | noun" or
+   "<headword> | other" (baseFormPrompt); a word class or another name in
+   NOT_A_NOUN counts as "other". Without the second field, or with anything
+   else in it, `noun` is null: the headword question decides, as where the
+   field is not asked. */
+export function cardBaseFormIn(raw, { term, code }) {
+  const line = firstFieldLine(raw);
+  if (!line) return { base: baseFormIn(raw, { term, code, inText: false }), noun: null };
+  const [head, kind = ""] = line.split("|").map((part) => part.trim());
+  const said = kind.toLowerCase().replace(/[^a-z ]/g, "").trim();
+  const base = baseFormIn(head, { term, code, inText: false });
+  if (/\bnoun$/.test(said)) return { base, noun: true };
+  if (NOT_A_NOUN.includes(said) || WORD_CLASSES.includes(said)) return { base, noun: false };
+  return { base, noun: null };
 }
 
 /* Whether a pick is a passage rather than a word or an expression: more than

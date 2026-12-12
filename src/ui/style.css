@@ -1497,6 +1497,8 @@ button.neighbour:active:not(:disabled) { background: var(--lift-strong); }
 .settings-page[hidden] { display: none; }
 
 .field { display: flex; flex-direction: column; gap: 4px; }
+/* A field the page hides stays hidden, which its own display would undo. */
+.field[hidden] { display: none; }
 /* What a switch opens inside its own field, spaced like the field. */
 /* The same line as `.label` in a reading and `.card-field-head .name` on a
    card. Changing one means changing the others; the settings write their
@@ -1705,7 +1707,10 @@ button.text-link:active:not(:disabled) {
 
 .with-presets { display: flex; gap: 6px; align-items: center; }
 .with-presets input { flex: 1; }
-.endpoint-rows { display: flex; flex-direction: column; gap: 6px; }
+/* The known addresses: one row, a name never broken, the row wrapping only
+   where the window is too narrow for it. */
+.address-fills { flex-wrap: wrap; }
+.address-fills button { white-space: nowrap; }
 /* One button in the settings: the same height, type and ink wherever it
    stands, beside a field or alone on a line. */
 .settings button { padding: 6px 12px; font-size: 12px; color: var(--ink); }
@@ -1716,9 +1721,11 @@ button.text-link:active:not(:disabled) {
 .settings .about-help .about-links { margin-top: 6px; }
 /* The rating's box: a filled heart in the accent before its name, the
    button as far under the sentence as the diagnostics' one. */
-.settings .about-rate > label { display: flex; align-items: center; gap: 7px; }
-.settings .about-rate > label svg { width: 16px; height: 16px; flex: none; color: var(--brand); fill: currentColor; }
+.settings :is(.about-rate, .about-stats, .about-feedback) > label { display: flex; align-items: center; gap: 7px; }
+.settings :is(.about-rate, .about-stats, .about-feedback) > label svg,
+.welcome-consent-question svg { width: 16px; height: 16px; flex: none; color: var(--brand); fill: currentColor; }
 .settings .about-rate .with-presets { margin-top: 6px; }
+.settings .about-stats > .about-links { margin-top: 6px; }
 
 /* The three ways to an AI model (model-setup.js): a row of buttons drawn
    as the Anki decks' languages are (see .anki-targets), outside the boxes
@@ -2323,7 +2330,8 @@ input.count::-webkit-inner-spin-button { margin-left: 8px; }
   border-radius: 8px;
 }
 .welcome-consent p { margin: 0; }
-.welcome-consent-question { font-weight: 600; }
+.welcome-consent-question { display: flex; align-items: center; gap: 7px; font-weight: 600; }
+.welcome-consent-why { margin-top: 4px !important; line-height: 1.45; }
 .welcome-consent-body { margin-top: 2px !important; color: var(--ink-soft); font-size: 12px; line-height: 1.45; }
 .welcome-consent-buttons { margin-top: 10px; }
 .welcome-consent-done { margin: 0; color: var(--ink-soft); }

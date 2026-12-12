@@ -1309,3 +1309,16 @@ test("a meaning that has its article, two with a stroke too, is a noun without a
   assert.deepStrictEqual(asked, ["profesor", "estudiante"], "only the word was asked");
 });
 
+test("a card's base form comes with whether it is a noun, and nothing said is null (run 169)", async () => {
+  const { cardBaseFormIn } = await import("../../src/parse/words.js");
+  assert.deepStrictEqual(cardBaseFormIn("rubio | other", { term: "rubia", code: "es" }), { base: "rubio", noun: false });
+  assert.deepStrictEqual(cardBaseFormIn("profesor | Noun.", { term: "profesora", code: "es" }), { base: "profesor", noun: true });
+  assert.deepStrictEqual(cardBaseFormIn("<casa> | <noun>", { term: "casas", code: "es" }), { base: "casa", noun: true });
+  assert.deepStrictEqual(cardBaseFormIn("casa", { term: "casas", code: "es" }), { base: "casa", noun: null });
+  assert.deepStrictEqual(cardBaseFormIn("rubio | Adjective", { term: "rubia", code: "es" }), { base: "rubio", noun: false });
+  assert.deepStrictEqual(cardBaseFormIn("casa | thing", { term: "casas", code: "es" }), { base: "casa", noun: null });
+  assert.deepStrictEqual(cardBaseFormIn("a lo mejor | expression", { term: "a lo mejor", code: "es" }), { base: "a lo mejor", noun: false });
+  assert.deepStrictEqual(cardBaseFormIn("же | particle", { term: "же", code: "ru" }), { base: "же", noun: false });
+  assert.deepStrictEqual(cardBaseFormIn("часто | наречие", { term: "часто", code: "ru" }), { base: "часто", noun: null });
+  assert.deepStrictEqual(cardBaseFormIn("la casa | noun", { term: "casas", code: "es" }), { base: "casa", noun: true });
+});

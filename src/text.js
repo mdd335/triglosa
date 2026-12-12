@@ -369,3 +369,9 @@ export function flattenField(s) {
 export function withArticle(name) {
   return `${/^[aeiou]/i.test(String(name || "")) ? "an" : "a"} ${name}`;
 }
+
+/* Marks the term was written without — the vowel signs a model adds to
+   Arabic — are not the word's: dropped. A letter with its accent is one
+   character, written whole, and stays. */
+export const unmarked = (answer, term) =>
+  /\p{M}/u.test(String(term || "").normalize("NFC")) ? answer : answer.normalize("NFC").replace(/\p{M}/gu, "");

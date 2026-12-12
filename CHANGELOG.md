@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.0.1
+
+### New
+- Settings: under *Any provider*, buttons fill in the server address of OpenAI, Google Gemini, Mistral or Anthropic, and on a computer of LM Studio or Ollama.
+
+### Changed
+- At OpenRouter, OpenAI, Google Gemini, Mistral and Anthropic a model must be named; with the field left empty, Triglosa says so instead of taking whichever model the service lists first.
+- Error messages about the AI model include what the provider said, and used-up credit is said as such instead of “overloaded”. The connection check in the settings says when a model thinks before it answers.
+
+### Fixed
+- Settings: the button that fills in the recommended OpenRouter model is there whenever another model stands in the field, not only after the free one.
+- Flashcards: a word of its own for a woman, such as *sister* or *mother*, keeps its form instead of becoming the man's word. Russian and Arabic flashcards name a person in both forms, as German, Spanish, French, Italian and Portuguese ones do.
+- Flashcards: a word that can be an adjective or a person, such as *rubio* or *velho*, stays an adjective when its meaning says so, instead of getting articles and both forms. Verbs, adjectives and expressions also come one question to the AI model sooner.
+- The request to rate Triglosa no longer appears where there is no store to rate it in: on the Mac and in the Windows direct download.
+- More AI services work as they are: those that turn a request down without saying why, such as Gemini at Google directly, Mistral's models when they think, and Claude models at Anthropic directly, which are now asked not to think. A model that cannot answer without thinking is now named as one, rather than left to think slowly and at more cost.
+
 ## 1.0.0
 
 ### New

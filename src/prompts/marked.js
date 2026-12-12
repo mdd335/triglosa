@@ -190,6 +190,9 @@ export function wordClassPrompt({ source, genders = [], inText = true }) {
   ].join("\n");
 }
 
+/* A card's animal, in the base form question below. */
+const ANIMAL = " An animal: the general word a dictionary lists it under, in one form, whichever form was given.";
+
 /* The base form of what the word class question does not take: a term or a
    picked phrase of two words or more, and a card's word as the reader wrote
    it (author 2026-11-19) — the form a dictionary lists it under, which the
@@ -198,23 +201,34 @@ export function wordClassPrompt({ source, genders = [], inText = true }) {
    as they are given; a card's word written in several forms ("sucio, sucia",
    "der/die Lehrer/in") its first, written out. In a text a person keeps
    its gender, as in the class question (5a above); a card's word is the
-   masculine, from which the headword question writes both forms. */
-export function baseFormPrompt({ source, inText = true }) {
+   masculine, from which the headword question writes both forms — only
+   where the card writes both (`bothForms`), and only where the feminine is
+   the masculine with another ending: a word of its own for a woman stays
+   (author 2026-12-12, run 168: "сестра" had become "брат", "Mutter"
+   "Vater"). There a card's word also says whether it is a noun
+   (`<kind>`): the headword question is asked of a noun alone, and the
+   meaning beside it decides what a word that is both is ("rubio" beside
+   "blond", author 2026-12-12, run 169). */
+export function baseFormPrompt({ source, inText = true, bothForms = false }) {
+  const kind = !inText && bothForms;
   return [
     inText
       ? `A reader picked a ${source} word or phrase out of a text. Write the headword a ${source} dictionary lists it under.`
       : `A reader wrote a ${source} word or phrase on a flashcard. Write the headword a ${source} dictionary lists it under.`,
     "",
     "HARD RULES:",
-    "1. Reply with EXACTLY ONE line: the headword alone.",
-    inText
-      ? "2. One word: a noun in the singular, an adjective in its basic form, a verb in its infinitive. A noun naming a person keeps the gender of the form given: its singular."
-      : "2. One word: a noun in the singular, an adjective in its basic form, a verb in its infinitive. A noun naming a person by a role, a job or a relation that has a masculine and a feminine form: ALWAYS the masculine singular, also when the word given is the feminine form. An animal: the general word a dictionary lists it under, in one form, whichever form was given.",
+    kind ? "1. Reply with EXACTLY ONE line, exactly: <headword> | <kind>" : "1. Reply with EXACTLY ONE line: the headword alone.",
+    inText || !bothForms
+      ? `2. One word: a noun in the singular, an adjective in its basic form, a verb in its infinitive. A noun naming a person keeps the gender of the form given: its singular.${inText ? "" : ANIMAL}`
+      : `2. One word: a noun in the singular, an adjective in its basic form, a verb in its infinitive. A noun naming a person whose feminine is the masculine with another ending: ALWAYS the masculine singular, also when the word given is the feminine form. A noun that is a word of its own for a woman or a girl, not the masculine with another ending, stays as given.${ANIMAL}`,
     `3. A fixed expression - one a ${source} dictionary lists as an entry of its own: the whole expression in its dictionary form, its verb in the infinitive, a reflexive pronoun as the dictionary writes it, a subject or a pronoun that belongs to this one sentence left out or replaced the way the dictionary lists the expression. Never one word of it alone.`,
     "4. Words that only stand side by side, no fixed expression: repeat them exactly as given - but a noun with an adjective or a noun describing it goes into the singular, every word kept.",
     ...(inText ? [] : ["5. Written in more than one form - separated by a comma, a semicolon or a slash, or with an ending in brackets or after a slash: the first form, written out whole as rule 2 says."]),
     `${inText ? 5 : 6}. No article in front of it, and no particle a dictionary puts in front of a verb. Keep the accents and the spelling; where it is already in that form, repeat it.`,
-    `${inText ? 6 : 7}. If you are not sure, repeat the words exactly as given. No quotation marks, no explanation, no second line.`,
+    ...(kind ? ["7. <kind> = noun where the headword is a noun; other for every other word - an adjective, a verb, an adverb, an expression that is no noun. Where a meaning is given, it decides which of the two the word is. A word that is both, given without a meaning: the one its dictionary entry lists first. If you are not sure: noun."] : []),
+    kind
+      ? "8. If you are not sure of the headword, repeat the words exactly as given. The angle brackets mark the fields. No quotation marks, no explanation, no second line."
+      : `${inText ? 6 : 7}. If you are not sure, repeat the words exactly as given. No quotation marks, no explanation, no second line.`,
   ].join("\n");
 }
 

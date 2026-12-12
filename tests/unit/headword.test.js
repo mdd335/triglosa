@@ -83,8 +83,8 @@ test("an elided article stands only before a letter its language elides it in fr
 });
 
 /* A card as it is made asks the headword question as the base form's line
-   does (makeCard): only where a language names articles, never of what is
-   too long to be a headword. */
+   does (makeCard): only where a language names articles or a person's two
+   forms, never of what is too long to be a headword. */
 const asking = (answers, asked = []) => ({
   async chat(question) {
     if (/as the headword of a/.test(question.system)) { asked.push(question.user); return answers[question.user] || question.user; }
@@ -94,14 +94,33 @@ const asking = (answers, asked = []) => ({
   },
 });
 
-test("a card is asked about only on the sides whose language names articles", async () => {
+test("a card is asked about only on the sides whose language names articles or a person's two forms", async () => {
   const asked = [];
   const card = await makeCard(asking({ caja: "la caja", Kasse: "die Kasse", dictionary: "Kasse |" }, asked),
     { term: "caja", termLanguage: "es", meanings: [], meaningLanguage: "de", note: "" }, { level: "B1" });
   assert.deepStrictEqual([card.term, meaningsText(card.meanings)], ["la caja", "die Kasse"]);
   asked.length = 0;
   await makeCard(asking({ dictionary: "касса |" }, asked), { term: "checkout", termLanguage: "en", meanings: [], meaningLanguage: "ru", note: "" }, { level: "B1" });
-  assert.deepStrictEqual(asked, [], "English and Russian name no articles, so nothing is asked");
+  assert.deepStrictEqual(asked, ["касса"], "English names neither, Russian a person's two forms");
+});
+
+test("without articles only a person's two forms are taken, beginning alike", () => {
+  assert.strictEqual(parseHeadword("учитель / учительница", "учитель", "ru"), "учитель / учительница");
+  assert.strictEqual(parseHeadword("учитель / учительница", "учительница", "ru"), "учитель / учительница");
+  assert.strictEqual(parseHeadword("معلم / معلمة", "معلم", "ar"), "معلم / معلمة");
+  assert.strictEqual(parseHeadword("أخ / أخت", "أخ", "ar"), "أخ / أخت", "a word of two letters begins the other whole");
+  assert.strictEqual(parseHeadword("مُعَلِّم / مُعَلِّمَة", "معلم", "ar"), "معلم / معلمة", "without vowel signs the word had none of");
+  assert.strictEqual(parseHeadword("брат / сестра", "сестра", "ru"), "сестра", "a word of its own is no form of the other");
+  assert.strictEqual(parseHeadword("المعلم / المعلمة", "معلم", "ar"), "معلم", "neither is the word asked about");
+  assert.strictEqual(parseHeadword("учитель / учительница / учителя", "учитель", "ru"), "учитель");
+  assert.strictEqual(parseHeadword("Сестра", "сестра", "ru"), "сестра");
+  assert.strictEqual(parseHeadword("стол", "стол", "ru"), "стол");
+});
+
+test("a Russian card names a person in both forms", async () => {
+  const card = await makeCard(asking({ base: "учитель", учитель: "учитель / учительница", Lehrer: "der Lehrer / die Lehrerin", dictionary: "Lehrer |" }),
+    { term: "учительница", termLanguage: "ru", meanings: [], meaningLanguage: "de", note: "" }, { level: "B1" });
+  assert.strictEqual(card.term, "учитель / учительница");
 });
 
 test("what is too long to be a headword is left alone", async () => {

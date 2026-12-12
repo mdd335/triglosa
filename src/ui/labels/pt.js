@@ -440,7 +440,7 @@ export default {
     unreachable:
       "Sem conexão com o modelo de IA. Verifique a conexão à internet e os ajustes.",
     insecure:
-      "O endereço do modelo de IA não é criptografado (http). Use https ou um endereço da sua própria rede nos ajustes.",
+      "O endereço do servidor não é criptografado (http). Use https ou um endereço da sua própria rede nos ajustes.",
     timeout: "O modelo de IA demorou demais. Tente de novo.",
     key: (f) =>
       `A chave de API foi recusada${why(f)}. Verifique-a nos ajustes.`,
@@ -449,6 +449,8 @@ export default {
       + "– muitas vezes falta “/v1” no fim do endereço.",
     refused: (f) =>
       `O modelo de IA recusou o pedido${why(f)}. Verifique o nome do modelo nos ajustes.`,
+    credit: (f) =>
+      `O saldo no provedor do modelo de IA acabou${why(f)}. Recarregue-o no provedor.`,
     busy: (f) =>
       `O modelo de IA está sobrecarregado neste momento${why(f)}. Tente de novo mais tarde.`,
     server: (f) =>
@@ -457,10 +459,12 @@ export default {
       `Resposta inesperada do modelo de IA${why(f)}. Verifique os ajustes.`,
     empty: "O modelo de IA enviou uma resposta vazia. Tente de novo.",
     thinking: (f) =>
-      `${f.model || "Este modelo de IA"} pensa antes de cada resposta e por isso fica lento demais. `
+      `${f.model || "Este modelo de IA"} pensa antes de cada resposta e por isso fica lento demais${why(f)}. `
       + "Escolha outro modelo nos ajustes.",
     noModel:
       "Nenhum modelo está carregado no servidor local. Carregue um ou indique o nome de um modelo nos ajustes.",
+    unnamedModel:
+      "Nenhum modelo foi indicado para este provedor. Indique o nome de um modelo nos ajustes.",
     elevated: "O programa em primeiro plano é executado como administrador, por isso o Triglosa não consegue lê-lo. Execute o Triglosa também como administrador ou copie o texto.",
     keyStore: "Não foi possível ler a chave de API do armazenamento de chaves do sistema. Tente de novo ou introduza a chave outra vez nos ajustes.",
     unknown: (f) => f.detail || "Algo deu errado. Tente de novo.",
@@ -670,17 +674,17 @@ export default {
   glanceHint: "Mostra sobre as palavras em outros idiomas a que elas correspondem no seu idioma enquanto o mouse estiver sobre elas.",
   modelIntro:
     "Sem um modelo de IA, só está disponível a tradução da Apple neste dispositivo, se o pacote de idioma estiver baixado. Um modelo de IA traz traduções mais precisas, termos, verbos, explicações e outras funções. O Triglosa não traz nenhum próprio.",
-  modelQuestion: "Que tipo de conexão você quer usar?",
-  modelWays: "Uma opção que funciona bem é o provedor consolidado OpenRouter. Como alternativa, você pode inserir qualquer provedor.",
+  modelQuestion: "De onde deve vir o modelo de IA?",
+  modelWays: "Uma opção que funciona bem é o provedor consolidado OpenRouter. Como alternativa, você pode inserir qualquer provedor ou servidor.",
   setupOnline: "OpenRouter",
-  setupOnlineLine: "Preciso e rápido. O OpenRouter é um provedor independente em que você precisa carregar crédito.",
+  setupOnlineLine: "Um provedor independente com muitos modelos, em que você carrega crédito. O modelo recomendado é preciso e rápido.",
   setupOwn: "Qualquer provedor",
   setupRecommended: (name, filled) => `Modelo recomendado: ${name}${filled ? ", já preenchido" : ""}`,
   setupOnlineSteps: (site, key, privacy) => [
     ["Crie uma conta em ", site("openrouter.ai"), "."],
     ["Adicione crédito: US$ 5 costumam bastar para muitos meses de uso."],
     ["Crie uma ", key("chave de API"), " e cole abaixo."],
-    ["Opcional: ative “Zero Data Retention” nas ", privacy("configurações de privacidade"), " para mais privacidade."],
+    ["Opcional: ative “Zero Data Retention” nas ", privacy("configurações de privacidade"), "; assim o OpenRouter só envia seus textos a provedores que não os armazenam."],
   ],
   setupOnlineFree: (name) => `Sem crédito, também funciona uma versão gratuita do ${name} oferecida pelo Google. Mas ela só dá para poucas traduções por dia, e o Google pode armazenar seus textos e usá-los para treinamento. Serve apenas para experimentar e não funciona com o Zero Data Retention ativado.`,
   setupOnlineFreeTake: "Preencher o modelo gratuito",
@@ -699,7 +703,7 @@ ${computer ? `Nuvem ou local: se eu ainda não souber qual caminho combina comig
 
 ` : ""}O modelo é configurado nos ajustes do Triglosa, na página “${n.page}”. Há dois caminhos:
 - “${n.online}”: criar uma conta em openrouter.ai, adicionar crédito, criar uma chave de API em openrouter.ai/settings/keys e colar no campo “${n.apiKey}”. O endereço é fixo e o modelo recomendado já vem preenchido.
-- “${n.own}”: qualquer outro provedor${computer ? ", inclusive um modelo local" : ""}. No campo “${n.endpoint}” vai o endereço base, geralmente terminando em /v1 (sem /chat/completions); em “${n.model}”, o nome do modelo exatamente como o provedor escreve; em “${n.apiKey}”, a chave${computer ? ", que um modelo local geralmente não precisa" : ""}.${computer ? ` Dois botões preenchem os endereços do ${servers.join(" e do ")}. http sem criptografia só funciona neste computador ou na rede local.` : ""}
+- “${n.own}”: qualquer outro provedor${computer ? ", inclusive um modelo local" : ""}. No campo “${n.endpoint}” vai o endereço base, geralmente terminando em /v1 (sem /chat/completions); em “${n.model}”, o nome do modelo exatamente como o provedor escreve; em “${n.apiKey}”, a chave${computer ? ", que um modelo local geralmente não precisa" : ""}. Botões abaixo do campo preenchem os endereços de ${new Intl.ListFormat("pt").format(servers)}.${computer ? ` http sem criptografia só funciona neste computador ou na rede local.` : ""}
 O botão “${n.test}” mostra se o modelo responde.
 
 Bom saber: o Triglosa precisa de um modelo que responda sem raciocinar por muito tempo. O app desativa o raciocínio onde o provedor permite e recusa um modelo que só responde raciocinando. O guia do app (em inglês): ${url}
@@ -707,15 +711,16 @@ Bom saber: o Triglosa precisa de um modelo que responda sem raciocinar por muito
 Nunca me peça minha chave de API.`,
   setupGuide: "Instruções",
   setupHelp: "Ajuda para configurar",
-  endpoint: "Endereço do modelo de IA",
+  endpoint: "Endereço do servidor",
   endpointHints: {
-    own: "Qualquer endereço com uma interface compatível com a OpenAI — na nuvem ou local.",
+    own: "A URL base do provedor ou do servidor local, geralmente terminada em /v1.",
   },
-  endpointPreset: (name) => `Preencher o endereço do ${name}`,
+  endpointFill: "Preencher o endereço de:",
   model: "Modelo",
   modelHints: {
+    named: "O nome do modelo, exatamente como o provedor o escreve.",
     online: "Qualquer modelo que o OpenRouter oferece.",
-    own: "Se o campo ficar vazio, o app usa o primeiro modelo que o endereço oferecer.",
+    own: "Se o campo ficar vazio, o app usa o primeiro modelo que o servidor oferecer.",
   },
   apiKey: "Chave de API",
   apiKeyEmpty: "nenhuma guardada",
@@ -728,7 +733,7 @@ Nunca me peça minha chave de API.`,
     `A chave de API não foi guardada${detail ? ` (${detail})` : ""}. Tente de novo.`,
   testConnection: "Testar conexão",
   testing: "Testando…",
-  testOk: (name) => `Responde, com “${name}”.`,
+  testOk: (name, thinks) => `Responde, com “${name}”.` + (thinks ? " Ele pensa antes de responder, por isso as respostas demoram mais e custam mais." : ""),
 
   translator: "Tradução por",
   translatorModes: { model: "Modelo de IA", device: "Apple (neste dispositivo)" },
@@ -960,7 +965,8 @@ Nunca me peça minha chave de API.`,
   welcomeModel: (settings) => ["Um modelo de IA traduz com mais precisão e explica termos, verbos e cada palavra em que você clica, de acordo com o seu nível. Conecte um nos ", settings("ajustes"), ". Sem ele, a Apple traduz neste Mac."],
   statsSetting: "Estatísticas de uso anônimas",
   statsHint: "Envia no máximo uma vez por dia que o Triglosa foi usado: a versão, o sistema, se o seu modelo de IA roda localmente ou online ou se nenhum está configurado, e se é um dos predefinidos, mas nunca qual. Se algo der errado, só o tipo de erro. Nunca os seus textos nem nada que identifique você.",
-  statsThanks: "Muito obrigado.",
+  /* Why the count is worth a yes, thanked at its end, as the rating's sentence is. */
+  statsWhy: "As estatísticas anônimas mostram em quais sistemas o Triglosa funciona e onde algo dá errado, o que ajuda muito a desenvolvê-lo. Agradecemos muito!",
   statsPrivacy: (link) => ["Mais detalhes na ", link("política de privacidade"), "."],
   welcome: {
     heading: "Boas-vindas ao Triglosa",
@@ -1045,7 +1051,7 @@ export const windows = {
     own: "Fica guardada no Gerenciador de Credenciais do Windows, não no arquivo de ajustes do Triglosa. Um modelo local normalmente não precisa de uma.",
   },
   endpointHints: {
-    own: "Qualquer endereço com uma interface compatível com a OpenAI — na nuvem ou local.",
+    own: "A URL base do provedor ou do servidor local, geralmente terminada em /v1.",
   },
   hotkeyLead:
     "Traduz o texto selecionado em qualquer programa. Abre a última tradução se não houver texto selecionado.",

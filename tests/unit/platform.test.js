@@ -305,12 +305,15 @@ function picky(refuse) {
     if (refuse(sent)) {
       return {
         ok: false,
-        status: 400,
+        status: impl.status || 400,
         statusText: "Bad Request",
         headers: { get: () => "" },
-        text: async () => JSON.stringify({
-          error: { message: impl.refusal || "Reasoning is mandatory for this endpoint and cannot be disabled." },
-        }),
+        text: async () => {
+          const body = {
+            error: { message: impl.refusal || "Reasoning is mandatory for this endpoint and cannot be disabled." },
+          };
+          return JSON.stringify(impl.listed ? [body] : body);
+        },
       };
     }
     return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "fine" } }] }) };
@@ -417,6 +420,20 @@ test("without a model named, the connection test still asks what the endpoint ha
   assert.deepStrictEqual(urls, ["http://x/v1/models"]);
 });
 
+test("a cloud service of hundreds of models is never asked for its first: a model must be named", async () => {
+  const urls = [];
+  const impl = async (url) => {
+    urls.push(url);
+    return { ok: true, status: 200, json: async () => ({ data: [{ id: "dall-e-3" }] }) };
+  };
+  for (const endpoint of ["https://api.openai.com/v1/", "https://openrouter.ai/api/v1"]) {
+    const llm = createLlmBackend({ endpoint, model: "" }, impl);
+    await assert.rejects(() => llm.test(), (error) => error.fault?.kind === "unnamedModel");
+    await assert.rejects(() => llm.chat({ system: "s", user: "u" }), (error) => error.fault?.kind === "unnamedModel");
+  }
+  assert.deepStrictEqual(urls, [], "nothing asked");
+});
+
 test("a named model that fails the connection test fails it as a reading would", async () => {
   const impl = picky(() => true);
   const llm = createLlmBackend({ endpoint: "http://x/v1", model: "m" }, impl);
@@ -434,6 +451,32 @@ test("a model that refuses a temperature is asked without one, and only it", asy
   assert.deepStrictEqual(impl.calls.map((c) => "temperature" in c), [true, false, false],
     "asked again without it once, and not offered it again");
   assert.deepStrictEqual(impl.calls.map((c) => c.reasoning_effort), ["none", "none", "none"], "the reasoning rung untouched");
+});
+
+test("Anthropic is told in its own field not to think, and nobody else is", async () => {
+  /* Its compatible layer ignores reasoning_effort, and claude-haiku-5-5
+     thought hidden before every answer: the short questions came back
+     empty, said as a model that cannot stop thinking. */
+  const off = { type: "disabled" };
+  const anthropic = picky(() => false);
+  const llm = createLlmBackend({ endpoint: "https://api.anthropic.com/v1/", model: "m" }, anthropic);
+  await llm.chat({ system: "s", user: "u", maxTokens: 100 });
+  await llm.chat({ system: "s", user: "u", maxTokens: 100, think: "low" });
+  assert.deepStrictEqual(anthropic.calls.map((c) => c.thinking), [off, undefined],
+    "a question asked with thinking is left to think");
+  for (const endpoint of ["https://api.openai.com/v1", "https://openrouter.ai/api/v1", "http://127.0.0.1:1234/v1"]) {
+    const other = picky(() => false);
+    await createLlmBackend({ endpoint, model: "m" }, other).chat({ system: "s", user: "u", maxTokens: 100 });
+    assert.ok(!("thinking" in other.calls[0]), endpoint);
+  }
+  /* Refused by name, it is left out, the rest of the request kept. */
+  const refusing = picky((sent) => "thinking" in sent);
+  refusing.refusal = "thinking.type: Input tag 'disabled' found is not supported for this model.";
+  const second = createLlmBackend({ endpoint: "https://api.anthropic.com/v1", model: "m" }, refusing);
+  assert.strictEqual(await second.chat({ system: "s", user: "u", maxTokens: 100 }), "fine");
+  await second.chat({ system: "s", user: "u", maxTokens: 100 });
+  assert.deepStrictEqual(refusing.calls.map((c) => [c.reasoning_effort, "thinking" in c]),
+    [["none", true], ["none", false], ["none", false]]);
 });
 
 test("a question asked with thinking keeps it to itself: nothing it meets is kept for the others", async () => {
@@ -535,12 +578,67 @@ test("a model that must think keeps its ladder, whatever field it names", async 
   assert.deepStrictEqual(impl.calls.map((c) => c.reasoning_effort), ["none", "minimal"]);
 });
 
-test("a refusal that does not name the temperature keeps it", async () => {
+test("a refusal that nothing helps is said as it was, and not tried again", async () => {
   const impl = picky(() => true);
   impl.refusal = "model not found";
   const llm = createLlmBackend({ endpoint: "http://x/v1", model: "m" }, impl);
   await assert.rejects(() => llm.chat({ system: "s", user: "u", maxTokens: 100 }), /model not found/);
-  assert.ok(impl.calls.every((c) => "temperature" in c));
+  assert.strictEqual(impl.calls.length, 4, "the request as measured, then each of the three changes once");
+  assert.ok(impl.calls.every((c) => "reasoning_effort" in c), "the thinking field is never left out on a guess");
+  await assert.rejects(() => llm.chat({ system: "s", user: "u", maxTokens: 100 }), /model not found/);
+  assert.strictEqual(impl.calls.length, 5, "the next question is asked once, as measured");
+  assert.ok("temperature" in impl.calls[4] && impl.calls[4].reasoning_effort === "none");
+});
+
+/* A refusal that names nothing: Google's own endpoint answers "none" with
+   400 "Request contains an invalid argument.", inside a list. */
+const SILENT = "Request contains an invalid argument.";
+
+test("a model that refuses 'none' without saying why is asked with 'minimal'", async () => {
+  const impl = picky((sent) => sent.reasoning_effort === "none");
+  impl.refusal = SILENT;
+  impl.listed = true;
+  const llm = createLlmBackend({ endpoint: "http://x/v1", model: "m" }, impl);
+  assert.strictEqual(await llm.chat({ system: "s", user: "u", maxTokens: 100 }), "fine");
+  await llm.chat({ system: "s", user: "u", maxTokens: 100 });
+  assert.deepStrictEqual(impl.calls.map((c) => c.reasoning_effort), ["none", "minimal", "minimal"]);
+  assert.ok(impl.calls.every((c) => "temperature" in c && c.max_tokens === 100), "nothing else left out");
+});
+
+test("a field refused without a word is found by trying one change at a time", async () => {
+  for (const [field, check] of [
+    ["temperature", (c) => !("temperature" in c) && c.max_tokens === 100 && "reasoning_effort" in c],
+    ["max_tokens", (c) => c.max_completion_tokens === 100 && "temperature" in c && "reasoning_effort" in c],
+  ]) {
+    const impl = picky((sent) => field in sent);
+    impl.refusal = "Bad Request";
+    const llm = createLlmBackend({ endpoint: "http://x/v1", model: "m" }, impl);
+    assert.strictEqual(await llm.chat({ system: "s", user: "u", maxTokens: 100 }), "fine", field);
+    await llm.chat({ system: "s", user: "u", maxTokens: 100 });
+    const last = impl.calls.at(-1);
+    assert.ok(check(last), `${field}: only that field changed, and kept`);
+    assert.strictEqual(last.reasoning_effort, "none", `${field}: thinking stays off`);
+  }
+});
+
+test("a reading's questions refused at once wait for one search", async () => {
+  const impl = picky((sent) => sent.reasoning_effort === "none");
+  impl.refusal = SILENT;
+  const llm = createLlmBackend({ endpoint: "http://x/v1", model: "m" }, impl);
+  const answers = await Promise.all(
+    Array.from({ length: 8 }, () => llm.chat({ system: "s", user: "u", maxTokens: 100 })),
+  );
+  assert.ok(answers.every((a) => a === "fine"));
+  assert.strictEqual(impl.calls.length, 16, "each asked once as measured, once on the rung found");
+  assert.ok(impl.calls.every((c) => "temperature" in c && "reasoning_effort" in c));
+});
+
+test("what the endpoint said reaches the reader when it comes inside a list", async () => {
+  const impl = picky(() => true);
+  impl.refusal = SILENT;
+  impl.listed = true;
+  const llm = createLlmBackend({ endpoint: "http://x/v1", model: "m" }, impl);
+  await assert.rejects(() => llm.chat({ system: "s", user: "u", maxTokens: 100 }), /invalid argument/);
 });
 
 test("what the endpoint said about a refusal reaches the reader", async () => {
@@ -1309,4 +1407,61 @@ test("two windows' worth of callers asking for the app's fetch at once both get 
   } finally {
     delete globalThis.__TAURI_INTERNALS__;
   }
+});
+
+test("a model that refuses the value 'none' climbs the ladder instead of losing the field", async () => {
+  /* OpenAI's wording for a model that cannot stop thinking. Read as "field
+     unknown", the field would go and the model think as it likes. */
+  const impl = picky((sent) => "reasoning_effort" in sent);
+  impl.refusal = "Unsupported value: 'reasoning_effort' does not support 'none' with this model. Supported values are: 'low', 'medium', and 'high'.";
+  const llm = createLlmBackend({ endpoint: "http://x/v1", model: "m" }, impl);
+  await assert.rejects(
+    () => llm.chat({ system: "s", user: "u", maxTokens: 100 }),
+    (error) => error.fault.kind === "thinking" && /Supported values/.test(error.fault.detail),
+  );
+  assert.ok(impl.calls.every((c) => "reasoning_effort" in c), "the field is never left out");
+});
+
+test("an unknown thinking field is still left out where it is named as a parameter", async () => {
+  const impl = picky((sent) => "reasoning_effort" in sent);
+  impl.refusal = "Unsupported parameter: 'reasoning_effort' is not supported with this model.";
+  const llm = createLlmBackend({ endpoint: "http://x/v1", model: "m" }, impl);
+  assert.strictEqual(await llm.chat({ system: "s", user: "u", maxTokens: 100 }), "fine");
+});
+
+test("a refusal sent as 422 is read like one sent as 400", async () => {
+  const named = picky((sent) => "temperature" in sent);
+  named.refusal = "`temperature` is deprecated for this model.";
+  named.status = 422;
+  assert.strictEqual(await createLlmBackend({ endpoint: "http://x/v1", model: "m" }, named)
+    .chat({ system: "s", user: "u", maxTokens: 100 }), "fine");
+  const silent = picky((sent) => sent.reasoning_effort === "none");
+  silent.refusal = "Invalid Parameters";
+  silent.status = 422;
+  assert.strictEqual(await createLlmBackend({ endpoint: "http://x/v1", model: "m" }, silent)
+    .chat({ system: "s", user: "u", maxTokens: 100 }), "fine");
+  assert.deepStrictEqual(silent.calls.map((c) => c.reasoning_effort), ["none", "minimal"]);
+});
+
+test("an answer in parts keeps its text and leaves the thinking out", () => {
+  assert.strictEqual(readAnswer({ choices: [{ message: { content: [
+    { type: "thinking", thinking: [{ type: "text", text: "plan" }] },
+    { type: "text", text: "Hola." },
+    { type: "text", text: " Adiós." },
+  ] } }] }), "Hola. Adiós.");
+  assert.throws(
+    () => readAnswer({ choices: [{ message: { content: [{ type: "thinking", thinking: [{ type: "text", text: "plan" }] }] } }] }),
+    (error) => error.onlyReasoned,
+  );
+});
+
+test("the connection check says where the model thought before answering", async () => {
+  const answer = (usage) => async () => new Response(JSON.stringify({
+    choices: [{ message: { content: "OK" } }], usage,
+  }), { status: 200 });
+  const thinks = createLlmBackend({ endpoint: "http://x/v1", model: "m" },
+    answer({ completion_tokens: 40, completion_tokens_details: { reasoning_tokens: 38 } }));
+  assert.strictEqual((await thinks.test()).thinks, true);
+  const quiet = createLlmBackend({ endpoint: "http://x/v1", model: "m" }, answer({ completion_tokens: 2 }));
+  assert.strictEqual((await quiet.test()).thinks, false);
 });

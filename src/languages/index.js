@@ -161,6 +161,15 @@ export function isSupported(code) {
   return Object.prototype.hasOwnProperty.call(PACKS, String(code || "").toLowerCase());
 }
 
+/* Whether a card writes a person of this language in both forms ("der
+   Lehrer / die Lehrerin", "учитель / учительница"): where the pack names
+   its articles, or its nouns have a feminine gender (author 2026-12-12:
+   Russian and Arabic too). English has neither. */
+export function namesPersonsInBothForms(code) {
+  const pack = languagePack(code);
+  return isSupported(code) && (!!pack.definiteArticles || !!pack.grammar?.genders?.includes("feminine"));
+}
+
 /* Which way a language is read. A pack that says nothing is read the way
    seven of the eight are, so the question has an answer for every language
    and for none of the callers a special case. */

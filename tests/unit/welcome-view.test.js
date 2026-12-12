@@ -126,7 +126,9 @@ test("the window that asks puts the count as a question with two answers, and sa
   assert.ok(box.textContent.includes(text.welcome.stats.question));
   assert.ok(box.textContent.includes(text.statsHint), "in the settings' words");
   assert.ok(box.textContent.includes("You can change this at any time in the settings."));
-  assert.ok(box.querySelector(".welcome-consent-body").textContent.endsWith(text.statsThanks), "thanked last");
+  assert.strictEqual(box.querySelector(".welcome-consent-why").textContent, text.statsWhy, "why a yes helps, in the settings' words");
+  assert.match(text.statsWhy, /Thank you!$/, "thanked at its end");
+  assert.ok(box.querySelector(".welcome-consent-question svg"), "a heart before the question");
   assert.strictEqual(box.querySelector("input"), null, "no box to tick");
   const [no, yes] = box.querySelectorAll(".button-row button");
   assert.deepStrictEqual([no.textContent, yes.textContent], [text.welcome.stats.no, text.welcome.stats.yes]);

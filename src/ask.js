@@ -8,11 +8,11 @@
    Nothing here decides what to ask for. That is run.js. */
 
 import { orderByTextPosition, stripQuotes, wordCount } from "./text.js";
-import { bareInfinitive, caseAsGiven, englishName, isSupported, languagePack, leadAsGiven, markedAsGiven, particledAlike, withoutArticle } from "./languages/index.js";
+import { bareInfinitive, caseAsGiven, englishName, isSupported, languagePack, leadAsGiven, markedAsGiven, namesPersonsInBothForms, particledAlike, withoutArticle } from "./languages/index.js";
 import { coversRange, longestRunInText, scatteredRunsInText } from "./match/positions.js";
 import { contentWordCount, isBasicWord, isLoanword } from "./vocabulary.js";
 import { grammarOf, isNonFinite, knownPerson, meaningWordCount, mergeSameVerb, parseVerbForms, parseVerbTable, withoutBasicVerbs, withoutInfinitives } from "./parse/verbs.js";
-import { MAX_PHRASE_WORDS, MAX_WORDS, firstFieldLine, isOtherForm, isPassage, parseMarkedWord, withBaseMeanings, parsePassage, asksForWordClass, baseFormIn, dictionaryFormIn, parseWordClass, parseVerbGrammar, parseWords, namesTheLookup, withoutFormOpening, sharesContentWord, verbFormOf, withoutNestedTerms } from "./parse/words.js";
+import { MAX_PHRASE_WORDS, MAX_WORDS, firstFieldLine, isOtherForm, isPassage, parseMarkedWord, withBaseMeanings, parsePassage, asksForWordClass, baseFormIn, cardBaseFormIn, dictionaryFormIn, parseWordClass, parseVerbGrammar, parseWords, namesTheLookup, withoutFormOpening, sharesContentWord, verbFormOf, withoutNestedTerms } from "./parse/words.js";
 import { isBaseForm } from "./parse/terms.js";
 import { asksForSynonyms } from "./parse/synonyms.js";
 import { abbreviationParts, deniesAbbreviation, looksLikeAbbreviation, parseAbbreviation, spellsOut, withoutSecondMeaning } from "./parse/abbreviations.js";
@@ -364,9 +364,16 @@ async function phraseBase(llm, { term, text, source }) {
    2026-11-19): what the vocabulary finds the card by, whatever the word
    looks like — "sucio, sucia" sucio, "der/die Lehrer/in" Lehrer. "" where
    nothing came back that holds up. */
-export async function cardBaseForm(llm, { word, source, meaning = "", meaningLanguage = "" }) {
+export async function cardBaseForm(llm, options) {
+  return (await cardBaseFormAndKind(llm, options)).base;
+}
+
+/* The base form and, where the card names a person in both forms, whether
+   it is a noun (`noun`: true, false, or null where nothing was said): the
+   headword question is asked of a noun alone (author 2026-12-12, run 169). */
+export async function cardBaseFormAndKind(llm, { word, source, meaning = "", meaningLanguage = "" }) {
   const term = String(word || "").trim();
-  if (!term || !isSupported(source) || looksLikeAbbreviation(term)) return "";
+  if (!term || !isSupported(source) || looksLikeAbbreviation(term)) return { base: "", noun: null };
   /* With the card's meaning, where it has one: it tells which of two words
      spelled alike is meant ("зубрил" beside "pauken" is "зубрить", not
      "зубрила"). The sentence told it too, but lost separable verbs and
@@ -375,7 +382,7 @@ export async function cardBaseForm(llm, { word, source, meaning = "", meaningLan
     ? `\nMeaning (${englishName(meaningLanguage)}): ${String(meaning).replace(/\s*;?\s*\n\s*/g, "; ").trim()}` : "";
   try {
     const raw = await llm.chat({
-      system: baseFormPrompt({ source: englishName(source), inText: false }),
+      system: baseFormPrompt({ source: englishName(source), inText: false, bothForms: namesPersonsInBothForms(source) }),
       user: `Words (${englishName(source)}): ${term}${told}`,
       maxTokens: 40,
     });
@@ -386,9 +393,10 @@ export async function cardBaseForm(llm, { word, source, meaning = "", meaningLan
     /* A reflexive written before the verb stays the same way ("sich
        ausruhen", run 145). */
     /* Nor a capital the word was not given with (caseAsGiven). */
-    return caseAsGiven(source, term, leadAsGiven(source, term, markedAsGiven(source, term, baseFormIn(raw, { term, code: source, inText: false }))));
+    const { base, noun } = cardBaseFormIn(raw, { term, code: source });
+    return { base: caseAsGiven(source, term, leadAsGiven(source, term, markedAsGiven(source, term, base))), noun: base ? noun : null };
   } catch {
-    return "";
+    return { base: "", noun: null };
   }
 }
 
@@ -947,12 +955,13 @@ async function dictionaryLines(llm, { word, source, target, reader = target, sen
   return plain ? [{ text: plain, note: "" }] : [];
 }
 
-/* Each line written as the card writes its word, in a language whose pack
-   names its articles: a noun with its article, a person in both forms
-   (headwordPrompt); the note kept beside it. What is too long to be a
-   headword stays as it is (cardHeadword). */
+/* Each line written as the card writes its word, in a language whose card
+   names a person in both forms: a noun with its article where the pack
+   names articles, a person in both forms (headwordPrompt); the note kept
+   beside it. What is too long to be a headword stays as it is
+   (cardHeadword). */
 async function asHeadwords(llm, lines, code) {
-  if (!languagePack(code).definiteArticles) return lines;
+  if (!namesPersonsInBothForms(code)) return lines;
   const written = await Promise.all(lines.map(async (line) => ({ ...line, text: await cardHeadword(llm, { word: line.text, source: code }) })));
   /* The man's and the woman's form come back as the same pair: it stands once. */
   return written.filter((line, at) => !written.slice(0, at).some((one) => one.text === line.text));
@@ -1036,7 +1045,12 @@ export async function makeCard(llm, card, { level, onFirst = null, examples: wri
   /* Every meaning the card had on its way, for writing the kept ones alike. */
   let candidates = broughtList;
   if (given) {
-    const base = (await cardBaseForm(llm, { word: given, source: termLanguage, meaning: brought, meaningLanguage })) || withoutArticle(termLanguage, given) || given;
+    const formed = await cardBaseFormAndKind(llm, { word: given, source: termLanguage, meaning: brought, meaningLanguage });
+    const base = formed.base || withoutArticle(termLanguage, given) || given;
+    /* A word the base form question called no noun is asked no headword:
+       "rubio" beside "blond" stays "rubio", and its meanings stay as they
+       are (author 2026-12-12, run 169). */
+    const notNoun = formed.noun === false;
     /* The sense in the sentence first, then a second (author 2026-11-22):
        a rare sense in the text ("observación", "Anmerkung") would otherwise
        leave the card without the usual one ("Beobachtung"). */
@@ -1065,10 +1079,10 @@ export async function makeCard(llm, card, { level, onFirst = null, examples: wri
     /* Written in more than one form without an article ("medio / media"),
        the headword is asked first: where it names no person's pair, the
        dictionary is told the word is no noun (headwordBesideForms). */
-    const namedFirst = writtenAsNoun(termLanguage, given) === false ? await cardHeadword(llm, { word: base, source: termLanguage }) : "";
+    const namedFirst = !notNoun && writtenAsNoun(termLanguage, given) === false ? await cardHeadword(llm, { word: base, source: termLanguage }) : "";
     const noNoun = !!namedFirst && headwordBesideForms(termLanguage, given, namedFirst, base) === base;
     const [named, looked, broughtLines] = await Promise.all([
-      namedFirst || cardHeadword(llm, { word: base, source: termLanguage }),
+      notNoun ? base : namedFirst || cardHeadword(llm, { word: base, source: termLanguage }),
       keptMeaning || entryLines || dictionaryLines(llm, { word: base, source: termLanguage, target: meaningLanguage, sentence, written: noNoun ? given : "" }),
       Promise.all(broughtList.map(async (line) => ({
         text: (rowed && lookedUpWords(meaningLanguage, line.text) <= LOOKED_UP_WORDS
@@ -1093,10 +1107,12 @@ export async function makeCard(llm, card, { level, onFirst = null, examples: wri
     const found = firstBare((card.askedFor && broughtLines.length ? [...broughtLines, ...looked] : [...looked.slice(0, 1), ...others, ...looked.slice(1)])
       .filter((line, at, all) => all.findIndex((one) => key(one.text) === key(line.text)) === at)
       .slice(0, FILLED_MEANINGS));
-    const headword = noNoun ? base : named;
+    const headword = noNoun || notNoun ? base : named;
     /* The word side tells whether the meanings are nouns, where its
        language names articles, and the meanings tell the word side. */
-    const ownSays = languagePack(termLanguage).definiteArticles && wordCount(base) <= 3 ? headword !== base : null;
+    let ownSays = null;
+    if (notNoun) ownSays = false;
+    else if (languagePack(termLanguage).definiteArticles && wordCount(base) <= 3) ownSays = headword !== base;
     const written = await asCardMeanings(llm, found, { word: base, source: termLanguage, target: meaningLanguage, noun: ownSays });
     const theirsSay = languagePack(meaningLanguage).definiteArticles && written.length
       ? written.some((line) => hasArticle(meaningLanguage, line.text)) : null;
@@ -1217,7 +1233,7 @@ export async function cardNotes(llm, { termLanguage, meaningLanguage, word, mean
           reader,
           spelling: readerSpelling(meaningLanguage),
           articles,
-          bothForms: articles && /\//.test(word),
+          bothForms: namesPersonsInBothForms(termLanguage) && /\//.test(word),
         }),
         user: cardNotesInput(asked),
         maxTokens: NOTES_TOKENS + (think ? THINKING_ROOM : 0),
@@ -1248,13 +1264,15 @@ export const HEADWORD_TOKENS = 40;
 
 /* A card's base form as the card writes its word (author 2026-11-19): a
    noun with its article, a person in both forms — the headword question
-   asked of the base form alone. The base form as it came where the
-   language has no articles to name or the question fails. */
+   asked of the base form alone; in Russian and Arabic, which name no
+   articles, only the person's pair (author 2026-12-12). The base form as
+   it came where the language has neither or the question fails. */
 export async function cardHeadword(llm, { word, source }) {
   const term = String(word || "").trim();
-  if (!term || !languagePack(source).definiteArticles || term.split(/\s+/).length > HEADWORD_MOST_WORDS) return term;
+  if (!term || !namesPersonsInBothForms(source) || term.split(/\s+/).length > HEADWORD_MOST_WORDS) return term;
   try {
-    const raw = await llm.chat({ system: headwordPrompt({ language: englishName(source) }), user: term, maxTokens: HEADWORD_TOKENS });
+    const articles = !!languagePack(source).definiteArticles;
+    const raw = await llm.chat({ system: headwordPrompt({ language: englishName(source), articles }), user: term, maxTokens: HEADWORD_TOKENS });
     return parseHeadword(raw, term, source);
   } catch {
     return term;

@@ -106,7 +106,7 @@ export function directionChoices(text, learned, own, { off = false } = {}) {
 
 /* The failures whose bracket carries the service's own words besides the
    HTTP number — see labels/detail.js. */
-const WITH_DETAIL = new Set(["refused", "notFound", "status", "server"]);
+const WITH_DETAIL = new Set(["refused", "notFound", "status", "server", "busy", "credit", "thinking"]);
 
 /* One failure, in words: what happened, then what to do. Everything that
    goes wrong outside the process arrives here as a fault — see faults.js —

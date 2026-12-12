@@ -53,8 +53,11 @@ export function cardNotesInput({ term, reader, word, meaning }) {
    measured, it is right for every noun and leaves everything else alone.
 
    A person with a feminine form of its own is listed with both, as a
-   learner's dictionary does; an animal is not (author 2026-11-17). */
-export function headwordPrompt({ language }) {
+   learner's dictionary does; an animal is not (author 2026-11-17). A
+   language without articles whose nouns have a gender (Russian, Arabic) is
+   asked only for that pair (`articles` false; author 2026-12-12, run 168). */
+export function headwordPrompt({ language, articles = true }) {
+  if (!articles) return headwordWithoutArticlesPrompt({ language });
   return [
     `You write one ${language} word or short phrase as the headword of a ${language} dictionary entry.`,
     "",
@@ -64,6 +67,18 @@ export function headwordPrompt({ language }) {
     "3. If it is not a noun - a verb, an adjective, an adverb, a phrase - leave it exactly as it is.",
     `4. Capitalise it exactly as ${language} requires, and change nothing else: same word, same spelling.`,
     "5. Answer with the headword alone: no explanation, no quotation marks, no second line.",
+  ].join("\n");
+}
+
+function headwordWithoutArticlesPrompt({ language }) {
+  return [
+    `You write one ${language} word or short phrase as the headword of a ${language} dictionary entry.`,
+    "",
+    "RULES:",
+    `1. If it is a noun that names a person and a ${language} dictionary lists it in a masculine and a feminine form - as it does for most professions and roles - write both forms in the singular, the masculine first, also when the given word is the feminine form: <masculine form> / <feminine form>. The feminine form is the masculine with another ending; a word of its own for a woman is no feminine form. Most nouns have one form for everybody and stay exactly as given, also when they name a person. An animal always stays as given. Never make up a form.`,
+    "2. Anything else - another noun, a verb, an adjective, an adverb, a phrase - leave it exactly as it is.",
+    "3. Change nothing else: same word, same spelling, no article.",
+    "4. Answer with the headword alone: no explanation, no quotation marks, no second line.",
   ].join("\n");
 }
 

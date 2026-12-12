@@ -8,7 +8,7 @@ import { ensureTranslationHelper, modelFetch, spellingChecker, translationFetch 
 import { HELPER_URL, PAIR_DOWNLOADABLE, PAIR_UNSUPPORTED, createTranslationBackend } from "../platform/translation.js";
 import { loadApiKey } from "../platform/keychain.js";
 import { createLlmBackend } from "../platform/llm.js";
-import { addExample, anotherMeaning, cardBaseForm, cardHeadwordBeside, cardMeanings, cardNotes, cardWordFor, explainMarked, explainMore, gradePractice, headwordBesideForms, makeCard, memoryHook, practiceFeedback, practiceStory, spellingFor, translateCardSentence, translateText } from "../ask.js";
+import { addExample, anotherMeaning, cardBaseFormAndKind, cardHeadwordBeside, cardMeanings, cardNotes, cardWordFor, explainMarked, explainMore, gradePractice, headwordBesideForms, makeCard, memoryHook, practiceFeedback, practiceStory, spellingFor, translateCardSentence, translateText } from "../ask.js";
 import { answerKey, kept } from "../kept-answers.js";
 import { bareMeanings, lineFromModel, meaningList, meaningsText, notedLines, startingSmall } from "../card.js";
 import { deviceHeadword } from "../base-form.js";
@@ -291,8 +291,9 @@ export function baseFinder(settings, { backend = null } = {}) {
     if (!term || !isChoosable(language)) return "";
     if (usesModel) {
       llm ||= createLlmBackend({ endpoint: settings.endpoint, apiKey: await loadApiKey(settings), model: settings.model }, await modelFetch());
-      const base = await cardBaseForm(llm, { word: await knowsSmall(term, language), source: language, meaning: bareMeanings(meaning), meaningLanguage });
-      if (!base || !beside) return base;
+      const { base, noun } = await cardBaseFormAndKind(llm, { word: await knowsSmall(term, language), source: language, meaning: bareMeanings(meaning), meaningLanguage });
+      /* No headword for a word the base form question called no noun. */
+      if (!base || !beside || noun === false) return base;
       /* Also where the word is its base form already: a person's other
          form may be missing ("el profesor" for "el profesor / la
          profesora", author 2026-11-19). */

@@ -141,6 +141,27 @@ test("an adjective written in two forms is no noun spelled alike (author 2026-12
   assert.doesNotMatch(asked.find((one) => one.kind === "dictionary").user, /not a noun/);
 });
 
+test("a card's word the base form question calls no noun is asked no headword, and its meanings stay as they are (run 169)", async () => {
+  const asked = [];
+  const card = await makeCard(model({
+    base: () => "rubio | other",
+    headword: (q) => ({ rubio: "el rubio / la rubia", blond: "der/die Blonde" }[q.user] || q.user),
+    dictionary: () => "blond |\nhellhaarig |",
+  }, asked), { term: "rubia", termLanguage: "es", meanings: [], meaningLanguage: "de", note: "", free: true }, { level: "B1" });
+  assert.strictEqual(card.term, "rubio");
+  assert.ok(!asked.some((one) => one.kind === "headword"), "no headword question");
+  assert.match(said(card), /^blond/);
+  /* A noun, or nothing said, is asked as before. */
+  for (const answer of ["profesor | noun", "profesor"]) {
+    const person = await makeCard(model({
+      base: () => answer,
+      headword: (q) => ({ profesor: "el profesor / la profesora" }[q.user] || q.user),
+      dictionary: () => "der Lehrer |\ndie Lehrerin |",
+    }), { term: "profesora", termLanguage: "es", meanings: [], meaningLanguage: "de", note: "", free: true }, { level: "B1" });
+    assert.strictEqual(person.term, "el profesor / la profesora", answer);
+  }
+});
+
 test("a reflexive written before the verb stays on the card's word and in every question", async () => {
   /* "sich ausruhen" came back "ausruhen" on the cloud model (run 145). */
   const asked = [];
