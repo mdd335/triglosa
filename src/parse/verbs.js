@@ -163,7 +163,7 @@ function joinAdjacent(forms, text, code) {
    function words, and a preposition is never a verb in any of them. Measured
    on the eight-language corpus that is exactly one row: "على" arrived as the
    base form of an Arabic verb and was drawn. */
-export function parseVerbTable(raw, code) {
+export function parseVerbTable(raw, code, max = MAX_VERBS) {
   const verbs = languagePack(code).verbs;
   const out = [];
   for (const line of String(raw || "").split(/\r?\n/)) {
@@ -184,7 +184,7 @@ export function parseVerbTable(raw, code) {
       meaning: (parts[2] || "").trim(),
       ...grammarOf(parts[3], parts[4], code),
     });
-    if (out.length >= MAX_VERBS) break;
+    if (out.length >= max) break;
   }
   return out;
 }
@@ -358,6 +358,80 @@ export function withoutBasicVerbs(verbs, code, { level, own } = {}) {
   if (!own && /^A/i.test(level || "B1")) return verbs;
   const basic = wordSet(code, "basicVerbs");
   if (!basic.size) return verbs;
-  return verbs.filter((verb) =>
-    !basic.has(stripDiacritics(bareInfinitive(code, verb.infinitive)).toLowerCase()));
+  return verbs.filter((verb) => !basic.has(basicKey(verb, code)));
+}
+
+function basicKey(verb, code) {
+  return stripDiacritics(bareInfinitive(code, verb.infinitive)).toLowerCase();
+}
+
+/* Which verb rows a reader past A2 still gets: a form at most one level
+   below theirs. A form's level is the level its tense is first taught at
+   (the pack's `tenseLevels`), one higher where the form is irregular and the
+   verb no basic one: *verdross* is a B1 tense a C1 reader still trips over,
+   *ging* is not. A row whose tense the pack does not know goes: it is most
+   often no verb form at all (a noun, a bare infinitive with its tense left
+   empty). A1 and A2 readers get every row. */
+const LEVELS = ["A1", "A2", "B1", "B2", "C1", "C2"];
+const GRACE = 1;
+
+function levelIndex(level) {
+  return LEVELS.indexOf(String(level || "").toUpperCase());
+}
+
+export function formLevel(verb, code) {
+  const levels = languagePack(code).grammar?.tenseLevels;
+  if (!levels || !verb.tense) return -1;
+  const name = Object.keys(levels).find((tense) => fold(tense) === fold(verb.tense));
+  if (!name) return -1;
+  const basic = wordSet(code, "basicVerbs").has(basicKey(verb, code));
+  return LEVELS.indexOf(levels[name]) + (!basic && isIrregular(verb, code) ? 1 : 0);
+}
+
+export function withinLevel(verbs, code, { level, grace = GRACE } = {}) {
+  const reader = levelIndex(level);
+  if (reader < 2) return verbs;
+  return verbs.filter((verb) => {
+    const at = formLevel(verb, code);
+    return at >= 0 && at + grace >= reader;
+  });
+}
+
+/* The hardest first, by the level of their form; the model's order where
+   two are alike or the reader is below B1. */
+export function byFormLevel(verbs, code, level) {
+  if (levelIndex(level) < 2) return verbs;
+  return verbs.map((verb, i) => ({ verb, i, at: formLevel(verb, code) }))
+    .sort((a, b) => b.at - a.at || a.i - b.i)
+    .map((x) => x.verb);
+}
+
+/* Whether no word of the form carries the stem of its base form: the base
+   form less up to four letters of ending, three letters at least, within
+   the word's first four letters (a prefix such as ge- in front). A particle
+   the form carries apart is taken off the base form first (*stellte … vor*,
+   vorstellen), and so is a pronoun elided onto it (*s'excuser*). */
+export function isIrregular(verb, code) {
+  if (languagePack(code).grammar?.stemmed === false) return false;
+  const words = fold(verb.form).split(/[\s+]+/).filter(Boolean);
+  let base = fold(bareInfinitive(code, verb.infinitive)).split(/[\s'’]+/).sort((a, b) => b.length - a.length)[0] || "";
+  const particle = words.find((word) => word.length >= 2 && base.length > word.length + 2 && base.startsWith(word));
+  if (particle) base = base.slice(particle.length);
+  const stems = [base];
+  for (let cut = 1; cut <= 4 && base.length - cut >= 3; cut++) stems.push(base.slice(0, base.length - cut));
+  /* A prefix the form leaves off (*kündigte*, ankündigen): the base form
+     less up to four letters in front, its stem four letters at least. */
+  const inner = [];
+  for (let lead = 2; lead <= 4 && base.length - lead >= 6; lead++) {
+    const tail = base.slice(lead);
+    for (let cut = 2; cut <= 4 && tail.length - cut >= 4; cut++) inner.push(tail.slice(0, tail.length - cut));
+  }
+  if (words.some((word) => inner.some((stem) => word.includes(stem)))) return false;
+  return !words.some((word) => stems.some((stem) => {
+    const at = word.indexOf(stem);
+    return (at >= 0 && at <= 3)
+      /* A prefix that opens the word and a stem whose end stands later in
+         it: *fertiggestellt*, fertigstellen. */
+      || (stem.length >= 7 && word.startsWith(stem.slice(0, 3)) && word.includes(stem.slice(-4)));
+  }));
 }

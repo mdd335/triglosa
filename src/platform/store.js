@@ -11,12 +11,12 @@
 
 import { normalizeSettings } from "../settings.js";
 import { stampedSettings } from "../sync.js";
-import { insideApp, shell, systemLanguages } from "./env.js";
+import { hasShell, shell, systemLanguages } from "./env.js";
 
 const BROWSER_KEY = "triglosa.settings";
 
 async function readRaw() {
-  if (!insideApp()) return localStorage.getItem(BROWSER_KEY) || "";
+  if (!hasShell()) return localStorage.getItem(BROWSER_KEY) || "";
   return shell("read_settings");
 }
 
@@ -34,7 +34,7 @@ async function readSteadily() {
 }
 
 async function writeRaw(contents) {
-  if (!insideApp()) return localStorage.setItem(BROWSER_KEY, contents);
+  if (!hasShell()) return localStorage.setItem(BROWSER_KEY, contents);
   return shell("write_settings", { contents });
 }
 
@@ -52,8 +52,11 @@ export async function loadSettings() {
 }
 
 /* A shared setting the reader changed is stamped with the moment, which is
-   how another device knows it is newer (sync.js). */
-export async function saveSettings(settings) {
+   how another device knows it is newer (sync.js). Settings laid over from
+   another device (`merging`) keep that device's moments, as in memory.js:
+   a stamp of this one's from before it began syncing counts for nothing,
+   and would otherwise hold its value against every sync. */
+export async function saveSettings(settings, { merging = false } = {}) {
   let before = null;
   try {
     const raw = await readSteadily();
@@ -61,7 +64,8 @@ export async function saveSettings(settings) {
   } catch {
     /* Nothing to compare with: nothing is stamped. */
   }
-  const clean = normalizeSettings(stampedSettings(before, normalizeSettings(settings)));
+  const next = normalizeSettings(settings);
+  const clean = merging ? next : normalizeSettings(stampedSettings(before, next));
   await writeRaw(JSON.stringify(clean, null, 2) + "\n");
   return clean;
 }

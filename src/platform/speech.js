@@ -72,6 +72,11 @@ export function createSpeech(synth = globalThis.speechSynthesis, Utterance = glo
       });
     },
     canSpeak: (code) => !!(Utterance && voiceFor(code)),
+    /* Whatever is being said, cut off. */
+    stop() {
+      current = null;
+      synth?.cancel();
+    },
     /* A second press on what is being said stops it; anything else is said
        in its place. Answers once it has been said, or stopped. `pressed`
        false: said by itself, not on a button. */

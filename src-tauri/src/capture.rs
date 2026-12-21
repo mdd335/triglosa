@@ -33,7 +33,7 @@ than no route at all.
 
 On Windows the same two routes run through UI Automation and Ctrl+C, and
 neither needs a permission: any program in the reader's session may read
-the focused element and send keys to it. So there `trusted` is always yes
+the focused element and send keys to it. So there `access` is always all
 and the clipboard-only route never runs.
 
 Text goes through pbcopy and pbpaste rather than through a crate, the same
@@ -92,8 +92,8 @@ mod platform {
 
     const NO: &str = "Reading a selection is not implemented on this platform.";
 
-    pub fn trusted() -> bool {
-        false
+    pub fn access() -> super::Access {
+        super::Access::NONE
     }
     pub fn request() -> bool {
         false
@@ -137,6 +137,14 @@ fn selection_near(text: &str, pointer: usize, selected: &str) -> Option<usize> {
         .map(|(at, _)| at)
         .filter(|&at| at <= pointer + reach && pointer <= at + reach)
         .min_by_key(|&at| at.abs_diff(pointer))
+}
+
+/* A text as Windows programs expect it on the clipboard: a carriage return
+before every line feed. A plain text field draws a line feed alone as
+nothing, and the paragraphs of a translation ran together in it. */
+#[cfg(any(windows, test))]
+fn with_carriage_returns(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\n', "\r\n")
 }
 
 /* Whether a clipboard format is copied when the reader's clipboard is put
@@ -208,8 +216,8 @@ mod platform {
         WINEVENT_OUTOFCONTEXT,
     };
 
-    pub fn trusted() -> bool {
-        true
+    pub fn access() -> super::Access {
+        super::Access::ALL
     }
     pub fn request() -> bool {
         true
@@ -283,6 +291,7 @@ mod platform {
         unsafe {
             let _ = EmptyClipboard();
             if !text.is_empty() {
+                let text = super::with_carriage_returns(text);
                 let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
                 if let Ok(global) = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2) {
                     let start = GlobalLock(global) as *mut u16;
@@ -1608,6 +1617,7 @@ mod platform {
         ) -> *const c_void;
         fn CGEventSetFlags(event: *const c_void, flags: u64);
         fn CGEventPost(tap: u32, event: *const c_void);
+        fn CGPreflightPostEventAccess() -> bool;
     }
 
     /* A CoreFoundation string that releases itself. Every attribute name below
@@ -1735,43 +1745,89 @@ mod platform {
     comes back from a call aimed at *another* program. */
     const AX_NOT_PERMITTED: i32 = -25211;
 
-    /* Two questions, because one of them lies in each direction.
+    /* Three questions, asked in a process of their own.
 
     `AXIsProcessTrusted` reads a cache filled at its first call inside this
     process. A reader who turns the switch on while the window is open goes
     on being told they have not, and one who takes it away goes on being
     told they have — the shortcut then sends its keys into the system's
     consent dialog and reads nothing. There is no notification to listen
-    for either, so neither answer of it is worth anything on its own.
+    for either. A process that was trusted once goes on being answered as
+    such for as long as it lives, also by a call at another program:
+    measured, a switch taken away while the app ran changed nothing for it.
+    So every question is asked in a copy of the app started afresh for it
+    (`PROBE_ARG`), which has nothing left from before and answers in the
+    bits of its exit code.
 
-    The second question has to be aimed at another program, and it is the
-    one believed. Everything asked of the system-wide element answers the
-    same either way, measured: without the permission `AXRole` still
-    succeeds, `AXFocusedUIElement` and `AXFocusedApplication` both come
-    back "no value", and only a call against a window belonging to somebody
-    else is refused outright. Asked of the system-wide element, every
-    refusal would read as a yes. The cached answer decides only where no
-    other program can be asked. */
-    pub fn trusted() -> bool {
-        /* A process that was trusted once goes on being answered as such by
-        the system for as long as it lives, also by a call at another
-        program: measured, a switch taken away while the app ran changed
-        nothing for it. So the question is asked in a process of its own,
-        started afresh each time, which has nothing left from before. */
+    Since macOS 27.3 the reader may let the app control only the programs
+    they choose. Measured there: `AXIsProcessTrusted` then says yes, a call
+    against a chosen program succeeds and one against any other is refused,
+    and `CGPreflightPostEventAccess` says no — and a posted ⌘V indeed never
+    arrives, also in a chosen program. With the whole Mac allowed, and on
+    macOS 26 with the permission, all three say yes. So:
+
+    - READS: a call against the program asked (the one in front) is not
+      refused; with none named, the whole Mac allowed. Everything asked of
+      the system-wide element answers the same either way, measured:
+      without the permission `AXRole` still succeeds and
+      `AXFocusedUIElement` comes back "no value"; only a call against
+      somebody else's program is refused outright, so that is the one
+      believed for reading.
+    - TYPES: keys may be posted, which Insert needs.
+    - LISTED: `AXIsProcessTrusted`, which says yes for chosen programs too. */
+    const READS: i32 = 1;
+    const TYPES: i32 = 2;
+    const LISTED: i32 = 4;
+
+    /* The bits a fresh copy of the app answers about `target` (0: no
+    program asked). */
+    fn probe(target: i32) -> i32 {
         let Ok(exe) = std::env::current_exe() else {
-            return trusted_here();
+            return answer(target);
         };
-        match Command::new(exe).arg(super::PROBE_ARG).status() {
-            Ok(status) => status.success(),
-            Err(_) => trusted_here(),
+        match Command::new(exe)
+            .arg(super::PROBE_ARG)
+            .arg(target.to_string())
+            .status()
+        {
+            Ok(status) => status.code().unwrap_or(0) & (READS | TYPES | LISTED),
+            Err(_) => answer(target),
         }
     }
 
-    pub fn trusted_here() -> bool {
-        let Some(other) = another_program() else {
-            return unsafe { AXIsProcessTrusted() != 0 };
+    /* The probe's own answer, in the copy started for it. With no program
+    named, none is asked: since macOS 27.3 every call at another program is
+    shown to the reader as Triglosa having used it, so a mere check must not
+    make one. Reading is then answered by what the system says of the app
+    itself — the whole Mac allowed is exactly the list and keys both yes. */
+    pub fn answer(target: i32) -> i32 {
+        let types = unsafe { CGPreflightPostEventAccess() };
+        let listed = unsafe { AXIsProcessTrusted() } != 0;
+        let reads = if target > 0 {
+            readable(target)
+        } else {
+            listed && types
         };
-        let app = unsafe { AXUIElementCreateApplication(other) };
+        (if reads { READS } else { 0 })
+            | (if types { TYPES } else { 0 })
+            | (if listed { LISTED } else { 0 })
+    }
+
+    /* What the reader allowed: the whole Mac, some programs, or nothing. */
+    pub fn access() -> super::Access {
+        let bits = probe(0);
+        if bits & (READS | TYPES) == READS | TYPES {
+            super::Access::ALL
+        } else if bits & (READS | LISTED) != 0 {
+            super::Access::SOME
+        } else {
+            super::Access::NONE
+        }
+    }
+
+    /* Whether a call at `target` is not refused. */
+    fn readable(target: i32) -> bool {
+        let app = unsafe { AXUIElementCreateApplication(target) };
         if app.is_null() {
             return unsafe { AXIsProcessTrusted() != 0 };
         }
@@ -1787,26 +1843,12 @@ mod platform {
         status != AX_NOT_PERMITTED
     }
 
-    /* Somebody else's process, to ask a question about. The Finder is the one
-    thing running on every Mac with a desktop, and it is looked up afresh
-    rather than remembered — a stale process id would answer "not found"
-    and be read as permission. */
-    fn another_program() -> Option<i32> {
-        let out = Command::new("pgrep")
-            .args(["-n", "-x", "Finder"])
-            .output()
-            .ok()?;
-        String::from_utf8_lossy(&out.stdout)
-            .trim()
-            .parse()
-            .ok()
-            .filter(|pid| *pid > 0)
-    }
-
     /* The system's own consent dialog. It is asked for deliberately rather
-    than avoided: it puts the app into the Accessibility list, so what is
-    left for the reader is one switch rather than finding and adding a
-    binary by hand. The window explains what it is for before this runs. */
+    than avoided: up to macOS 27.2 it puts the app into the list, so what is
+    left for the reader is one switch; since 27.3 it puts the app under
+    "Recently Requested" behind the list's plus, which the window's note
+    then points to. Either way no binary is looked for by hand. The window
+    explains what it is for before this runs. */
     pub fn request() -> bool {
         unsafe {
             let keys: [CFTypeRef; 1] = [kAXTrustedCheckOptionPrompt];
@@ -1912,8 +1954,16 @@ mod platform {
         DIRECT.store(on, Ordering::Relaxed);
     }
 
+    /* Whether the selection may be read in the program in front: the whole
+    Mac allowed, or that program chosen. */
     fn permitted() -> bool {
-        DIRECT.load(Ordering::Relaxed) && trusted()
+        DIRECT.load(Ordering::Relaxed) && probe(last_front()) & READS != 0
+    }
+
+    /* Whether a translation may be put into `target`: Insert reads nothing
+    but posts ⌘V, which only the whole Mac allowed lets through. */
+    fn may_insert(target: i32) -> bool {
+        DIRECT.load(Ordering::Relaxed) && probe(target) & (READS | TYPES) == READS | TYPES
     }
 
     pub fn read() -> Result<Selection, String> {
@@ -2167,7 +2217,8 @@ mod platform {
     }
 
     pub fn write(source: i32, text: &str) -> Result<(), String> {
-        if !permitted() {
+        let last = last_front();
+        if !may_insert(if last > 0 { last } else { source }) {
             return Err("accessibility".into());
         }
         if text.trim().is_empty() {
@@ -4552,25 +4603,90 @@ mod platform {
     }
 }
 
-/* The argument under which the app runs only to answer "is Accessibility
-permitted?" with its exit code and nothing else, before anything is built. */
+/* The argument under which the app runs only to answer what Accessibility
+permits, in the bits of its exit code, and nothing else, before anything is
+built. The process id after it names the program asked about; 0 or none,
+none. */
 pub const PROBE_ARG: &str = "--accessibility-probe";
 
-fn probe_asked(args: impl IntoIterator<Item = String>) -> bool {
-    args.into_iter().any(|arg| arg == PROBE_ARG)
+fn probe_asked(args: impl IntoIterator<Item = String>) -> Option<i32> {
+    let mut args = args.into_iter().skip_while(|arg| arg != PROBE_ARG);
+    args.next()?;
+    Some(args.next().and_then(|pid| pid.parse().ok()).unwrap_or(0))
 }
 
 /* First thing in `run`: the copy started to be asked answers and ends. */
 pub fn answer_probe_and_exit() {
     #[cfg(target_os = "macos")]
-    if probe_asked(std::env::args()) {
-        std::process::exit(if platform::trusted_here() { 0 } else { 1 });
+    if let Some(target) = probe_asked(std::env::args()) {
+        std::process::exit(platform::answer(target));
     }
 }
 
+/* What macOS lets the app do in other programs: read and insert anywhere,
+read only in the programs the reader chose (macOS 27.3 and later), or
+nothing. `pane` is the name System Settings gives the permission on this
+system, for the window's words: "accessibility" up to macOS 26, "device"
+in 27.0–27.2, "override" since 27.3. */
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+pub struct Access {
+    pub state: &'static str,
+    pub pane: &'static str,
+}
+
+impl Access {
+    pub const ALL: Access = Access {
+        state: "all",
+        pane: "",
+    };
+    pub const SOME: Access = Access {
+        state: "some",
+        pane: "",
+    };
+    pub const NONE: Access = Access {
+        state: "none",
+        pane: "",
+    };
+}
+
+/* The permission's name in System Settings, by the system's version. */
+pub fn pane_for(version: &str) -> &'static str {
+    let mut parts = version
+        .trim()
+        .split('.')
+        .map(|part| part.parse::<u32>().unwrap_or(0));
+    let major = parts.next().unwrap_or(0);
+    let minor = parts.next().unwrap_or(0);
+    match (major, minor) {
+        (0..=26, _) => "accessibility",
+        (27, 0..=2) => "device",
+        _ => "override",
+    }
+}
+
+pub fn access() -> Access {
+    #[cfg(target_os = "macos")]
+    {
+        use std::sync::OnceLock;
+        static PANE: OnceLock<&'static str> = OnceLock::new();
+        let pane = *PANE.get_or_init(|| {
+            std::process::Command::new("sw_vers")
+                .arg("-productVersion")
+                .output()
+                .map(|out| pane_for(&String::from_utf8_lossy(&out.stdout)))
+                .unwrap_or("override")
+        });
+        Access {
+            pane,
+            ..platform::access()
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    platform::access()
+}
+
 pub use platform::{
-    copy, note_clipboard, open_settings, request, sentence_marks, trusted, use_permission,
-    watch_front,
+    copy, note_clipboard, open_settings, request, sentence_marks, use_permission, watch_front,
 };
 
 /* One reading or writing at a time. Both borrow the clipboard — emptied,
@@ -4599,8 +4715,16 @@ pub fn write(source: i32, text: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod serial_tests {
-    use super::{names_a_terminal, one_at_a_time, put_aside_format};
+    use super::{names_a_terminal, one_at_a_time, put_aside_format, with_carriage_returns};
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /* A plain text field on Windows draws a line feed alone as nothing. */
+    #[test]
+    fn a_text_goes_to_the_windows_clipboard_with_both_line_ends() {
+        assert_eq!(with_carriage_returns("a\n\nb"), "a\r\n\r\nb");
+        assert_eq!(with_carriage_returns("a\r\nb"), "a\r\nb");
+        assert_eq!(with_carriage_returns("a b"), "a b");
+    }
 
     /* No Ctrl+C is sent into a terminal, where it would interrupt. */
     #[test]
@@ -4656,8 +4780,31 @@ mod probe_tests {
 
     #[test]
     fn the_probe_is_asked_for_by_its_argument_only() {
-        assert!(probe_asked(["Triglosa".into(), PROBE_ARG.into()]));
-        assert!(!probe_asked(["Triglosa".into(), "--quiet".into()]));
-        assert!(!probe_asked(Vec::new()));
+        assert_eq!(probe_asked(["Triglosa".into(), PROBE_ARG.into()]), Some(0));
+        assert_eq!(probe_asked(["Triglosa".into(), "--quiet".into()]), None);
+        assert_eq!(probe_asked(Vec::new()), None);
+    }
+
+    #[test]
+    fn the_probe_hears_which_program_to_ask_about() {
+        assert_eq!(
+            probe_asked(["Triglosa".into(), PROBE_ARG.into(), "512".into()]),
+            Some(512)
+        );
+        assert_eq!(
+            probe_asked(["Triglosa".into(), PROBE_ARG.into(), "x".into()]),
+            Some(0)
+        );
+    }
+
+    /* The name System Settings gives the permission, as each system shows it. */
+    #[test]
+    fn the_permission_is_named_as_the_system_names_it() {
+        assert_eq!(pane_for("26.6.2"), "accessibility");
+        assert_eq!(pane_for("27.0"), "device");
+        assert_eq!(pane_for("27.2.1\n"), "device");
+        assert_eq!(pane_for("27.3"), "override");
+        assert_eq!(pane_for("27.10"), "override");
+        assert_eq!(pane_for("28.0"), "override");
     }
 }

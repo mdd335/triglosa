@@ -1,5 +1,6 @@
 #!/bin/sh
 # npm run check on what is staged: Markdown links, what the public export
 # would refuse, rustfmt, DEVELOPMENT.md naming every file, the prompts in
-# behind-a-translation.md, and a reminder about the changelog.
+# behind-a-translation.md and behind-the-learning.md, and reminders about
+# the changelog and about those two pages.
 exec node scripts/check.mjs --staged

@@ -17,11 +17,14 @@ export default {
     persons: ["I", "you", "he/she/it", "we", "they"],
     tenses: [
       "present simple", "present continuous", "past simple", "past continuous",
-      "present perfect", "past perfect", "future", "conditional", "imperative",
+      "present perfect", "present perfect continuous", "past perfect", "past perfect continuous",
+      "future", "future continuous", "future perfect", "conditional", "conditional perfect", "imperative",
       "infinitive", "gerund", "participle",
     ],
     /* The forms among them that carry no person, the infinitive first. */
     nonFinite: ["infinitive", "gerund", "participle"],
+    /* The level each tense is first taught at, after the British Council / Eaquals Core Inventory for General English. */
+    tenseLevels: { "present simple": "A1", "present continuous": "A1", "past simple": "A1", "past continuous": "A2", "present perfect": "A2", "past perfect": "B1", "future": "A2", "conditional": "B1", "present perfect continuous": "B1", "past perfect continuous": "B2", "future continuous": "B1", "future perfect": "B2", "conditional perfect": "B1", "imperative": "A1", "infinitive": "A1", "gerund": "A2", "participle": "A2" },
     genders: [],
   },
   /* Where a conjugation table for this language lives. A verb row offers it

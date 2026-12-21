@@ -11,14 +11,14 @@ import { orderByTextPosition, stripQuotes, wordCount } from "./text.js";
 import { bareInfinitive, caseAsGiven, englishName, isSupported, languagePack, leadAsGiven, markedAsGiven, namesPersonsInBothForms, particledAlike, withoutArticle } from "./languages/index.js";
 import { coversRange, longestRunInText, scatteredRunsInText } from "./match/positions.js";
 import { contentWordCount, isBasicWord, isLoanword } from "./vocabulary.js";
-import { grammarOf, isNonFinite, knownPerson, meaningWordCount, mergeSameVerb, parseVerbForms, parseVerbTable, withoutBasicVerbs, withoutInfinitives } from "./parse/verbs.js";
-import { MAX_PHRASE_WORDS, MAX_WORDS, firstFieldLine, isOtherForm, isPassage, parseMarkedWord, withBaseMeanings, parsePassage, asksForWordClass, baseFormIn, cardBaseFormIn, dictionaryFormIn, parseWordClass, parseVerbGrammar, parseWords, namesTheLookup, withoutFormOpening, sharesContentWord, verbFormOf, withoutNestedTerms } from "./parse/words.js";
+import { MAX_VERBS, byFormLevel, grammarOf, isNonFinite, knownPerson, meaningWordCount, mergeSameVerb, parseVerbForms, parseVerbTable, withinLevel, withoutBasicVerbs, withoutInfinitives } from "./parse/verbs.js";
+import { MAX_PHRASE_WORDS, MAX_WORDS, namesVerb, isOtherForm, meaningAndNote, isPassage, parseMarkedWord, withBaseMeanings, parsePassage, asksForWordClass, baseFormIn, cardBaseFormIn, dictionaryFormIn, parseWordClass, parseVerbGrammar, parseWords, namesTheLookup, withoutFormOpening, sharesContentWord, verbFormOf, withoutNestedTerms } from "./parse/words.js";
 import { isBaseForm } from "./parse/terms.js";
 import { asksForSynonyms } from "./parse/synonyms.js";
 import { abbreviationParts, deniesAbbreviation, looksLikeAbbreviation, parseAbbreviation, spellsOut, withoutSecondMeaning } from "./parse/abbreviations.js";
 import {
   findVerbsPrompt,
-  annotateVerbsPrompt,
+  pickVerbsPrompt,
 } from "./prompts/verbs.js";
 import { knownInput, lookupInput, shownInput, wordsPrompt } from "./prompts/words.js";
 import { headwordsOf, knownEntry, knownIn, writtenAsNoun } from "./memory.js";
@@ -127,6 +127,7 @@ export async function alternativesFor(llm, { text, source, target, reader, sente
       written,
     }),
     maxTokens: 200,
+    thorough: true,
   });
   const entries = parseAlternatives(raw, text, reader, target, source);
   if (!sentence) return entries;
@@ -184,28 +185,39 @@ export async function findVerbForms(llm, { text, source }) {
     system: findVerbsPrompt({ source: englishName(source) }),
     user: "Text: " + text,
     maxTokens: 200,
+    thorough: true,
     temperature: 0,
   });
 
   return parseVerbForms(raw, text, source);
 }
 
-/* Step two: form | infinitive | meaning | person | tense, for the chosen few.
+/* Step two: the five hardest forms annotated — form | infinitive | meaning |
+   person | tense — and of them the rows the reader gets: forms hard enough
+   for their level (withinLevel), the three hardest. `annotated` keeps all
+   five, for measuring (tests/verb-levels.mjs).
 
-   Sorted by text position again, not only after step one: the parser takes
-   the model's line order, and that strays from "in the given order" now and
-   then. */
-export async function annotateVerbs(llm, { text, source, reader, level, forms }) {
-  const table = withoutInfinitives(await verbTable(llm, { text, source, reader, level, forms }), source);
-  const verbs = withoutBasicVerbs(table, source, { level, own: source === reader });
-  return orderByTextPosition(mergeSameVerb(verbs, text, source), text, "form");
+   Sorted by text position again: the parser takes the model's line order. */
+export async function chooseVerbs(llm, { text, source, reader, level, forms }) {
+  const annotated = withoutInfinitives(await verbTable(llm, { text, source, reader, level, forms }), source);
+  const chosen = byFormLevel(withinLevel(annotated, source, { level }), source, level).slice(0, MAX_VERBS);
+  const verbs = orderByTextPosition(mergeSameVerb(chosen, text, source), text, "form");
+  /* `below`: kept only by the level of grace — a form the reader has had,
+     whose verb may be what is new; where the terms name it too, it is a term
+     (run.js, untangle). */
+  const atLevel = withinLevel(verbs, source, { level, grace: 0 });
+  return { verbs: verbs.map((verb) => (atLevel.includes(verb) ? verb : { ...verb, below: true })), annotated };
 }
 
-/* The verb table's own question about the given forms, every line it
-   answers kept. */
+export async function annotateVerbs(llm, options) {
+  return (await chooseVerbs(llm, options)).verbs;
+}
+
+/* The verb question about the given forms, the five hardest, every line it
+   answers kept: for the verb rows and for a looked-up verb form alike. */
 async function verbTable(llm, { text, source, reader, level, forms }) {
   const raw = await llm.chat({
-    system: annotateVerbsPrompt({
+    system: pickVerbsPrompt({
       source: englishName(source),
       reader: englishName(reader),
       level,
@@ -213,9 +225,10 @@ async function verbTable(llm, { text, source, reader, level, forms }) {
       persons: personNames(source),
     }),
     user: ["Text: " + text, "Forms: " + forms.join(", ")].join("\n"),
-    maxTokens: 380,
+    maxTokens: 600,
+    thorough: true,
   });
-  return parseVerbTable(raw, source);
+  return parseVerbTable(raw, source, 5);
 }
 
 /* A lookup's term that is a verb form: the whole form, its base form,
@@ -305,12 +318,15 @@ export async function resolveAbbreviations(llm, { list, text, source, reader }) 
 }
 
 /* The word class beside a term of one word, or of a word with its article —
-   asked of each at once, with the text; see asksForWordClass. A question that fails leaves the class out and nothing else. */
+   asked of each at once, with the text; see asksForWordClass. A verb and a
+   phrase keep the base form named for the row's arrow (`verb`,
+   `phraseBase`); a noun's or an adjective's is only the vocabulary's, too
+   often wrong to be shown (run 173). A question that fails leaves the class out and nothing else. */
 async function classifyTerms(llm, { list, text, source }) {
   await Promise.all(list.map(async (word) => {
     if (asksPhraseBase(word.text, source)) {
       const headword = await phraseBase(llm, { term: word.text, text, source });
-      if (headword) word.headword = headword;
+      if (headword) word.headword = word.phraseBase = headword;
       return;
     }
     if (!asksForWordClass(word.text, source)) return;
@@ -323,7 +339,10 @@ async function classifyTerms(llm, { list, text, source }) {
       const found = parseWordClass(raw, { term: word.text, code: source });
       if (found) word.wordClass = found;
       const headword = dictionaryFormIn(raw, { term: word.text, code: source });
-      if (headword) word.headword = headword;
+      if (headword) {
+        word.headword = headword;
+        if (namesVerb(raw, { term: word.text, code: source })) word.verb = { infinitive: headword };
+      }
     } catch {
       /* No class is an answer. */
     }
@@ -404,60 +423,71 @@ const MAX_TERM_WORDS = 3;
 
 /* A note written in the text's language rather than the reader's. Between
    close languages the cloud model does it although the question names the
-   reader's language twice and the input once more: a Spanish reader got
-   Italian notes for Italian slang in a quarter of the cases, whatever the
-   wording (the twentieth run). It is caught here, by the packs' function
-   words and everyday words, and asked again once: measured over 313 notes
-   between the three, it caught 27, about five of them wrongly — a wrong
-   catch costs one question and nothing else, since the second answer is kept
-   only where it reads better. A note that carries none reads as neither and
-   is let through; a second answer as wrong as the first stands —
-   a note in the neighbouring language is still more than none. */
+   reader's language: of the notes under Italian and Spanish texts for a
+   Portuguese reader most were Italian or Spanish (run 189). The identifier on
+   this machine names the note's language: of 3,344 notes kept from earlier
+   runs it caught the eight wrong ones and no other. Where it is missing or
+   names nothing the packs' function words and everyday words tell, which miss
+   a note in seven; a language without a pack has none and its note stands. A
+   wrong catch costs one question, since an answer is taken only where it
+   reads better, and a note in the neighbouring language is still more than
+   none. */
 const NOTE = {
   fields: ["functionWords", "auxiliaries", "conjunctions", "basicWords", "basicVerbs"],
   decisive: 1,
 };
+const NOTE_SURE = 0.7;
 
-function noteInTextLanguage(note, source, reader) {
-  return !!note && source !== reader && readsAs(note, source, reader, NOTE) === source;
+async function noteInTextLanguage(note, source, reader, identifier) {
+  if (!note || !source || source === reader) return false;
+  const [code, share] = ((await identifier?.identify(note).catch(() => null)) || [])[0] || [];
+  if (code) return code === source && share >= NOTE_SURE;
+  return isSupported(source) && readsAs(note, source, reader, NOTE) === source;
 }
 
-/* The same question about a language that has no pack and so no word lists
-   to read a note against: the identifier on this machine names the note's
-   language, and it is the text's where the identifier is sure of that. In
-   run forty-nine it named every such note it was shown - Turkish for a
-   Russian reader, Dutch on a Russian card - and of 414 notes in the
-   reader's language none as the text's. */
-const NOTE_SURE = 0.9;
-
-async function noteNamedAsTextLanguage(note, source, identifier) {
-  if (!note || !identifier) return false;
-  const [code, share] = ((await identifier.identify(note).catch(() => null)) || [])[0] || [];
-  return code === source && share >= NOTE_SURE;
-}
-
-/* Asks once more where the first answer's notes are in the text's language,
-   and keeps whichever answer has fewer of them — the first on a tie. The
-   second question is asked warmer — at the usual temperature the same input
-   came back word for word, Italian again — and ends on a line naming the
-   reader's language once more (writtenIn). Only the second: on the first
-   question that line cost the local model its base forms, which it then
-   copied from the text (kündigte for kündigen, 5 of 45). */
+/* Asks once more where the answer's note is in the text's language, and keeps
+   the second only where its note is not. The second question is asked warmer -
+   at the usual temperature the same input came back word for word, Italian
+   again - and ends on a line naming the reader's language once more
+   (writtenIn). Only the second: on a picked word's first question that line
+   cost the local model its base forms, which it then copied from the text
+   (kündigte for kündigen, 5 of 45). */
 const AGAIN = { temperature: 0.7, remind: true };
 
-async function askedInReaderLanguage(ask, notesOf, source, reader, identifier = null) {
-  const byIdentifier = !!identifier && !!source && source !== reader && !isSupported(source);
-  const wrong = async (raw) => {
-    const notes = notesOf(raw);
-    if (!byIdentifier) return notes.filter((note) => noteInTextLanguage(note, source, reader)).length;
-    const named = await Promise.all(notes.map((note) => noteNamedAsTextLanguage(note, source, identifier)));
-    return named.filter(Boolean).length;
-  };
+async function askedInReaderLanguage(ask, noteOf, source, reader, identifier = null) {
+  const wrong = (raw) => noteInTextLanguage(noteOf(raw), source, reader, identifier);
   const first = await ask();
-  const missed = await wrong(first);
-  if (!missed) return first;
+  if (!(await wrong(first))) return first;
   const second = await ask(AGAIN).catch(() => "");
-  return second && (await wrong(second)) < missed ? second : first;
+  return noteOf(second) && !(await wrong(second)) ? second : first;
+}
+
+/* The meaning question about one word, `about` being the input that names
+   it: base form, meaning and note on one line. */
+function askMeaning(llm, { about, source, sourceName = "", reader, inText = true }, again = {}) {
+  return llm.chat({
+    temperature: again.temperature,
+    system: meaningPrompt({ source: sourceName || englishName(source), reader: englishName(reader), inText }),
+    user: again.remind ? [about, writtenIn(englishName(reader), "<meaning> and <note>")].join("\n") : about,
+    maxTokens: 160,
+  });
+}
+
+const meaningNote = (answer) => meaningAndNote(answer).note;
+
+/* The terms whose notes came back in the text's language, each asked about
+   again alone, as a picked word is. The whole list asked again was wrong as
+   often as right, and put the terms that were right at stake with the rest
+   (run 189). An abbreviation's meaning is resolveAbbreviations' to write. */
+async function notesPutRight(llm, { list, text, source, sourceName, reader, identifier }) {
+  await Promise.all(list.map(async (word) => {
+    if (!(await noteInTextLanguage(word.note, source, reader, identifier))) return;
+    const raw = await askMeaning(llm, { about: `Text (${sourceName}): ${text}\nWord: ${word.text}`, source, sourceName, reader }, AGAIN).catch(() => "");
+    const { meaning, note } = meaningAndNote(raw);
+    if (!note || (await noteInTextLanguage(note, source, reader, identifier))) return;
+    word.note = note;
+    if (meaning && !looksLikeAbbreviation(word.text)) word.meaning = withoutSecondMeaning(meaning, word.text);
+  }));
 }
 
 /* In the reader's own language a term the model itself rates as known to
@@ -501,7 +531,8 @@ export async function wordsFor(llm, { text, source, sourceName = "", languages, 
     if (hidden && word && !hidden.includes(word)) hidden.push(word);
   };
   for (const form of knownHere) passedOver(known.get(form), form);
-  const raw = await askedInReaderLanguage((again = {}) => llm.chat({
+  const reader = languages[0];
+  const ask = (again = {}) => llm.chat({
     temperature: again.temperature,
     system: wordsPrompt({ code: source, name, languages, levels, retry, lookup: lookup && { inSentence, shown: shown.length > 0 },
                           known: knownHere.length > 0 }),
@@ -510,10 +541,16 @@ export async function wordsFor(llm, { text, source, sourceName = "", languages, 
       ...(knownHere.length ? [knownInput(knownHere)] : []),
       ...(inSentence ? [lookupInput(lookup.words)] : []),
       ...(shown.length ? [shownInput(shown)] : []),
-      ...(again.remind ? [writtenIn(englishName(languages[0]), "<meaning> and <note>")] : []),
+      ...(source === reader ? [] : [writtenIn(englishName(reader), "<meaning> and <note>")]),
     ].join("\n"),
     maxTokens: 800,
-  }), (answer) => parseWords(answer).map((word) => word.note), source, languages[0], identifier);
+  });
+  /* A lookup's one term is asked again whole: its sense is held to the entry
+     beside it (`shown`), which the question about a single word knows nothing
+     of. */
+  const raw = lookup
+    ? await askedInReaderLanguage(ask, (answer) => parseWords(answer)[0]?.note, source, reader, identifier)
+    : await ask();
 
   const dropped = [];
   let list = withoutNestedTerms(parseWords(raw)
@@ -558,11 +595,12 @@ export async function wordsFor(llm, { text, source, sourceName = "", languages, 
   list = orderByTextPosition(list, text, "spot");
   let found;
   [list, , found] = await Promise.all([
-    resolveAbbreviations(llm, { list, text, source, reader: languages[0] }),
+    resolveAbbreviations(llm, { list, text, source, reader }),
     classifyTerms(llm, { list, text, source }),
     lookup && list.length
-      ? lookupVerb(llm, { word: list[0], text, source, reader: languages[0], level: (levels || {})[source], lookup, inSentence })
+      ? lookupVerb(llm, { word: list[0], text, source, reader, level: (levels || {})[source], lookup, inSentence })
       : {},
+    lookup ? null : notesPutRight(llm, { list, text, source, sourceName: name, reader, identifier }),
   ]);
   /* A word the reader knows in another form, found by the headword now
      named: its place is lost, its row never drawn. */
@@ -598,6 +636,11 @@ export async function wordsFor(llm, { text, source, sourceName = "", languages, 
     list = [{ ...list[0], text: form, spot: form.includes("+") ? list[0].spot : form,
               meaning: meaning || list[0].meaning, note: withoutFormOpening(list[0].note, infinitive, source),
               verb: { infinitive, person, tense }, wordClass: undefined }];
+  } else if (lookup) {
+    /* In a lookup the verb is lookupVerb's to judge, which turns away a
+       participle standing alone (*prise*, *tomada*); the word class's
+       verb does not stand in for it. */
+    list = list.map(({ verb: _verb, ...word }) => word);
   }
 
   /* Nothing left after the loanword filter means the model only saw the
@@ -643,6 +686,8 @@ export async function explainMarked(
     ? [head, "Word: " + term].join("\n")
     : `Word (${englishName(source)}): ${term}`;
   const quiet = (promise) => promise.catch(() => "");
+  const meaningOf = (about) => askedInReaderLanguage(
+    (again) => askMeaning(llm, { about, source, reader, inText }, again), meaningNote, source, reader, identifier);
 
   /* An abbreviation has no synonyms, so the slot carries its expansion
      instead — a question that needs nothing but the term and goes out with
@@ -679,12 +724,7 @@ export async function explainMarked(
     : Promise.resolve("");
 
   const [meaningRaw, expansionRaw, grammarRaw, wholeRaw, kindRaw, phraseHead] = await Promise.all([
-    askedInReaderLanguage((again = {}) => llm.chat({
-      temperature: again.temperature,
-      system: meaningPrompt({ source: englishName(source), reader: englishName(reader), inText }),
-      user: again.remind ? [meaningInput, writtenIn(englishName(reader), "<meaning> and <note>")].join("\n") : meaningInput,
-      maxTokens: 160,
-    }), (answer) => [firstFieldLine(answer).split("|").slice(2).join("|").trim()], source, reader, identifier),
+    meaningOf(meaningInput),
     expansion,
     grammar,
     whole,
@@ -732,12 +772,7 @@ export async function explainMarked(
         ? quiet(llm.chat({ system: synonymPrompt({ source: englishName(source), inText }), user: askedAbout(asked), maxTokens: 60 }))
         : "",
     isOtherForm(base, term)
-      ? quiet(askedInReaderLanguage((again = {}) => llm.chat({
-        temperature: again.temperature,
-        system: meaningPrompt({ source: englishName(source), reader: englishName(reader), inText }),
-        user: again.remind ? [askedAbout(base), writtenIn(englishName(reader), "<meaning> and <note>")].join("\n") : askedAbout(base),
-        maxTokens: 160,
-      }), (answer) => [firstFieldLine(answer).split("|").slice(2).join("|").trim()], source, reader, identifier))
+      ? quiet(meaningOf(askedAbout(base)))
       : "",
   ]);
 
@@ -791,7 +826,7 @@ export async function explainMore(llm, { term, text, source, reader, level, mean
       spelling: readerSpelling(reader),
     }),
     user: explainMoreInput({ source: englishName(source), term, text, meaning, note, inText }),
-    maxTokens: MORE_TOKENS + (think ? THINKING_ROOM : 0),
+    maxTokens: MORE_TOKENS,
     ...(think ? { think, onPlain: (why) => { plain = why || { kind: "refused" }; } } : {}),
   });
   const answer = parseMore(raw);
@@ -813,7 +848,7 @@ export async function anotherMeaning(llm, { term, source, reader, meanings, thin
     const raw = await llm.chat({
       system: anotherMeaningPrompt({ term: englishName(source), reader: englishName(reader) }),
       user: anotherMeaningInput({ term: englishName(source), word: term, meanings }),
-      maxTokens: MEANING_TOKENS + (think ? THINKING_ROOM : 0),
+      maxTokens: MEANING_TOKENS,
       ...(think ? { think, onPlain: () => {} } : {}),
     });
     found = readAnotherMeaning(raw, meanings, term);
@@ -1236,7 +1271,7 @@ export async function cardNotes(llm, { termLanguage, meaningLanguage, word, mean
           bothForms: namesPersonsInBothForms(termLanguage) && /\//.test(word),
         }),
         user: cardNotesInput(asked),
-        maxTokens: NOTES_TOKENS + (think ? THINKING_ROOM : 0),
+        maxTokens: NOTES_TOKENS,
         ...(think ? { think, onPlain: (why) => { plain = why || { kind: "refused" }; } } : {}),
       });
       if (String(answer || "").trim()) return { text: parseCardNotes(answer).notes.join(" "), plain };
@@ -1318,11 +1353,9 @@ function besideItsMeanings(headword, term, noun) {
   return noun === false ? term : headword;
 }
 
-/* How hard the story's question thinks, and the room it is given for that
-   beside the story itself: thinking spends the same allowance the answer
-   is written in, and one that ran out comes back empty (llm.js). */
+/* How hard the story's question thinks; the room for it is added where it is
+   asked (llm.js). */
 export const STORY_THINKING = "low";
-const THINKING_ROOM = 16000;
 /* The notes' question thinks as the story's does (author 2026-11-29). */
 export const NOTES_THINKING = "low";
 /* The longer explanation's too (author 2026-11-29, run 142). */
@@ -1387,7 +1420,7 @@ export async function practiceStory(llm, { source, reader, level, words, further
   const write = () => llm.chat({
     system,
     user,
-    maxTokens: 120 + 110 * most + (think ? THINKING_ROOM : 0),
+    maxTokens: 120 + 110 * most,
     /* A story is worth reading for not being the same each time. */
     temperature: 0.8,
     think,
@@ -1445,7 +1478,7 @@ export async function practiceFeedback(llm, { source, reader, level, way = "prod
   const raw = await llm.chat({
     system: practiceFeedbackPrompt({ ...named, level, way, spelling: readerSpelling(reader) }),
     user: practiceFeedbackInput({ ...named, way, shown, solution, attempt }),
-    maxTokens: FEEDBACK_TOKENS + (think ? THINKING_ROOM : 0),
+    maxTokens: FEEDBACK_TOKENS,
     ...(think ? { think, onPlain: (why) => { plain = why || { kind: "refused" }; } } : {}),
   });
   const lines = parsePracticeFeedback(raw);

@@ -9,7 +9,7 @@
   "bundle": {
     "iOS": {
       "minimumSystemVersion": "18.0",
-      "bundleVersion": "5"
+      "bundleVersion": "7"
     }
   }
 }

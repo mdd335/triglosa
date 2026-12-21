@@ -14,11 +14,13 @@ globalThis.document = dom.window.document;
 globalThis.Node = dom.window.Node;
 /* Nothing on this machine answers either: a translation helper left running
    by the app would otherwise be asked for real. */
-globalThis.fetch = async () => { throw new TypeError("fetch failed"); };
+const unanswered = async () => { throw new TypeError("fetch failed"); };
+let answering = unanswered;
+globalThis.fetch = (...asked) => answering(...asked);
 
 const { backToList, onPageList, openPage, settingsView } = await import("../../src/ui/settings-view.js");
 const { normalizeSettings } = await import("../../src/settings.js");
-const { labels } = await import("../../src/ui/labels.js");
+const { INTERFACE_LANGUAGES, labels } = await import("../../src/ui/labels.js");
 const { icon } = await import("../../src/ui/icons.js");
 const { ONLINE } = await import("../../src/setup.js");
 
@@ -32,8 +34,11 @@ test.afterEach(() => document.body.replaceChildren(Object.assign(document.create
 const fieldNamed = (view, name) => [...view.querySelectorAll(".field")]
   .find((node) => node.querySelector("label")?.textContent === name);
 const shown = (node) => node.style.display !== "none" && (!node.parentElement || shown(node.parentElement));
+/* What macOS grants (see `accessibilityAccess`), on a system that names the
+   permission `pane`. */
+const access = (state, pane = "override") => async () => ({ state, pane });
 /* macOS granting the permission, which outside the app it never does. */
-const GRANTED = { permission: async () => true };
+const GRANTED = { permission: access("all") };
 
 for (const code of ["de", "en"]) {
   test(`the Screen Recording permission has a box of its own on the Mac, after the other one and in its shape (${code})`, async (t) => {
@@ -41,7 +46,7 @@ for (const code of ["de", "en"]) {
     const draw = async (granted) => {
       const settings = normalizeSettings({ languages: [code, "es"] });
       const view = settingsView({ settings, apiKey: "" }, { onChange: () => {}, onKeyChange: () => {} },
-        { permission: async () => false, screenPermission: async () => granted });
+        { permission: access("none"), screenPermission: async () => granted });
       document.body.append(view);
       t.after(() => view.remove());
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -79,7 +84,7 @@ for (const code of ["de", "en"]) {
     const draw = async (stored, granted) => {
       const settings = normalizeSettings({ languages: [code, "es"], ...stored });
       const view = settingsView({ settings, apiKey: "" }, { onChange: (next) => changes.push(next), onKeyChange: () => {} },
-        { permission: async () => granted });
+        { permission: access(granted ? "all" : "none") });
       document.body.append(view);
       t.after(() => view.remove());
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -93,8 +98,9 @@ for (const code of ["de", "en"]) {
     assert.strictEqual(groups(view)[groups(view).indexOf(text.groupShortcuts) + 1], text.groupReading, "a group of its own");
     let field = fieldNamed(view, text.permission);
     assert.ok(field, "the field is there");
-    assert.match(text.permissionTrust, /^Optional/, "said to be optional");
-    assert.ok(field.textContent.includes(text.permissionTrust), "what it does and what for");
+    const trust = text.permissionTrust(text.permissionNames.override);
+    assert.match(trust, /^Optional/, "said to be optional");
+    assert.ok(field.textContent.includes(trust), "what it does and what for, named as macOS 27.3 names it");
     assert.strictEqual(field.querySelector("select"), null, "no switch of its own");
     assert.ok(!field.textContent.includes(text.permissionHave), "not said to be granted");
     let buttons = [...field.querySelectorAll("button")].map((node) => node.textContent);
@@ -132,6 +138,69 @@ for (const code of ["de", "en"]) {
       assert.ok(shown(fieldNamed(view, name)), `${name} has nothing to do with it`);
     }
     view.remove();
+  });
+}
+
+/* Since macOS 27.3 the reader may let the app control only some programs:
+   the selection is read there, so its uses are offered, but no key reaches
+   any program, so the state says Insert needs the whole Mac. */
+for (const code of ["de", "en"]) {
+  test(`the permission granted for some apps offers reading and says what Insert needs (${code})`, async (t) => {
+    const text = labels(code);
+    const view = settingsView({ settings: normalizeSettings({ languages: [code, "es"] }), apiKey: "" },
+      { onChange: () => {}, onKeyChange: () => {} }, { permission: access("some") });
+    document.body.append(view);
+    t.after(() => view.remove());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const field = fieldNamed(view, text.permission);
+    assert.ok(field.textContent.includes(text.permissionSome), "said to be granted for some apps");
+    assert.ok(!field.textContent.includes(text.permissionHave), "not said to be granted outright");
+    assert.ok(shown(fieldNamed(view, text.directSelection)), "the selection read without copying is offered");
+  });
+}
+
+/* Each system names the permission its own way, and only the name the
+   reader finds in their System Settings is said; the note after "Allow …"
+   says how the app gets into the list there. */
+for (const code of ["de", "en", "fr", "it", "es", "pt", "ru"]) {
+  test(`the permission is named as the reader's macOS names it (${code})`, async (t) => {
+    const text = labels(code);
+    const names = text.permissionNames;
+    assert.deepStrictEqual(Object.keys(names), ["accessibility", "device", "override"]);
+    assert.strictEqual(new Set(Object.values(names)).size, 3, "three different names");
+    for (const pane of Object.keys(names)) {
+      const view = settingsView({ settings: normalizeSettings({ languages: [code, code === "en" ? "de" : "en"] }), apiKey: "" },
+        { onChange: () => {}, onKeyChange: () => {} }, { permission: access("none", pane) });
+      document.body.append(view);
+      t.after(() => view.remove());
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const said = fieldNamed(view, text.permission).textContent;
+      assert.ok(said.includes(names[pane]), `${pane}: its own name`);
+      for (const other of Object.keys(names).filter((one) => one !== pane)) {
+        assert.ok(!said.includes(names[other]), `${pane}: not ${other}'s name`);
+      }
+      view.remove();
+    }
+    assert.notStrictEqual(text.permissionPending("override"), text.permissionPending("device"), "27.3 lists the app behind the plus");
+    assert.strictEqual(text.permissionPending("device"), text.permissionPending("accessibility"));
+  });
+}
+
+/* macOS 27.3 answers the request with no dialog of its own, so "Allow …"
+   opens the list too; before, the system's dialog leads there itself. */
+for (const [pane, opened] of [["override", true], ["device", false], ["accessibility", false]]) {
+  test(`asking for the permission opens System Settings only where macOS shows nothing (${pane})`, async (t) => {
+    const text = labels("en");
+    const asked = [];
+    const view = settingsView({ settings: normalizeSettings({ languages: ["en", "de"] }), apiKey: "" },
+      { onChange: () => {}, onKeyChange: () => {} },
+      { permission: access("none", pane), permissionActions: { request: async () => asked.push("request"), open: async () => asked.push("open") } });
+    document.body.append(view);
+    t.after(() => view.remove());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    [...fieldNamed(view, text.permission).querySelectorAll("button")].find((node) => node.textContent === text.permissionAsk).click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepStrictEqual(asked, opened ? ["request", "open"] : ["request"]);
   });
 }
 
@@ -602,16 +671,17 @@ for (const code of ["de", "en", "fr"]) {
       assert.ok(groups.includes(text.groupLanguages) && groups.includes(text.groupAbout));
       assert.ok(groups.includes(text.groupCards));
       assert.ok(!groups.includes(text.groupShortcuts), `no group ${text.groupShortcuts}`);
-      /* The appearance on every system: light or dark. The area the phone
-         opens on is the one last shown, nothing to set. */
+      /* The appearance on every system: light or dark, and the app icon.
+         The area the phone opens on is the one last shown, nothing to set. */
       assert.ok(groups.includes(text.groupWindow));
       const appearance = view.querySelector('.settings-page[data-page="window"]');
-      assert.deepStrictEqual([...appearance.querySelectorAll(".field > label")].map((node) => node.textContent), [text.scheme]);
-      /* Another app's text comes copied or shared: its page holds how iOS
-         stops asking at every paste, and nothing else. */
+      assert.deepStrictEqual([...appearance.querySelectorAll(".field > label")].map((node) => node.textContent), [text.scheme, text.iconLook]);
+      /* Another app's text comes from a selection, once Triglosa is the
+         phone's translation app, or copied or shared: its page holds how
+         to make it that, and how iOS stops asking at every paste. */
       assert.strictEqual(text.groupReading, labels(code, "ios").groupReading);
       const reading = view.querySelector('.settings-page[data-page="reading"]');
-      assert.deepStrictEqual([...reading.querySelectorAll(".field > label")].map((node) => node.textContent), [text.pasteSetting]);
+      assert.deepStrictEqual([...reading.querySelectorAll(".field > label")].map((node) => node.textContent), [text.translateDefaultSetting, text.pasteSetting]);
       assert.ok(!view.querySelector('.settings-page[data-page="translation"]').textContent.includes(text.pasteHint));
       assert.ok(view.textContent.includes(text.modelIntro));
       assert.ok(!view.querySelector(".update-check"), "nothing to install from here");
@@ -724,9 +794,11 @@ test("the computer's Anki page names the add-on and its code in its opening line
   const settings = normalizeSettings({ languages: ["de", "es"] });
   const view = settingsView({ settings, apiKey: "" }, { onChange: () => {}, onKeyChange: () => {} });
   const anki = view.querySelector(".anki");
-  const intro = anki.previousElementSibling.textContent;
+  const elsewhere = anki.previousElementSibling;
+  const intro = elsewhere.previousElementSibling.textContent;
   assert.ok(intro.startsWith(text.ankiLead) && intro.includes("AnkiConnect") && intro.includes("2055492159"));
   assert.ok(!anki.textContent.includes("AnkiConnect"));
+  assert.strictEqual(elsewhere.textContent, text.ankiImport((word) => word).join(""));
 });
 
 test("the phone's Anki is fetched from on a button, and names no add-on", async () => {
@@ -742,6 +814,8 @@ test("the phone's Anki is fetched from on a button, and names no add-on", async 
     const page = anki.parentElement.textContent;
     assert.ok(page.includes(text.ankiNeeds("")) && !page.includes("AnkiConnect"));
     assert.ok(anki.textContent.includes(text.ankiMissing));
+    anki.previousElementSibling.querySelector(".text-link").click();
+    assert.ok(!view.querySelector('[data-page="vocabulary"].settings-page').hidden, "the link leads to the vocabulary's page");
     const buttons = [...anki.querySelectorAll(".anki-body button")].map((node) => node.textContent);
     assert.deepStrictEqual(buttons, [text.ankiLaunch]);
     assert.ok(!fieldNamed(view, text.ankiSync), "AnkiMobile syncs by itself");
@@ -936,7 +1010,7 @@ test("what is about a whole group stands apart from the line under one control",
   const lead = [...view.querySelectorAll(".group-hint")].map((node) => node.textContent);
   assert.ok(lead.includes(text.shortcutsLead));
   assert.ok(lead.includes(text.pointerUnreliable));
-  assert.ok(fieldNamed(view, text.permission).querySelector(".hint.standalone").textContent.startsWith(text.permissionTrust));
+  assert.ok(fieldNamed(view, text.permission).querySelector(".hint.standalone").textContent.startsWith(text.permissionTrust(text.permissionNames.override)));
   assert.ok(!fieldNamed(view, text.glance).querySelector(".standalone"), "a switch's own line stays as it is");
 });
 
@@ -984,6 +1058,13 @@ test("each group is a page of its own, one shown at a time, chosen in the list b
   assert.deepStrictEqual(showing(), ["cards"]);
   entries()[8].dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
   assert.deepStrictEqual(showing(), ["reading"]);
+
+  /* Anki's page leads to the import, which is the vocabulary's. */
+  const toImport = view.querySelector('.settings-page[data-page="cards"] .text-link');
+  assert.strictEqual(toImport.textContent, text.groupVocabulary);
+  toImport.click();
+  assert.deepStrictEqual(showing(), ["vocabulary"]);
+  entries()[7].click();
 
   /* Asked for from outside: the update entry, a card's deck. */
   openPage("about");
@@ -1173,6 +1254,51 @@ for (const code of ["de", "en"]) {
     }
   });
 
+  test(`under Online's model field the recommended model, and a button back to it from any other (${code})`, () => {
+    const text = labels(code);
+    const draw = (model) => {
+      const changes = [];
+      const view = settingsView({ settings: normalizeSettings({ languages: [code, "es"], way: "online", endpoint: ONLINE.endpoint, model }), apiKey: "" },
+        { onChange: (next) => changes.push(next), onKeyChange: () => {} });
+      return { box: fieldNamed(view, text.model), view, changes };
+    };
+    const filled = draw(ONLINE.model);
+    assert.strictEqual(filled.box.querySelector(".standalone").textContent, text.setupRecommended(ONLINE.title, true));
+    assert.strictEqual(filled.box.querySelector("button"), null, "it stands there: no button");
+    assert.ok(!filled.view.querySelector(".setup-steps").textContent.includes(ONLINE.title), "not under the steps");
+    const other = draw("openai/gpt-6-luna");
+    assert.strictEqual(other.box.querySelector(".standalone").textContent, text.setupRecommended(ONLINE.title, false));
+    other.box.querySelector(".address-fills button").click();
+    assert.strictEqual(other.changes.at(-1).model, ONLINE.model);
+    const own = settingsView({ settings: normalizeSettings({ languages: [code, "es"], way: "own", endpoint: "https://llm.example/v1" }), apiKey: "" },
+      { onChange: () => {}, onKeyChange: () => {} });
+    assert.strictEqual(fieldNamed(own, text.model).querySelector(".standalone"), null, "not on any provider");
+  });
+
+  test(`a reader who never chose sees OpenRouter chosen, saved only once they act (${code})`, async () => {
+    const text = labels(code);
+    const changes = [];
+    const keys = [];
+    const view = settingsView({ settings: normalizeSettings({ languages: [code, "es"] }), apiKey: "" },
+      { onChange: async (next) => changes.push(next), onKeyChange: async (next) => keys.push([next, changes.length]) });
+    assert.strictEqual(view.querySelector(".setup-choice[aria-pressed=true]").dataset.way, "online");
+    assert.ok(view.querySelector(".setup-steps"), "its steps shown");
+    assert.strictEqual(fieldNamed(view, text.endpoint), undefined, "no address field");
+    assert.strictEqual(fieldNamed(view, text.model).querySelector("input").value, ONLINE.model);
+    assert.strictEqual(changes.length, 0, "nothing saved by drawing");
+    const key = fieldNamed(view, text.apiKey).querySelector("input");
+    key.value = "sk-test";
+    key.dispatchEvent(new window.Event("input"));
+    key.dispatchEvent(new window.Event("change"));
+    await new Promise((done) => setTimeout(done));
+    assert.deepStrictEqual({ way: changes[0].way, endpoint: changes[0].endpoint, model: changes[0].model },
+      { way: "online", endpoint: ONLINE.endpoint, model: ONLINE.model }, "the way made the one in use");
+    assert.deepStrictEqual(keys, [["sk-test", 1]], "before the key is kept, as that way's");
+    const own = settingsView({ settings: normalizeSettings({ languages: [code, "es"], way: "own" }), apiKey: "" },
+      { onChange: () => {}, onKeyChange: () => {} });
+    assert.strictEqual(own.querySelector(".setup-choice[aria-pressed=true]").dataset.way, "own", "a way chosen stays chosen");
+  });
+
   test(`Online has no address to change: it is OpenRouter's (${code})`, () => {
     const text = labels(code);
     const settings = normalizeSettings({ languages: [code, "es"], way: "online", endpoint: "https://openrouter.ai/api/v" });
@@ -1214,7 +1340,7 @@ function fakeExchange(plan) {
     save: async (language) => done.saved.push(language),
     choose: async () => "the file",
     plan: async () => plan,
-    apply: async (file) => done.applied.push(file),
+    apply: async (file, pack) => done.applied.push(pack ? [file, pack] : file),
   };
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -1251,6 +1377,13 @@ test("the vocabulary has a page of its own: auto-hiding, then on a computer the 
   assert.deepStrictEqual(exchange.done.saved, ["", "es"]);
   const other = fieldNamed(view, text.exchangeOther);
   assert.ok(buttonNamed(other, text.exchangeImportCopy) && buttonNamed(other, text.exchangeExportCopy));
+  assert.ok(buttonNamed(fieldNamed(view, text.packMake), text.packCopy), "the word pack's prompt in a field of its own");
+  /* Both explain the field as a whole: in the window's ink, above the buttons. */
+  for (const [name, words] of [[text.exchangeOther, text.exchangeOtherHint], [text.packMake, text.packMakeHint]]) {
+    const intro = fieldNamed(view, name).querySelector("label + p");
+    assert.ok(intro.matches(".hint.standalone") && intro.textContent === words, `${name}: its text right under the name`);
+    assert.ok(intro.nextElementSibling.matches("button, .button-row") && !intro.nextElementSibling.nextElementSibling, `${name}: the buttons last`);
+  }
   /* A file that is no vocabulary is said, and nothing is offered to take. */
   buttonNamed(page, text.importChoose).click();
   await settle();
@@ -1270,16 +1403,16 @@ test("a chosen file shows what it brings before anything is taken, and is taken 
   buttonNamed(view, text.importChoose).click();
   await settle();
   const box = document.querySelector(".import-plan");
-  assert.match(box.textContent, /2 neue Vokabeln: el perro, el gato/);
+  assert.match(box.textContent, /2 Vokabeln, noch nie gelernt: el perro, el gato/);
   assert.match(box.textContent, /1 Vokabel ist schon da/);
-  assert.match(box.textContent, /3 Vokabeln stehen schon genau so/);
+  assert.match(box.textContent, /3 Vokabeln sind schon da und bleiben, wie du sie hast/);
   assert.match(box.textContent, /1 Eintrag bleibt draußen/);
   assert.deepStrictEqual(exchange.done.applied, [], "nothing taken yet");
   buttonNamed(box, text.importTake).click();
   await settle();
   assert.deepStrictEqual(exchange.done.applied, ["the file"]);
   assert.ok(!document.querySelector(".import-plan"), "put away once taken");
-  assert.strictEqual(document.querySelector(".foot-note")?.textContent, text.importTaken, "and said at the foot, the button being gone");
+  assert.strictEqual(document.querySelector(".foot-note")?.textContent, text.importSaid(3), "what it did said at the foot, the button being gone");
   document.querySelector(".foot-note")?.remove();
 });
 
@@ -1511,20 +1644,48 @@ test("under the first language: what becomes of the cards kept, only where there
   assert.ok(view.textContent.includes("2 words in your vocabulary are written in German. New ones will be written in English."));
 });
 
-test("on a phone, the vocabulary's page says where words go out and come in instead", (t) => {
+test("on a phone, the vocabulary goes out through the share sheet and comes in from a file, as on a computer", async (t) => {
   globalThis.TRIGLOSA_SYSTEM = "ios";
   t.after(() => delete globalThis.TRIGLOSA_SYSTEM);
   const text = labels("de");
-  const view = settingsView({ settings: normalizeSettings({ languages: ["de", "es"] }), apiKey: "" }, { onChange: () => {}, onKeyChange: () => {} });
-  const said = text.vocabularyExchangeElsewhere((word) => word).join("");
-  assert.ok(view.textContent.includes(said));
-  assert.ok(!said.includes("Windows"), "the Mac alone, which the phone syncs with");
-  const link = [...view.querySelectorAll(".group-hint .text-link")].find((node) => said.includes(node.textContent));
-  assert.ok(link?.href.startsWith("https://github.com/"), "linked to the project");
-  assert.strictEqual(view.querySelector(".vocabulary-exchange"), null);
-  delete globalThis.TRIGLOSA_SYSTEM;
-  const computer = settingsView({ settings: normalizeSettings({ languages: ["de", "es"] }), apiKey: "" }, { onChange: () => {}, onKeyChange: () => {} }, { exchange: { save: async () => {}, read: async () => null } });
-  assert.ok(!computer.textContent.includes(text.vocabularyExchangeElsewhere((word) => word).join("")));
+  let shared = false;
+  const exchange = { ...fakeExchange(null), save: async (language) => { exchange.done.saved.push(language); return shared; } };
+  const view = settingsView({ settings: normalizeSettings({ languages: ["de", "es"] }), apiKey: "", cardLanguages: ["es"] },
+    { onChange: () => {}, onKeyChange: () => {} }, { exchange });
+  document.body.append(view);
+  t.after(() => view.remove());
+  assert.ok(view.querySelector(".vocabulary-exchange"), "the same fields as on a computer");
+  const whole = fieldNamed(view, text.vocabularyExport);
+  assert.ok(whole.textContent.includes(text.vocabularyExportHintPhone), "the share sheet, not the Downloads folder");
+  assert.ok(!view.textContent.includes("Downloads"));
+  const button = whole.querySelector("button");
+  button.click();
+  await settle();
+  assert.deepStrictEqual(exchange.done.saved, [""]);
+  assert.strictEqual(button.textContent, text.vocabularyExportDo, "a sheet closed with nothing done says nothing");
+  assert.strictEqual(button.disabled, false);
+  shared = true;
+  button.click();
+  await settle();
+  assert.strictEqual(button.textContent, text.vocabularyExportedPhone);
+  assert.match(fieldNamed(view, text.vocabularyExportLanguage).textContent, /Vokabeln auf Spanisch/);
+  assert.ok(buttonNamed(view, text.importChoose), "a file chosen in the Files app");
+});
+
+test("an export that fails says so in the phone's words, with the button's own name back after", async (t) => {
+  globalThis.TRIGLOSA_SYSTEM = "ios";
+  t.after(() => delete globalThis.TRIGLOSA_SYSTEM);
+  const text = labels("de");
+  const exchange = { ...fakeExchange(null), save: async () => { throw new Error("disk"); } };
+  const view = settingsView({ settings: normalizeSettings({ languages: ["de", "es"] }), apiKey: "" },
+    { onChange: () => {}, onKeyChange: () => {} }, { exchange });
+  document.body.append(view);
+  t.after(() => view.remove());
+  const button = fieldNamed(view, text.vocabularyExport).querySelector("button");
+  button.click();
+  await settle();
+  assert.strictEqual(button.textContent, text.exportFailedPhone);
+  assert.ok(button.classList.contains("failed"));
 });
 
 test("the address and model fields are typed as they stand: no capital, no autocorrection, a URL keyboard for the address", () => {
@@ -1538,4 +1699,300 @@ test("the address and model fields are typed as they stand: no capital, no autoc
     assert.strictEqual(input.spellcheck, false);
   }
   assert.strictEqual(address.getAttribute("inputmode"), "url");
+});
+
+for (const system of ["mac", "ios"]) {
+  test(`syncing that keeps failing marks the list's entry and the line saying what is wrong, both or neither (${system})`, async (t) => {
+    t.after(() => { delete globalThis.TRIGLOSA_SYSTEM; });
+    globalThis.TRIGLOSA_SYSTEM = system;
+    const text = labels("de");
+    const draw = (synced, on = true) => settingsView({ settings: normalizeSettings({ languages: ["de", "es"], sync: { on, place: "icloud" } }), apiKey: "", synced },
+      { onChange: () => {}, onKeyChange: () => {} }, { findUpdate: async () => null });
+    const marks = (view) => ({
+      entry: !!view.querySelector('.settings-entry[data-page="sync"] .warning-mark'),
+      line: [...view.querySelectorAll('.settings-page[data-page="sync"] .hint.failed .warning-mark')].length,
+    });
+    const once = { at: 1, ok: false, fault: "icloud", troubled: 1 };
+    assert.deepStrictEqual(marks(draw(once)), { entry: false, line: 0 }, "one fault: a red line, no mark");
+    assert.strictEqual(draw(once).querySelector('.settings-page[data-page="sync"] .hint.failed')?.textContent, text.syncFaults.icloud);
+    assert.deepStrictEqual(marks(draw({ ...once, troubled: 2 })), { entry: true, line: 1 });
+    assert.deepStrictEqual(marks(draw({ at: 1, ok: true, others: [], warning: "quota", troubled: 1 })), { entry: true, line: 1 });
+    assert.deepStrictEqual(marks(draw({ at: 1, ok: true, others: [] })), { entry: false, line: 0 });
+    assert.deepStrictEqual(marks(draw({ ...once, troubled: 5 }, false)), { entry: false, line: 0 }, "syncing off: nothing marked");
+    assert.strictEqual(draw({ ...once, troubled: 2 }).querySelector(".settings-entry .warning-mark").getAttribute("aria-label"), text.syncAttention);
+  });
+}
+
+test("the connection test's answer outlives a redraw while it is about what is set", async () => {
+  /* The key's field saves as the focus goes to the button, and the save
+     draws the page anew: what the test then says must stand on the page
+     standing, and once a new key is set, the old answer is not its. */
+  const text = labels("en");
+  const settings = normalizeSettings({ languages: ["en", "de"], way: "online", endpoint: ONLINE.endpoint, model: ONLINE.model });
+  const draw = (apiKey) => {
+    const view = settingsView({ settings, apiKey }, { onChange: () => {}, onKeyChange: () => {} });
+    document.getElementById("app").replaceChildren(view);
+    const button = [...view.querySelectorAll("button")].find((node) => node.textContent === text.testConnection);
+    return { button, line: () => button.parentElement.querySelector(".hint") };
+  };
+  const first = draw("sk-one");
+  first.button.click();
+  const second = draw("sk-one");
+  await new Promise((done) => setTimeout(done, 20));
+  assert.notStrictEqual(second.line().textContent, "", "said on the page drawn meanwhile");
+  assert.notStrictEqual(second.line().textContent, text.testing, "the answer, not the asking");
+  assert.strictEqual(draw("sk-one").line().textContent, second.line().textContent, "and again after the next redraw");
+  assert.strictEqual(draw("sk-two").line().textContent, "", "a new key: the old answer goes");
+});
+
+test("an address just typed is tested without the last server's key and model", async () => {
+  const text = labels("en");
+  const sent = [];
+  const before = answering;
+  answering = async (url, init) => {
+    sent.push({ url, key: init.headers.Authorization, model: JSON.parse(init.body).model });
+    return new Response(JSON.stringify({ choices: [{ message: { content: "OK" } }] }), { status: 200 });
+  };
+  globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+  try {
+    const settings = normalizeSettings({ languages: ["en", "de"], way: "own", endpoint: "https://api.groq.com/openai/v1", model: "old" });
+    const view = settingsView({ settings, apiKey: "gsk-old" }, { onChange: () => {}, onKeyChange: () => {} });
+    document.getElementById("app").replaceChildren(view);
+    fieldNamed(view, text.endpoint).querySelector("input").value = "https://llm.example/v1 ";
+    fieldNamed(view, text.model).querySelector("input").value = "new";
+    [...view.querySelectorAll("button")].find((node) => node.textContent === text.testConnection).click();
+    await new Promise((done) => setTimeout(done, 20));
+    assert.deepStrictEqual(sent, [{ url: "https://llm.example/v1/chat/completions", key: undefined, model: "new" }]);
+  } finally {
+    answering = before;
+    delete globalThis.localStorage;
+  }
+});
+
+test("how far the model thinks is chosen under its key, with what the choice costs, in every language", () => {
+  for (const language of INTERFACE_LANGUAGES) {
+    const text = labels(language);
+    for (const chosen of ["fast", "thorough", "model"]) {
+      const changes = [];
+      const settings = normalizeSettings({ languages: [language, "de", "en"], way: "own", endpoint: "http://x/v1", model: "m", thinking: chosen });
+      const view = settingsView({ settings, apiKey: "" }, { onChange: (next) => changes.push(next), onKeyChange: () => {} });
+      const node = [...view.querySelectorAll(".field")].find((one) => one.querySelector("label")?.textContent === text.thinking);
+      assert.ok(node.textContent.includes(text.thinkingHints[chosen]), language);
+      assert.strictEqual(node.textContent.includes(text.thinkingLocal), chosen === "thorough", "any provider: local ones too");
+      const online = settingsView({ settings: normalizeSettings({ ...settings, way: "online" }), apiKey: "" }, { onChange: () => {}, onKeyChange: () => {} });
+      assert.ok(!online.textContent.includes(text.thinkingLocal), "OpenRouter has no local model");
+      assert.strictEqual(node.querySelector(".hint.failed")?.textContent, chosen === "model" ? text.thinkingCosts : undefined, "the cost in red, only there");
+      const choice = node.querySelector("select");
+      assert.deepStrictEqual([...choice.options].map((one) => one.textContent), Object.values(text.thinkingModes));
+      assert.strictEqual(choice.value, chosen);
+      choice.value = "model";
+      choice.dispatchEvent(new dom.window.Event("change"));
+      assert.strictEqual(changes.at(-1).thinking, "model");
+    }
+  }
+});
+
+test("the connection test comes into view, and says of a model on this computer that no text leaves it", async (t) => {
+  t.after(() => { answering = unanswered; delete dom.window.Element.prototype.scrollIntoView; });
+  const seen = [];
+  dom.window.Element.prototype.scrollIntoView = function scrolled(how) { seen.push([this.className, how.block]); };
+  for (const language of INTERFACE_LANGUAGES) {
+    const text = labels(language);
+    for (const [endpoint, model, here] of [
+      ["http://127.0.0.1:1234/v1", "gemma", true],
+      ["http://localhost:11434/v1", "gpt-oss:120b-cloud", false],
+      ["http://192.168.1.20:1234/v1", "gemma", false],
+      ["https://api.mistral.ai/v1", "mistral-small", false],
+    ]) {
+      answering = async () => new Response(JSON.stringify({ model, data: [{ id: model }], choices: [{ message: { content: "ok" }, finish_reason: "stop" }] }), { headers: { "content-type": "application/json" } });
+      const view = settingsView({ settings: normalizeSettings({ languages: [language, "de", "en"], way: "own", endpoint, model }), apiKey: "" }, { onChange: () => {}, onKeyChange: () => {} });
+      document.getElementById("app").replaceChildren(view);
+      [...view.querySelectorAll("button")].find((node) => node.textContent === text.testConnection).click();
+      await new Promise((done) => setTimeout(done, 20));
+      assert.strictEqual(view.querySelector(".test-said").textContent, text.testOk(model, false, here), `${language}: ${endpoint}`);
+    }
+    assert.notStrictEqual(text.testOk("gemma", false, true), text.testOk("gemma", false, false), language);
+  }
+  assert.ok(seen.length && seen.every(([name, block]) => name.includes("test-said") && block === "nearest"));
+});
+
+test("the import's preview accounts for every entry of the file: a word written twice is said, not lost", async () => {
+  const text = labels("en");
+  const { importPlan } = await import("../../src/exchange.js");
+  const { emptyMemory } = await import("../../src/memory.js");
+  const file = JSON.stringify({ words: {
+    a: { language: "de", word: "sein", state: "learning" },
+    b: { language: "de", word: "sein", state: "learning", meanings: [{ text: "his" }] },
+    c: { language: "de", word: "-jährig", state: "learning" },
+    d: { language: "de", word: "das Haus", state: "kept" },
+  } });
+  const exchange = { choose: async () => file, plan: async (given) => importPlan(emptyMemory(), given, { replay: () => null }), save: async () => {}, apply: async () => {} };
+  const settings = normalizeSettings({ languages: ["en", "de"] });
+  const view = settingsView({ settings, apiKey: "" }, { onChange: () => {}, onKeyChange: () => {} }, { exchange });
+  document.getElementById("app").replaceChildren(view);
+  [...view.querySelectorAll("button")].find((node) => node.textContent === text.importChoose).click();
+  await new Promise((done) => setTimeout(done, 20));
+  const said = document.getElementById("app").textContent;
+  assert.ok(said.includes(text.importFresh(2)), "both words, the suffix among them, never learned");
+  assert.ok(!said.includes("with learning history"), "none brings answers");
+  assert.ok(said.includes(text.importTwice(1)), "the word written twice is said");
+  assert.ok(said.includes(`${text.importKept(1)} das Haus`), "a word kept, not asked, is said apart");
+  assert.ok(!said.includes(text.importSkipped(1)));
+  [...document.querySelectorAll("button")].find((node) => node.textContent === text.importAside)?.click();
+});
+
+test("Anki's page names the vocabulary page by its own name in every language", async () => {
+  for (const code of INTERFACE_LANGUAGES) {
+    const text = labels(code, "mac");
+    const linked = [];
+    text.ankiImport((word) => (linked.push(word), word));
+    assert.deepStrictEqual(linked, [text.groupVocabulary], code);
+  }
+});
+
+/* The switch that puts words made in Triglosa first stands only where the
+   language holds imported words (author 2026-12-18). */
+test("the switch for words made here before imported ones stands only where words were imported", async (t) => {
+  const settings = normalizeSettings({ languages: ["de", "es"] });
+  const changes = [];
+  const switchIn = (importedLanguages) => {
+    const view = settingsView({ settings, apiKey: "", importedLanguages }, { onChange: (next) => changes.push(next), onKeyChange: () => {} });
+    document.body.append(view);
+    t.after(() => view.remove());
+    return [...view.querySelectorAll(".learn-rules .field")].find((node) => node.textContent.includes(labels("de").learnOwnFirst))?.querySelector("input");
+  };
+  assert.strictEqual(switchIn([]), undefined);
+  const toggle = switchIn(["es"]);
+  assert.strictEqual(toggle.checked, true, "on by default");
+  toggle.checked = false;
+  toggle.dispatchEvent(new window.Event("change"));
+  assert.strictEqual(changes.at(-1).learn.languages.es.ownFirst, false);
+});
+
+test("a file's new words go into the word pack the file names, renamed or emptied by the reader", async (t) => {
+  const text = labels("de");
+  const exchange = fakeExchange({ added: [{ word: "la sartén" }], joined: [], same: 0, skipped: 0, pack: "Küche" });
+  const view = settingsView({ settings: normalizeSettings({ languages: ["de", "es"] }), apiKey: "" },
+    { onChange: () => {}, onKeyChange: () => {} }, { exchange });
+  document.body.append(view);
+  t.after(() => view.remove());
+  buttonNamed(view, text.importChoose).click();
+  await settle();
+  const name = document.querySelector(".import-plan input.import-pack");
+  assert.strictEqual(name.value, "Küche");
+  name.value = "Kochen";
+  name.dispatchEvent(new window.Event("input"));
+  buttonNamed(document.querySelector(".import-plan"), text.importTake).click();
+  await settle();
+  assert.deepStrictEqual(exchange.done.applied, [["the file", "Kochen"]]);
+  document.querySelector(".foot-note")?.remove();
+  /* A plan that adds nothing new asks for no name. */
+  exchange.plan = async () => ({ added: [], joined: [{ word: "el gato" }], same: 0, skipped: 0, pack: "Küche" });
+  buttonNamed(view, text.importChoose).click();
+  await settle();
+  assert.ok(!document.querySelector(".import-plan input.import-pack"));
+});
+
+/* The words a reader has already (author 2026-12-18): their version kept,
+   the file's taken, or left out — chosen in the preview, planned anew and
+   taken as chosen; a name already given said under the field. */
+test("the import's preview lets the reader choose what becomes of words they have, and says a name given already", async () => {
+  const text = labels("de");
+  const { importPlan } = await import("../../src/exchange.js");
+  const { emptyMemory, withCard } = await import("../../src/memory.js");
+  let memory = withCard(emptyMemory(), { language: "fr", word: "le four", card: { meanings: [{ text: "der Ofen", note: "" }] } });
+  memory = importPlan(memory, JSON.stringify({ pack: "Küche", words: [{ language: "fr", word: "la poêle" }] }), { replay: () => null }).memory;
+  const file = JSON.stringify({ pack: "Küche", words: [{ language: "fr", word: "le four", meanings: [{ text: "der Backofen" }] }, { language: "fr", word: "la casserole" }] });
+  const asked = [];
+  const applied = [];
+  const exchange = { choose: async () => file, save: async () => {},
+    plan: async (given, existing) => (asked.push(existing), importPlan(memory, given, { replay: () => null, existing })),
+    apply: async (...args) => applied.push(args) };
+  const settings = normalizeSettings({ languages: ["de", "fr"] });
+  const app = document.getElementById("app");
+  app.replaceChildren(settingsView({ settings, apiKey: "" }, { onChange: () => {}, onKeyChange: () => {} }, { exchange }));
+  [...app.querySelectorAll("button")].find((node) => node.textContent === text.importChoose).click();
+  await new Promise((done) => setTimeout(done, 20));
+  assert.ok(app.textContent.includes(`${text.importExisting(1)} le four`));
+  assert.ok(app.textContent.includes(text.importPackHeld("Küche")), "the name is held already");
+  assert.ok(!app.textContent.includes(text.importJoined(1)), "the choice says what becomes of them");
+  /* Under a heading of its own, a menu, each way said. */
+  const owned = [...app.querySelectorAll(".field")].find((node) => node.querySelector(":scope > label")?.textContent === text.importExistingChoice);
+  assert.ok(owned, "a heading for the words already there");
+  assert.deepStrictEqual([...owned.querySelectorAll(".import-ways li")].map((node) => node.textContent), text.importExistingWays);
+  assert.deepStrictEqual([...owned.querySelectorAll(".import-ways li b")].map((node) => node.textContent), [text.importExistingMine, text.importExistingFile, text.importExistingSkip].map((one) => `${one}:`), "named as the menu names them");
+  assert.ok(owned.textContent.includes(text.importExistingAnswers(0)), "the file brings no answers for them");
+  const menu = () => app.querySelector("select.import-existing");
+  assert.strictEqual(menu().value, "mine");
+  menu().value = "file";
+  menu().dispatchEvent(new window.Event("change"));
+  await new Promise((done) => setTimeout(done, 20));
+  assert.strictEqual(asked.at(-1), "file");
+  assert.strictEqual(menu().value, "file", "kept as chosen when drawn anew");
+  const name = app.querySelector(".import-pack");
+  name.value = "Küche 2";
+  name.dispatchEvent(new window.Event("input"));
+  assert.ok(!app.textContent.includes(text.importPackHeld("Küche")), "a new name holds nothing");
+  [...app.querySelectorAll("button")].find((node) => node.textContent === text.importTake).click();
+  await new Promise((done) => setTimeout(done, 20));
+  assert.deepStrictEqual(applied[0], [file, "Küche 2", "file"]);
+  const note = document.querySelector("body > .foot-note");
+  assert.ok(note, "what the import did stands at the foot");
+  note.remove();
+});
+
+/* The app icon's looks (author 2026-12-19): four pictures side by side
+   under the appearance, the one in use pressed, a click on another saving
+   it. On the iPhone alone: a computer changes only the running app's. */
+for (const system of ["mac", "windows", "ios"]) {
+  const title = system === "ios"
+    ? "the iPhone's app icon is chosen from its four looks, each a picture named only for the ear"
+    : `a computer offers no choice of the app icon (${system})`;
+  test(title, async () => {
+    globalThis.TRIGLOSA_SYSTEM = system;
+    try {
+      const text = labels("de", system);
+      const changes = [];
+      const settings = normalizeSettings({ languages: ["de", "es"] });
+      const view = settingsView({ settings, apiKey: "" }, { onChange: (next) => changes.push(next), onKeyChange: () => {} });
+      document.body.append(view);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const field = [...view.querySelectorAll('.settings-page[data-page="window"] .field')]
+        .find((node) => node.querySelector("label")?.textContent === text.iconLook);
+      if (system !== "ios") {
+        assert.strictEqual(field, undefined);
+        view.remove();
+        return;
+      }
+      assert.ok(field, "the app icon has its field");
+      const choices = [...field.querySelectorAll(".icon-looks .setup-choice")];
+      assert.deepStrictEqual(choices.map((node) => node.dataset.look), ["dark-cool", "dark-warm", "light-cool", "light-warm"]);
+      assert.deepStrictEqual(choices.map((node) => node.getAttribute("aria-label")),
+        ["dark-cool", "dark-warm", "light-cool", "light-warm"].map((look) => text.iconLooks[look]));
+      for (const choice of choices) assert.match(choice.querySelector("img").src, /flat\.png$/);
+      assert.ok(choices.every((node) => node.textContent === ""), "no caption under the pictures");
+      assert.deepStrictEqual(choices.map((node) => node.getAttribute("aria-pressed")), ["true", "false", "false", "false"]);
+      assert.strictEqual(field.querySelector("p.hint"), null, "no hint");
+      choices[0].click();
+      assert.deepStrictEqual(changes, [], "the look in use is no change");
+      choices[3].click();
+      assert.strictEqual(changes.at(-1).iconLook, "light-warm");
+      view.remove();
+    } finally {
+      delete globalThis.TRIGLOSA_SYSTEM;
+    }
+  });
+}
+
+test("every language list and level list on the languages page has a name of its own for a screen reader", () => {
+  const text = labels("en");
+  const view = settingsView({ settings: normalizeSettings({ languages: ["en", "es", "fr"], moreLanguages: ["it"] }), apiKey: "" },
+    { onChange: () => {}, onKeyChange: () => {} });
+  document.body.append(view);
+  const lists = [...view.querySelectorAll(".with-level select:not(.level-space)")];
+  assert.ok(lists.length >= 6, "three rows of language and level at least");
+  for (const list of lists) assert.ok(list.getAttribute("aria-label"), `named: ${list.outerHTML.slice(0, 60)}`);
+  assert.ok(lists.some((list) => list.getAttribute("aria-label") === text.secondLanguage));
+  assert.ok(lists.some((list) => list.getAttribute("aria-label") === text.levelOf("Spanish")));
+  view.remove();
 });

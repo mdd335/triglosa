@@ -3,7 +3,7 @@ import assert from "node:assert";
 import { deviceFile, fileName, laidOver, needsWriting, newDevice, readDeviceFile, stampedSettings } from "../../src/sync.js";
 import { emptyMemory, withWord, withoutWord } from "../../src/memory.js";
 import { normalizeSettings } from "../../src/settings.js";
-import { syncOnce } from "../../src/platform/sync.js";
+import { syncNeedsAttention, syncOnce } from "../../src/platform/sync.js";
 import { createMemoryStore } from "../../src/platform/memory.js";
 import { createSchedule, GRADES } from "../../src/schedule.js";
 
@@ -169,15 +169,16 @@ function device(settings) {
   let memoryText = "";
   let saved = normalizeSettings(settings);
   let state = {};
+  let told = 0;
   const store = createMemoryStore({ read: async () => memoryText, write: async (text) => { memoryText = text; } });
   const app = {
     load: async () => saved,
-    save: async (next) => (saved = normalizeSettings(stampedSettings(saved, normalizeSettings(next)))),
+    save: async (next, { merging } = {}) => (saved = merging ? normalizeSettings(next) : normalizeSettings(stampedSettings(saved, normalizeSettings(next)))),
     readState: async () => state,
     writeState: async (next) => { state = next; },
-    told: async () => {},
+    told: async () => { told += 1; },
   };
-  return { store, app, settings: () => saved, state: () => state };
+  return { store, app, settings: () => saved, state: () => state, told: () => told };
 }
 
 test("two devices through one folder end with the same words, every answer and the newer settings", async () => {
@@ -221,6 +222,42 @@ test("two devices through one folder end with the same words, every answer and t
   await run(phone, 800);
   assert.deepStrictEqual(shared.files, before);
   assert.strictEqual(told, 0);
+});
+
+/* A sync with nothing new must leave the pages alone: told every minute,
+   each drew itself anew under the reader's finger. */
+test("devices that set a language's level apart before syncing settle on one, and no later sync tells the pages", async () => {
+  const schedule = await createSchedule();
+  const sync = { on: true, place: "folder", folder: "/x" };
+  const older = (text) => {
+    const file = JSON.parse(text);
+    delete file.settings.languages.value.moreLanguages;
+    delete file.settings.learning.value.cardExamples;
+    file.settings.learning.value.languages = { es: { direction: "recognize" } };
+    return JSON.stringify(file);
+  };
+  for (const [written, levels] of [[(text) => text, { es: "A2" }], [older, { es: "B2" }]]) {
+    const shared = folder();
+    const place = () => ({ ...shared.place(), write: async (name, text) => void shared.files.set(name, written(text)) });
+    const mac = device({ languages: ["de", "es"], levels: { es: "B2" }, sync: { ...sync, stamps: { languages: 40 } } });
+    const phone = device({ languages: ["de", "es"], levels, sync: { ...sync, stamps: { languages: 50 } } });
+    const run = (one, at) => syncOnce({ store: one.store, place, schedule, now: () => at, app: one.app });
+    await run(mac, 100);
+    await run(phone, 200);
+    assert.strictEqual(phone.settings().levels.es, "B2", "the Mac syncs longer");
+    const told = phone.told();
+    for (const at of [300, 400, 500]) {
+      await run(mac, at);
+      await run(phone, at + 50);
+    }
+    assert.strictEqual(phone.told(), told);
+    assert.strictEqual(mac.told(), 0);
+    /* A change made on either once both sync still reaches the other. */
+    await phone.app.save({ ...phone.settings(), levels: { es: "C1" } });
+    await run(phone, 600);
+    await run(mac, 700);
+    assert.strictEqual(mac.settings().levels.es, "C1");
+  }
 });
 
 test("a folder that cannot be reached is a fault the settings can name, and nothing is lost", async () => {
@@ -357,4 +394,36 @@ test("a device's file that cannot be read right now is said, and goes once it ca
   assert.strictEqual(first.warning, "unread");
   unread = false;
   assert.strictEqual((await run(2)).warning, undefined);
+});
+
+test("syncing that keeps failing is marked: a fault from the second sync in a row, a file not read from the fifth, iCloud full at once; one good sync clears it", async () => {
+  const schedule = await createSchedule();
+  const shared = folder();
+  const one = device({ languages: ["de", "es"], sync: { on: true, place: "folder", folder: "/x" } });
+  let broken = true;
+  let held = "";
+  let unread = false;
+  const place = (settings) => ({
+    ...shared.place(settings),
+    list: async () => {
+      if (broken) throw Object.assign(new Error("folder: gone"), { kind: "folder" });
+      const files = await shared.place(settings).list();
+      return unread ? [...files, { name: "zzzzzzzz.json", unread: true }] : files;
+    },
+    held: async () => held,
+  });
+  const run = async (at) => syncNeedsAttention(await syncOnce({ store: one.store, place, schedule, now: () => at, app: one.app }));
+  assert.strictEqual(syncNeedsAttention({}), false, "never synced yet");
+  assert.strictEqual(await run(1), false, "one fault alone is a moment offline");
+  assert.strictEqual(await run(2), true);
+  broken = false;
+  assert.strictEqual(await run(3), false, "a good sync clears it");
+  unread = true;
+  for (let at = 4; at < 8; at++) assert.strictEqual(await run(at), false, `a file not read, sync ${at - 3}`);
+  assert.strictEqual(await run(8), true, "the fifth sync in a row with a file not read");
+  unread = false;
+  held = "quota";
+  assert.strictEqual(await run(9), true, "iCloud full at once");
+  held = "";
+  assert.strictEqual(await run(10), false);
 });

@@ -30,15 +30,21 @@ export const FAULTS = [
   "insecure",
   /* It answered, but not in time. */
   "timeout",
-  /* 401, 403 — the key, or the lack of one. */
+  /* 401, 403 — the key, or the lack of one. Google answers 400 to both,
+     which stays "refused": its sentence points at the settings as a whole. */
   "key",
   /* 404 — the address is right as a host and wrong as a path, or the model
      name is not one this service has. */
   "notFound",
-  /* 400 or 422 — the service would not take the request. Almost always the
-     model name against a service that does not have it. */
+  /* 404 whose words are about the reader's privacy settings at the provider:
+     OpenRouter with "Zero Data Retention" on, for a model no provider of
+     which keeps nothing. The address and the name are right; another model,
+     or other settings there, is the thing to change. */
+  "policy",
+  /* 400 or 422 — the service would not take the request: a model name it
+     does not have, a key it does not know. */
   "refused",
-  /* 402, or a 429 or 403 whose words are about money — the credit at the
+  /* 402, or a 400, 429 or 403 whose words are about money — the credit at the
      provider is used up, and waiting changes nothing. */
   "credit",
   /* 429 — too many requests. The app has already waited twice by the time
@@ -107,17 +113,34 @@ export const isRefusal = (status) => status === 400 || status === 422;
 
 /* A refusal about money, by its words: OpenAI answers a used-up account with
    429 "You exceeded your current quota, please check your plan and billing
-   details", which waiting would never cure. */
+   details", which waiting would never cure; Anthropic 400 "Your credit
+   balance is too low". */
 function aboutCredit(detail) {
   return /billing|balance|credits?\b|insufficient[_ ]quota|payment/i.test(String(detail || ""));
 }
 
-/* Which kind an HTTP answer is. */
-export function faultForStatus(status, detail) {
-  if (status === 402 || ((status === 429 || status === 403) && aboutCredit(detail))) return fault("credit", { status, detail });
+/* A refusal about the reader's privacy settings at the provider, by its
+   words: OpenRouter's "No endpoints available matching your guardrail
+   restrictions and data policy". */
+function aboutPolicy(detail) {
+  return /data policy|guardrail|\bZDR\b|zero data retention/i.test(String(detail || ""));
+}
+
+/* Whether an address already ends in a version, as /v1, /api/v1 or
+   /v1beta/openai: then a missing "/v1" is no likely reason for a 404, and
+   the sentence does not suggest it. */
+function versionedAddress(address) {
+  return /\/v\d+[a-z]*(\/|$)/i.test(String(address || ""));
+}
+
+/* Which kind an HTTP answer is; `address` where the request went, so that a
+   404 knows whether the address already carries its version. */
+export function faultForStatus(status, detail, { address = "" } = {}) {
+  if (status === 402 || ([400, 403, 429].includes(status) && aboutCredit(detail))) return fault("credit", { status, detail });
   if (status === 401 || status === 403) return fault(keyStoreFailed ? "keyStore" : "key", { status, detail });
-  if (status === 404) return fault("notFound", { status, detail });
-  if ((isRefusal(status) || status === 405) && pathUnknown(detail)) return fault("notFound", { status, detail });
+  if (status === 404 && aboutPolicy(detail)) return fault("policy", { status, detail });
+  if (status === 404) return fault("notFound", { status, detail, versioned: versionedAddress(address) });
+  if ((isRefusal(status) || status === 405) && pathUnknown(detail)) return fault("notFound", { status, detail, versioned: versionedAddress(address) });
   if (isRefusal(status)) return fault("refused", { status, detail });
   if (status === 429) return fault("busy", { status, detail });
   if (status >= 500) return fault("server", { status, detail });
@@ -128,13 +151,15 @@ export function faultForStatus(status, detail) {
    not know about any of this — a fetch that could not reach the address, or
    one that ran out of time. The two are told apart by name: `AbortSignal.timeout`
    rejects with a `TimeoutError`, and everything else at that level is the
-   address not answering. */
-export function faultForThrow(error) {
+   address not answering. `local`: the address is this computer's or one in
+   the reader's own network, where a program not started is the cause and the
+   internet connection is not. */
+export function faultForThrow(error, { local = false } = {}) {
   const name = String(error?.name || "");
   const message = String(error?.message || error || "");
   if (name === "TimeoutError" || /timed? ?out/i.test(message)) return fault("timeout");
   if (name === "InsecureAddressError") return fault("insecure", { detail: message });
-  return fault("unreachable", { detail: message });
+  return fault("unreachable", { detail: message, ...(local ? { local } : {}) });
 }
 
 /* The fault of an error, whatever it is. Anything that came through the model

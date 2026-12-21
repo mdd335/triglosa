@@ -4,6 +4,7 @@
 import test from "node:test";
 import assert from "node:assert";
 import { JSDOM } from "jsdom";
+import { readFile } from "node:fs/promises";
 
 const dom = new JSDOM("<!doctype html><div id=\"app\"></div>", { pretendToBeVisual: true });
 globalThis.window = dom.window;
@@ -11,7 +12,7 @@ globalThis.document = dom.window.document;
 globalThis.MouseEvent = dom.window.MouseEvent;
 globalThis.Node = dom.window.Node;
 
-const { cardId, leftToday, nextOf, queueOf, waysOf } = await import("../../src/review.js");
+const { cardId, knownTwice, leftToday, nextOf, queueOf, veiledMeaning, waitsForOther, waysOf } = await import("../../src/review.js");
 const { emptyMemory, formsIn, isHidden, withCard, withHiding, withWord, wordId } = await import("../../src/memory.js");
 const { GRADES, createSchedule, dayOf } = await import("../../src/schedule.js");
 const { learnView } = await import("../../src/ui/learn-view.js");
@@ -70,8 +71,28 @@ test("the two ways of a word are not asked on one day", () => {
   memory = answered(memory, "palabra0", "recognize", GRADES.right, START);
   const today = queueOf(memory, "es", { now: START + HOUR });
   assert.strictEqual(today.fresh.length, 0, "the other way waits for another day");
-  const tomorrow = queueOf(memory, "es", { now: START + DAY });
-  assert.deepStrictEqual(tomorrow.fresh.map((item) => item.way), ["produce"]);
+  /* Known once, the way into Spanish waits for a second day known. */
+  const tomorrow = queueOf(memory, "es", { now: START + 2 * DAY });
+  assert.deepStrictEqual([...tomorrow.due, ...tomorrow.fresh].map((item) => item.way), ["recognize"]);
+  memory = answered(memory, "palabra0", "recognize", GRADES.right, START + 2 * DAY);
+  assert.strictEqual(queueOf(memory, "es", { now: START + 2 * DAY + HOUR }).fresh.length, 0, "and not beside it on its day");
+  assert.deepStrictEqual(queueOf(memory, "es", { now: START + 3 * DAY }).fresh.map((item) => item.way), ["produce"]);
+});
+
+test("the way into the language learned waits until the other was known twice in a row, on two days", () => {
+  const card = (grades) => ({ log: grades.map(([day, grade]) => [START + day * DAY, grade]), last: START });
+  assert.strictEqual(knownTwice(card([[0, GRADES.right]])), false);
+  assert.strictEqual(knownTwice(card([[0, GRADES.hard], [0, GRADES.right]])), false, "twice on one day is once");
+  assert.strictEqual(knownTwice(card([[0, GRADES.right], [2, GRADES.hard]])), true, "known with trouble counts");
+  assert.strictEqual(knownTwice(card([[0, GRADES.right], [2, GRADES.wrong], [2, GRADES.right]])), false, "a not known starts again");
+  assert.strictEqual(knownTwice(card([[0, GRADES.right], [2, GRADES.wrong], [2, GRADES.right], [4, GRADES.right]])), true);
+  const entry = (direction, cards) => ({ direction, cards });
+  const once = { recognize: card([[0, GRADES.right]]) };
+  assert.strictEqual(waitsForOther(entry("both", once), "produce"), true);
+  assert.strictEqual(waitsForOther(entry("produce", once), "produce"), false, "asked only that way, nothing to wait for");
+  assert.strictEqual(waitsForOther(entry("both", { ...once, produce: { last: START, log: [[START, GRADES.right]] } }), "produce"), false, "begun already");
+  assert.strictEqual(waitsForOther(entry("both", once), "recognize"), false);
+  assert.strictEqual(waitsForOther(entry("recognize", once), "produce"), false, "never asked that way, nothing waits");
 });
 
 test("reviews a day at most, new cards only within what that leaves", () => {
@@ -89,6 +110,24 @@ test("reviews a day at most, new cards only within what that leaves", () => {
   assert.deepStrictEqual(held.held, { due: 0, fresh: 2 });
   assert.deepStrictEqual(queueOf(memory, "es", { now: later, rules: { reviewsPerDay: 2 } }).held, { due: 1, fresh: 3 });
   assert.deepStrictEqual(queueOf(memory, "es", { now: later, rules: { newPerDay: 1, reviewsPerDay: 200 } }).held, { due: 0, fresh: 2 });
+});
+
+test("where the day's share cannot hold the reviews, the one likeliest still known is asked first", () => {
+  let memory = words(2);
+  /* palabra0 known again and again: it holds for long. palabra1 known
+     once: it holds a few days. Both overdue a month later, palabra0 by
+     little of what it holds, palabra1 by many times it. */
+  for (const word of ["palabra0", "palabra1"]) memory = withWord(memory, { language: "es", word, direction: "recognize" });
+  memory = answered(memory, "palabra0", "recognize", GRADES.right, START);
+  memory = answered(memory, "palabra0", "recognize", GRADES.right, START + 3 * DAY);
+  memory = answered(memory, "palabra0", "recognize", GRADES.right, START + 15 * DAY);
+  memory = answered(memory, "palabra1", "recognize", GRADES.right, START + 2 * DAY);
+  const later = START + 80 * DAY;
+  const card = (word) => memory.words[wordId("es", word)].cards.recognize;
+  assert.ok(card("palabra0").due > card("palabra1").due, "palabra1's date is the older one");
+  const one = queueOf(memory, "es", { now: later, rules: { reviewsPerDay: 1 } });
+  assert.deepStrictEqual(one.due.map((item) => item.entry.word), ["palabra0"]);
+  assert.deepStrictEqual(queueOf(memory, "es", { now: later, rules: { reviewsPerDay: 2 } }).due.map((item) => item.entry.word), ["palabra0", "palabra1"]);
 });
 
 test("the reviews' last page says what a day's share holds back, with the way to it and on to the sentences", () => {
@@ -253,10 +292,6 @@ test("what learning is waits beside Learning, what each answer means at the top 
   assert.strictEqual(review.querySelectorAll(".learn-review-answers button").length, 3);
   const answers = review.querySelector(".learn-review-top .learn-review-right .learn-heading-help");
   assert.strictEqual(answers.querySelector(".learn-review-help-mark").getAttribute("aria-label"), de.learnAnswers);
-  /* Where saying words aloud is set, a link to the settings (author
-     2026-12-01). */
-  assert.ok(answers.querySelector(".learn-review-help-card .text-link"));
-  assert.ok(answers.textContent.includes("automatisch ausgesprochen"));
   for (const line of [de.learnAnswersLead, de.reviewWrongHint, de.reviewHardHint, de.reviewRightHint]) assert.ok(answers.textContent.includes(line), line);
   assert.ok(!answers.textContent.includes(de.practiceHelpHint), "the first letter belongs to the sentences");
   assert.ok(!answers.textContent.includes(de.practiceHelpThinking), "and so does the thinking");
@@ -419,6 +454,34 @@ test("a corrected card's notes are written on their AI button, once, kept with i
   assert.ok(!named(page({ word: "palabra0", editing: true }), de.cardAskNote));
 });
 
+test("the loudspeaker beside the reviews' question mark switches saying words by themselves, crossed while off", () => {
+  const draw = (on, more = {}) => {
+    const set = [];
+    const tools = { show: () => {}, speak: () => {}, canSpeak: () => true, autoSpeak: { on: () => on, set: (next) => set.push(next) }, ...more };
+    const page = learnView({ memory: words(1), view: { language: "es", review: true }, text: de, reader: "de", now: START + HOUR }, tools);
+    return { voice: page.querySelector(".learn-review-right .learn-auto-speak"), set };
+  };
+  for (const [on, symbol, name] of [[true, "speak", de.reviewSpeakStop], [false, "speakOff", de.reviewSpeak]]) {
+    const { voice, set } = draw(on);
+    assert.strictEqual(voice.dataset.icon, symbol);
+    assert.strictEqual(voice.getAttribute("aria-label"), name);
+    assert.strictEqual(voice.getAttribute("aria-pressed"), String(on));
+    assert.ok(voice.nextElementSibling.matches(".learn-heading-help"), "left of the question mark");
+    voice.click();
+    assert.deepStrictEqual(set, [!on]);
+  }
+  assert.strictEqual(draw(true, { canSpeak: () => false }).voice, null, "no voice, no button");
+  /* On a phone the question mark says that silent keeps them quiet. */
+  const silent = (voice) => voice.nextElementSibling.textContent.includes(de.reviewSpeakSilent);
+  assert.ok(!silent(draw(true).voice));
+  globalThis.TRIGLOSA_SYSTEM = "ios";
+  try {
+    assert.ok(silent(draw(true).voice));
+  } finally {
+    delete globalThis.TRIGLOSA_SYSTEM;
+  }
+});
+
 test("the last answer can be taken back from the reviews' top line", () => {
   const memory = words(1);
   let undone = 0;
@@ -435,30 +498,38 @@ test("the last answer can be taken back from the reviews' top line", () => {
 test("a word forgotten eight times is said so, and where its card has no memory hook, where one is added", async () => {
   const { forgotten } = await import("../../src/review.js");
   let memory = words(1);
-  const card = (wrong) => ({ status: "review", stability: 2, difficulty: 8, last: START, due: START + HOUR, lapses: 0,
+  const card = (wrong) => ({ status: "review", stability: 2, difficulty: 8, last: START, due: START + HOUR, lapses: wrong,
     log: [[START - DAY, 3], ...Array.from({ length: wrong }, (_, at) => [START + at, 1])] });
   memory = withWord(memory, { language: "es", word: "palabra0", cards: { recognize: card(3), produce: card(5) } });
   const entry = () => memory.words[wordId("es", "palabra0")];
   assert.deepStrictEqual(forgotten(entry()), { lapses: 8, times: 8, failsAsked: "produce" });
   assert.strictEqual(forgotten({ cards: { recognize: card(7) } }), null);
+  /* Counted as Anki counts: misses before the word was ever learned are
+     no lapses. */
+  assert.strictEqual(forgotten({ cards: { recognize: { ...card(9), lapses: 2 } } }), null);
   const tools = { show: () => {} };
   const page = (view) => learnView({ memory, view: { language: "es", ...view }, text: de, reader: "de", now: START + 2 * HOUR }, tools);
   assert.ok(page({}).querySelector(`.learn-forgotten-mark[aria-label="${de.wordForgotten}"]`));
   let word = page({ word: "palabra0" });
-  assert.strictEqual(word.querySelector(".learn-forgotten-text").textContent, de.wordForgottenLine(8));
+  /* Learned both ways, the way it is mostly not known. */
+  assert.strictEqual(word.querySelector(".learn-forgotten-text").textContent, de.wordForgottenLine(8, "Deutsch → Spanisch"));
   /* The list's mark in its line; the box at the page's end, below how the
      word is asked; the ideas that hold for any word before the model's. */
   assert.ok(word.querySelector(".learn-forgotten-line .learn-forgotten-mark"));
   assert.ok(word.lastElementChild.matches(".learn-forgotten") || word.querySelector(".learn-forgotten").nextElementSibling?.matches(".learn-since"));
-  /* No hook on the card: the ideas say where one is added; no model's
-     button in the box any more. */
-  assert.strictEqual(word.querySelector(".learn-forgotten-ideas").textContent, `${de.forgottenIdeas} ${de.forgottenHookHint}`);
+  /* No hook on the card: the ideas for the way it fails, and where one is
+     added; with a model set up, that it writes more examples there too. No
+     model's button in the box. */
+  assert.strictEqual(word.querySelector(".learn-forgotten-ideas").textContent, `${de.forgottenIdeasProduce} ${de.forgottenHookHint}`);
+  const withModel = (view) => learnView({ memory, view: { language: "es", ...view }, text: de, reader: "de", now: START + 2 * HOUR }, { ...tools, canPractice: () => true });
+  assert.strictEqual(withModel({ word: "palabra0" }).querySelector(".learn-forgotten-ideas").textContent, `${de.forgottenIdeasProduce} ${de.forgottenHookExamplesHint}`);
   assert.ok(!word.querySelector(".learn-forgotten-ask"));
   /* With one (an earlier one kept apart too), the ideas alone; the hook
      stands with the card, under its heading. */
   memory = withWord(memory, { language: "es", word: "palabra0", note: "", tip: "Lerne es mit „la“.", hook: { cue: "Pala", picture: "Eine Schaufel spricht." } });
   word = page({ word: "palabra0" });
-  assert.strictEqual(word.querySelector(".learn-forgotten-ideas").textContent, de.forgottenIdeas);
+  assert.strictEqual(word.querySelector(".learn-forgotten-ideas").textContent, de.forgottenIdeasProduce);
+  assert.strictEqual(withModel({ word: "palabra0" }).querySelector(".learn-forgotten-ideas").textContent, `${de.forgottenIdeasProduce} ${de.forgottenExamplesHint}`);
   assert.ok(word.textContent.includes("„Pala“ – Eine Schaufel spricht."));
   assert.ok(!word.textContent.includes("Lerne es mit"));
   /* In the reviews, under the card once its answer shows. */
@@ -477,6 +548,127 @@ test("a word forgotten eight times is said so, and where its card has no memory 
   const more = { ...set, cards: { ...set.cards, recognize: card(11) } };
   /* Back, it counts every miss since the start. */
   assert.deepStrictEqual(forgotten(more), { lapses: 8, times: 16, failsAsked: "recognize" });
+});
+
+test("under a review's answer, the words of the vocabulary written all but alike are named, with the leech's line where both apply", async () => {
+  const { confusableWith, writtenAlike } = await import("../../src/memory.js");
+  const alike = (a, b) => writtenAlike([...a], [...b]);
+  for (const [a, b] of [["llegar", "llevar"], ["gesicht", "gewicht"], ["bauch", "buch"], ["рука", "река"]]) assert.ok(alike(a, b), `${a}/${b}`);
+  /* Its first letter, its last two, a word of the same family, a short
+     one: not alike. */
+  for (const [a, b] of [["baum", "raum"], ["hijo", "hija"], ["trabajo", "trabajar"], ["possible", "impossible"], ["el", "en"]]) assert.ok(!alike(a, b), `${a}/${b}`);
+  const card = (meaning) => ({ meanings: [{ text: meaning, note: "" }], note: "" });
+  let memory = emptyMemory();
+  for (const [word, meaning] of [["cansado", "müde"], ["casado", "verheiratet"], ["la casa", "das Haus"]]) {
+    memory = withWord(withCard(memory, { language: "es", word, now: START, card: card(meaning) }), { language: "es", word, direction: "recognize" });
+  }
+  memory = answered(memory, "cansado", "recognize", GRADES.right, START);
+  const entry = () => memory.words[wordId("es", "cansado")];
+  assert.deepStrictEqual(confusableWith(memory, entry()).map((one) => one.word), ["casado"]);
+  const away = [];
+  const tools = { show: () => {}, answer: () => {}, dismissForgotten: (one, how) => away.push([one.word, how]) };
+  const draw = (view) => learnView({ memory, view: { language: "es", review: true, card: cardId(entry(), "recognize"), ...view }, text: de, reader: "de", now: START + 30 * DAY }, tools);
+  assert.strictEqual(draw({}).querySelector(".learn-forgotten"), null, "not before the answer");
+  const box = draw({ shown: true }).querySelector(".learn-forgotten");
+  assert.strictEqual(box.querySelector(".learn-confusable").textContent.replace(de.forgottenDismiss, ""), "Nicht verwechseln mit casado · verheiratet");
+  assert.strictEqual(box.querySelector(".learn-confusable strong").lang, "es");
+  /* Its sign is not the ≠ of a word of the same meaning. */
+  const { icon } = await import("../../src/ui/icons.js");
+  assert.strictEqual(box.querySelector(".learn-confusable .learn-forgotten-mark svg").innerHTML, icon("mixedUp").innerHTML);
+  assert.strictEqual(box.querySelector(".learn-forgotten-ideas"), null, "the ideas are the leech's");
+  box.querySelector(".learn-forgotten-dismiss").click();
+  assert.deepStrictEqual(away, [["cansado", { alike: ["casado"] }]]);
+  /* Set aside, for good. */
+  memory = withWord(memory, { language: "es", word: "cansado", notConfused: ["casado"] });
+  assert.strictEqual(draw({ shown: true }).querySelector(".learn-forgotten"), null);
+});
+
+test("a word answered in a reading: only once its way was asked and left its first steps, where it is learned that way, the day's review where today's queue holds it", async () => {
+  const { answerableInReading, readingMark } = await import("../../src/review.js");
+  const { EXTRA } = await import("../../src/schedule.js");
+  let memory = words(1);
+  const entry = () => memory.words[wordId("es", "palabra0")];
+  /* Never asked: not yet (author 2026-12-14). */
+  assert.ok(!answerableInReading(entry(), { direction: "both" }, "recognize", START + HOUR));
+  assert.strictEqual(readingMark(memory, entry(), { now: START + HOUR }), null);
+  assert.strictEqual(readingMark(memory, entry(), { now: START + HOUR, rules: { newPerDay: 0 } }), EXTRA);
+  /* Missed at its first asking: still in its first steps. */
+  memory = answered(memory, "palabra0", "recognize", GRADES.wrong, START + HOUR);
+  assert.ok(!answerableInReading(entry(), { direction: "both" }, "recognize", START + 2 * HOUR));
+  memory = answered(memory, "palabra0", "recognize", GRADES.right, START + 2 * HOUR);
+  assert.strictEqual(readingMark(memory, entry(), { now: START + 3 * HOUR }), EXTRA);
+  const now = START + 3 * HOUR;
+  assert.ok(answerableInReading(entry(), { direction: "both" }, "recognize", now));
+  assert.ok(!answerableInReading(entry(), { direction: "produce" }, "recognize", now), "not learned that way");
+  assert.ok(!answerableInReading({ ...entry(), state: "known" }, { direction: "both" }, "recognize", now), "not learned");
+  assert.ok(!answerableInReading(entry(), { direction: "both", reviewsPerDay: 0 }, "recognize", now), "a quiet language asks nothing");
+  /* Into the language learned, only once that way was asked too. */
+  assert.ok(!answerableInReading(entry(), { direction: "both" }, "produce", now));
+});
+
+test("why a word being learned cannot be answered in a reading, and whether the word met is the card's own", async () => {
+  const { whyNotInReading } = await import("../../src/review.js");
+  const { isOwnWord } = await import("../../src/memory.js");
+  let memory = words(1);
+  const entry = () => memory.words[wordId("es", "palabra0")];
+  const now = START + 3 * HOUR;
+  assert.strictEqual(whyNotInReading(entry(), { direction: "both" }, "recognize", now), "afterFirst");
+  assert.strictEqual(whyNotInReading(entry(), { direction: "both", reviewsPerDay: 0 }, "recognize", now), "quiet");
+  assert.strictEqual(whyNotInReading(entry(), { direction: "recognize" }, "produce", now), "wayOff");
+  assert.strictEqual(whyNotInReading(entry(), { direction: "both" }, "produce", now), "afterOther");
+  memory = answered(memory, "palabra0", "recognize", GRADES.wrong, START + HOUR);
+  assert.strictEqual(whyNotInReading(entry(), { direction: "both" }, "recognize", now), "inSteps");
+  memory = answered(memory, "palabra0", "recognize", GRADES.right, START + 2 * HOUR);
+  assert.strictEqual(whyNotInReading(entry(), { direction: "both" }, "recognize", now), null);
+  assert.strictEqual(whyNotInReading({ ...entry(), state: "known" }, { direction: "both" }, "recognize", now), null, "not learned: nothing to say");
+  /* The card's own word, with or without its article; a form met is not. */
+  const kept = { ...entry(), word: "el acuerdo", language: "es", forms: ["acuerdos"] };
+  assert.ok(isOwnWord(kept, ["acuerdo"]));
+  assert.ok(isOwnWord(kept, ["el acuerdo"]));
+  assert.ok(!isOwnWord(kept, ["acuerdos"]));
+  assert.ok(isOwnWord(kept, ["acuerdos", undefined, "acuerdo"]), "the headword the reading named counts");
+});
+
+test("an answer from a reading: one a day, replaced or taken back while it is the card's last, standing once the card was answered since, kept apart from the answers through a sync", async () => {
+  const { readingAnswerToday, withReadingAnswer } = await import("../../src/review.js");
+  const { merge } = await import("../../src/memory.js");
+  const word = wordId("es", "palabra0");
+  const grades = (memory) => memory.words[word].cards.recognize.log.map(([, grade]) => grade);
+  const give = (memory, grade, now, rules = {}) => withReadingAnswer(memory, { word, way: "recognize", grade, now, rules, schedule });
+  let memory = words(1);
+  memory = answered(memory, "palabra0", "recognize", GRADES.right, START);
+  const asked = memory.words[word].cards.recognize;
+  /* Given, then replaced by another, then taken back by the same. */
+  const day = START + 3 * DAY;
+  memory = give(memory, GRADES.right, day);
+  assert.deepStrictEqual(grades(memory), [GRADES.right, GRADES.right]);
+  assert.deepStrictEqual(readingAnswerToday(memory.words[word], "recognize", day + HOUR), { grade: GRADES.right, moment: day, last: true });
+  memory = give(memory, GRADES.wrong, day + HOUR);
+  assert.deepStrictEqual(grades(memory), [GRADES.right, GRADES.wrong]);
+  assert.strictEqual(memory.words[word].read.length, 1, "one a day");
+  /* Missed in the reading, the card is no longer in review, but the
+     answer can still be changed. */
+  memory = give(memory, GRADES.wrong, day + 2 * HOUR);
+  assert.deepStrictEqual(grades(memory), [GRADES.right]);
+  assert.deepStrictEqual(memory.words[word].cards.recognize, asked, "worked out anew as it was");
+  assert.strictEqual(readingAnswerToday(memory.words[word], "recognize", day + 2 * HOUR), null);
+  /* Answered in the reviews since: it stands, whatever is pressed. */
+  memory = give(memory, GRADES.right, day + 3 * HOUR);
+  memory = answered(memory, "palabra0", "recognize", GRADES.hard, day + 4 * HOUR);
+  assert.strictEqual(readingAnswerToday(memory.words[word], "recognize", day + 5 * HOUR).last, false);
+  assert.strictEqual(give(memory, GRADES.wrong, day + 5 * HOUR), memory);
+  assert.strictEqual(give(memory, GRADES.right, day + 5 * HOUR), memory);
+  /* The next day, a new one. */
+  assert.strictEqual(readingAnswerToday(memory.words[word], "recognize", day + DAY), null);
+  /* A copy without the list (an older version) loses nothing of the answers. */
+  const older = { ...memory, words: { ...memory.words, [word]: { ...memory.words[word], read: undefined } } };
+  const merged = merge(older, memory);
+  assert.deepStrictEqual(merged.words[word].read, memory.words[word].read);
+  assert.deepStrictEqual(grades(merged), grades(memory));
+  /* Learning stopped, or the language quiet: nothing written. */
+  const stopped = withWord(memory, { language: "es", word: "palabra0", state: "known" });
+  assert.strictEqual(give(stopped, GRADES.wrong, day + DAY), stopped);
+  assert.strictEqual(give(memory, GRADES.wrong, day + DAY, { reviewsPerDay: 0 }), memory);
 });
 
 test("a card's memory hook shows in the reviews only with its notes and examples", () => {
@@ -524,8 +716,14 @@ test("a word's page says where it stands in the reviews, and why it is asked or 
      in the same queue: its page says when it comes, not the other way's
      review months ahead. */
   let switched = withWord(words(4), { language: "es", word: "palabra3", direction: "recognize" });
-  switched = answered(switched, "palabra3", "recognize", GRADES.right, START);
+  switched = answered(switched, "palabra3", "recognize", GRADES.right, START - DAY);
   switched = withWord(switched, { language: "es", word: "palabra3", direction: "both" });
+  /* Known one way on one day only: the way switched on waits for the other,
+     its page saying so under the way and when the other comes. */
+  assert.deepStrictEqual(stand(switched, "palabra3", START - DAY + HOUR), { kind: "afterOther" });
+  const waitingPage = learnView({ memory: switched, view: { language: "es", word: "palabra3" }, text: de, reader: "de", now: START - DAY + HOUR, rulesOf: () => ({}) }, { show: () => {} });
+  assert.strictEqual(waitingPage.querySelector(".learn-setting .hint").textContent, de.wordWaitsForOther("Deutsch → Spanisch"));
+  switched = answered(switched, "palabra3", "recognize", GRADES.right, START);
   assert.deepStrictEqual(stand(switched, "palabra3", START + DAY), { kind: "waiting", place: 1, days: 1, fresh: false });
   assert.deepStrictEqual(stand(switched, "palabra3", START + DAY, { newPerDay: 0 }), { kind: "waiting", place: 4, days: null, fresh: false });
   const line = (memory, word, now, rules = {}) => learnView({ memory, view: { language: "es", word }, text: de, reader: "de", now, rulesOf: () => rules }, { show: () => {} })
@@ -539,4 +737,111 @@ test("a word's page says where it stands in the reviews, and why it is asked or 
   /* Drawn on the word's page: the first review of a word waiting its turn. */
   const page = learnView({ memory, view: { language: "es", word: "palabra6" }, text: de, reader: "de", now: START + HOUR }, { show: () => {} });
   assert.strictEqual(page.querySelector(".learn-state").textContent, [de.vocabularyLearning, de.standingFirst("übermorgen")].join(" · "));
+});
+
+test("a covered meaning hides its whole line, its note in grey included", async () => {
+  const card = { meanings: [{ text: "ihr", note: "their" }, { text: "sie", note: "them" }], note: "" };
+  let memory = withWord(withCard(emptyMemory(), { language: "es", word: "su", now: START, card }), { language: "es", word: "su", direction: "produce" });
+  memory = answered(memory, "su", "produce", GRADES.right, START);
+  const page = learnView({ memory, view: { language: "es", review: true }, text: de, reader: "de", now: START + 200 * DAY },
+    { show: () => {}, answer: () => {} });
+  const style = document.createElement("style");
+  style.textContent = await readFile(new URL("../../src/ui/style.css", import.meta.url), "utf8");
+  document.head.append(style);
+  document.body.append(page);
+  try {
+    const words = page.querySelector(".learn-veiled .learn-veiled-words");
+    assert.ok(words.querySelector(".learn-aside"), "the note is under the cover");
+    for (const node of [words, ...words.querySelectorAll("*")]) {
+      assert.strictEqual(window.getComputedStyle(node).color, "rgba(0, 0, 0, 0)", node.className || node.textContent);
+    }
+  } finally {
+    page.remove();
+    style.remove();
+  }
+});
+
+test("asked for the word every second time, one of its meanings is covered until uncovered, and the question mark says so then", () => {
+  const card = { meanings: ["müde", "erschöpft", "ermüdend"].map((text) => ({ text, note: "" })), note: "" };
+  const base = withWord(withCard(emptyMemory(), { language: "es", word: "cansado", now: START, card }), { language: "es", word: "cansado", direction: "produce" });
+  const asked = (times) => {
+    let memory = base;
+    for (let time = 0; time < times; time++) memory = answered(memory, "cansado", "produce", GRADES.right, START + time * 20 * DAY);
+    return memory;
+  };
+  const shown = [];
+  const draw = (memory, view = {}) => learnView({ memory, view: { language: "es", review: true, ...view }, text: de, reader: "de", now: START + 200 * DAY },
+    { show: (next) => shown.push(next), answer: () => {} });
+  const helpOf = (page) => page.querySelector(".learn-review-top .learn-heading-help").textContent;
+  /* Its first time and every other time: everything in sight. */
+  for (const times of [0, 2]) {
+    const page = draw(asked(times));
+    assert.strictEqual(page.querySelectorAll(".learn-veiled").length, 0, `asked ${times} times before`);
+    assert.ok(!helpOf(page).includes(de.reviewVeiledHelp(false)));
+  }
+  /* The second time: one covered, its box kept, its words named for the
+     pointer, the question mark saying why. */
+  const memory = asked(1);
+  const page = draw(memory);
+  const veiled = page.querySelectorAll(".learn-review-meanings .learn-veiled");
+  assert.strictEqual(veiled.length, 1);
+  assert.strictEqual(page.querySelectorAll(".learn-review-meanings p").length, 3);
+  assert.strictEqual(veiled[0].querySelector(".pill-label").textContent, de.reviewUnveil);
+  assert.ok(helpOf(page).includes(de.reviewVeiledHelp(false)));
+  assert.strictEqual(draw(memory).querySelector(".learn-veiled").textContent, veiled[0].textContent, "drawn again, the same one");
+  /* Uncovered at a click, and kept so for this card. */
+  veiled[0].click();
+  const id = cardId(memory.words[wordId("es", "cansado")], "produce");
+  assert.strictEqual(shown.at(-1).unveiled, id);
+  assert.strictEqual(draw(memory, { card: id, unveiled: id }).querySelectorAll(".learn-veiled").length, 0);
+  assert.strictEqual(draw(memory, { card: id, shown: true }).querySelectorAll(".learn-veiled").length, 0, "the answer shown, everything is");
+  /* Just not known and asked again: nothing covered. */
+  const missed = answered(asked(2), "cansado", "produce", GRADES.wrong, START + 199 * DAY);
+  assert.strictEqual(draw(missed).querySelectorAll(".learn-veiled").length, 0);
+  /* A card of one meaning, or one asked the other way: nothing covered. */
+  assert.strictEqual(veiledMeaning(memory.words[wordId("es", "cansado")], "produce", 1), -1);
+  assert.strictEqual(veiledMeaning(memory.words[wordId("es", "cansado")], "recognize", 3), -1);
+});
+
+test("the reviews: asked for the word, the other words sharing a meaning are named beside New, and only then", () => {
+  const card = (meanings) => ({ meanings: meanings.map((text) => ({ text, note: "" })), note: "" });
+  let memory = withCard(emptyMemory(), { language: "es", word: "la casa", now: START, card: card(["das Haus", "das Zuhause"]) });
+  memory = withCard(memory, { language: "es", word: "el hogar", now: START + 1, card: card(["das Zuhause.", "der Herd"]) });
+  memory = withCard(memory, { language: "es", word: "el edificio", now: START + 2, card: card(["das Gebäude"]) });
+  /* German writes its nouns with a capital: "Haus" and "haus" are not one. */
+  memory = withCard(memory, { language: "es", word: "la ca", now: START + 4, card: card(["das haus"]) });
+  memory = withCard(memory, { language: "fr", word: "le foyer", now: START + 3, card: card(["das Zuhause"]) });
+  memory = withWord(memory, { language: "es", word: "la casa", direction: "produce" });
+  const tools = { show: () => {}, answer: () => {} };
+  const draw = (view, held = memory) => learnView({ memory: held, view: { language: "es", review: true, card: cardId(held.words[wordId("es", "la casa")], "produce"), ...view },
+    text: de, reader: "de", now: START + HOUR }, tools);
+  /* One meaning alike but for a closing full stop: named; one alike but
+     for case in a language whose nouns have a capital, a word of another
+     language, or one with no meaning alike, is not. */
+  const chips = [...draw({}).querySelector(".learn-review-senses-line").children];
+  assert.deepStrictEqual(chips.map((chip) => chip.textContent), [de.reviewFirstTime, "el hogar"]);
+  const other = draw({}).querySelector(".learn-review-other");
+  assert.strictEqual(other.textContent, "el hogar");
+  assert.ok(other.matches(".learn-meaning-more") && other.querySelector("svg"));
+  assert.strictEqual(other.getAttribute("aria-label"), de.reviewNotThis("el hogar"));
+  /* The question mark explains the sign while it stands, and only then. */
+  const helpOf = (page) => page.querySelector(".learn-review-top .learn-heading-help").textContent;
+  const said = de.reviewNotThisHelp("≠").filter((part) => part !== "≠").join("").trim();
+  assert.ok(helpOf(draw({})).includes(said.slice(-40)));
+  assert.ok(!helpOf(draw({ shown: true })).includes(said.slice(-40)));
+  /* Gone with the answer, and never where the word itself is asked. */
+  assert.strictEqual(draw({ shown: true }).querySelector(".learn-review-other"), null);
+  const both = withWord(memory, { language: "es", word: "la casa", direction: "recognize" });
+  assert.strictEqual(draw({ card: cardId(both.words[wordId("es", "la casa")], "recognize") }, both).querySelector(".learn-review-other"), null);
+});
+
+/* New words made in Triglosa before the imported ones, unless switched
+   off (author 2026-12-18). */
+test("new words made here come before imported ones, unless the language's rule says otherwise", () => {
+  let memory = words(3);
+  const first = wordId("es", "palabra0");
+  memory = { ...memory, words: { ...memory.words, [first]: { ...memory.words[first], imported: true } } };
+  const order = (rules) => queueOf(memory, "es", { now: START + HOUR, rules: { newPerDay: 3, ...rules } }).fresh.map((one) => one.entry.word);
+  assert.deepStrictEqual(order({}), ["palabra1", "palabra2", "palabra0"]);
+  assert.deepStrictEqual(order({ ownFirst: false }), ["palabra0", "palabra1", "palabra2"]);
 });

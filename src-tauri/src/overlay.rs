@@ -118,6 +118,17 @@ mod platform {
         }
     }
 
+    /* Shown, but on a Space the reader is not on. */
+    pub fn shown_elsewhere(ns_window: *mut c_void) -> bool {
+        if ns_window.is_null() {
+            return false;
+        }
+        let send = objc_msgSend as *const ();
+        let ask: extern "C" fn(*mut c_void, *const c_void) -> bool =
+            unsafe { std::mem::transmute(send) };
+        ask(ns_window, selector("isVisible")) && !ask(ns_window, selector("isOnActiveSpace"))
+    }
+
     /* Whether the window server has this window on the screen: the Space the
     reader is on, ordered in. Asked of the window server rather than of
     AppKit, which went on counting a window as shown that stood nowhere. */
@@ -496,6 +507,17 @@ mod platform {
             unsafe { std::mem::transmute(send) };
         let app = shared("NSApplication", "sharedApplication");
         !app.is_null() && ask(app, selector("isActive"))
+    }
+
+    /* The app no longer the active one: the program before it comes
+    forward again, on its own Space. */
+    pub fn let_go() {
+        let send = objc_msgSend as *const ();
+        let plain: extern "C" fn(*mut c_void, *const c_void) = unsafe { std::mem::transmute(send) };
+        let app = shared("NSApplication", "sharedApplication");
+        if !app.is_null() {
+            plain(app, selector("deactivate"));
+        }
     }
 
     pub fn take_back() {
@@ -1039,6 +1061,24 @@ pub fn hand_over() {
 pub fn take_back() {
     #[cfg(target_os = "macos")]
     platform::take_back();
+}
+
+/* Whether a window just shown stands on a Space the reader is not on.
+Must be called on the main thread. */
+pub fn shown_elsewhere(window: &tauri::WebviewWindow) -> bool {
+    #[cfg(target_os = "macos")]
+    if let Ok(handle) = window.ns_window() {
+        return platform::shown_elsewhere(handle);
+    }
+    let _ = window;
+    false
+}
+
+/* This app no longer the active one, the program before it in front again
+(see `take_back`). Must be called on the main thread. */
+pub fn let_go() {
+    #[cfg(target_os = "macos")]
+    platform::let_go();
 }
 
 pub fn app_active() -> bool {

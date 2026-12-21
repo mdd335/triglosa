@@ -269,21 +269,20 @@ impl Identifier {
 static LOADED: Mutex<Option<Arc<Identifier>>> = Mutex::new(None);
 
 fn file(app: &AppHandle) -> Option<PathBuf> {
-    let file = app
-        .path()
-        .resource_dir()
-        .ok()?
-        .join("identifier")
-        .join("model.bin");
+    file_in(&app.path().resource_dir().ok()?)
+}
+
+fn file_in(resources: &std::path::Path) -> Option<PathBuf> {
+    let file = resources.join("identifier").join("model.bin");
     file.is_file().then_some(file)
 }
 
-fn loaded(app: &AppHandle) -> Result<Arc<Identifier>, String> {
+fn loaded(file: Option<PathBuf>) -> Result<Arc<Identifier>, String> {
     let mut held = LOADED.lock().map_err(|error| error.to_string())?;
     if let Some(identifier) = held.as_ref() {
         return Ok(identifier.clone());
     }
-    let bytes = std::fs::read(file(app).ok_or("absent")?).map_err(|error| error.to_string())?;
+    let bytes = std::fs::read(file.ok_or("absent")?).map_err(|error| error.to_string())?;
     let identifier = Arc::new(Identifier::read(&bytes)?);
     *held = Some(identifier.clone());
     Ok(identifier)
@@ -299,7 +298,14 @@ pub fn identifier_ready(app: AppHandle) -> bool {
 /// first; none for a text with nothing the model knows.
 #[tauri::command]
 pub async fn identify_language(app: AppHandle, text: String) -> Result<Vec<(String, f32)>, String> {
-    Ok(loaded(&app)?.top(&text))
+    Ok(loaded(file(&app))?.top(&text))
+}
+
+/// The same for the iPhone's translation sheet, whose model lies in its own
+/// bundle (sheet.rs).
+#[cfg(target_os = "ios")]
+pub fn identify_in(resources: &std::path::Path, text: &str) -> Result<Vec<(String, f32)>, String> {
+    Ok(loaded(file_in(resources))?.top(text))
 }
 
 #[cfg(test)]

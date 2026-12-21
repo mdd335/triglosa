@@ -14,7 +14,7 @@ import { defaultHotkey, isHotkey } from "./hotkey.js";
 import { currentSystem } from "./system.js";
 import { SEARCH_URLS, SYSTEM_SEARCH } from "./platform/search.js";
 import { languageNamedIn } from "./card.js";
-import { WAYS, presetOf, setupOf } from "./setup.js";
+import { THINKING, WAYS, presetOf, setupOf } from "./setup.js";
 
 /* The most sentences a story of the reviews in sentences has (practice.js):
    five unless the reader set another, between three and fifteen. */
@@ -75,6 +75,12 @@ export const APP_ICONS = ["menubar", "dock", "both"];
 export function defaultAppIcon(system = currentSystem()) {
   return system === "windows" ? "both" : "menubar";
 }
+/* The app icon's look (author 2026-12-19): a dark or a light ground, the
+   rows in the terms' cold shades or the verbs' warm ones, each in the
+   scheme of its ground (scripts/icon-looks.py). The dark and cold one is
+   the icon the app ships with. The iPhone's Home Screen icon alone; the
+   computers keep the app's own. */
+export const ICON_LOOKS = ["dark-cool", "dark-warm", "light-cool", "light-warm"];
 /* Light or dark: as the system is, or one of the two whatever it is
    (author 2026-11-19). */
 export const SCHEMES = ["system", "light", "dark"];
@@ -117,6 +123,13 @@ export const DEFAULTS = {
      way's, so nothing that asks the model needs to know there are ways. */
   way: "",
   ways: {},
+  /* What the servers under any provider held when another address was
+     entered: each one's model and thinking (setup.js, withEndpoint). */
+  servers: {},
+  /* Whether the model thinks before it answers (setup.js, THINKING): the
+     chosen way's too, as a model on one way may gain from it and the other
+     way's not. */
+  thinking: THINKING[0],
   /* The device by default, because it is the one engine every reader has.
      Measured, it is also wrong in sense about one translation in four, where
      a cloud model is wrong in one of three hundred — so the settings say so,
@@ -156,7 +169,7 @@ export const DEFAULTS = {
      that sits leaves the terms by itself. */
   /* `languages` holds each learned language's own rules (LEARN_RULES's
      shape); a language without an entry follows LEARN_RULES. */
-  learn: { languages: {}, autoHide: true, cardExamples: true, speak: true, trayCount: true, practiceSentences: PRACTICE_SENTENCES,
+  learn: { languages: {}, autoHide: true, cardExamples: true, speak: true, gaps: false, trayCount: true, practiceSentences: PRACTICE_SENTENCES,
            badge: false, remind: false, remindAt: REMIND_AT },
   /* Preset, because a shortcut nobody has set is a feature nobody uses. What
      is stored is the physical key together with the label the reader saw —
@@ -210,6 +223,7 @@ export const DEFAULTS = {
      before it, for a reader who wants what they read gone with the next. */
   kept: 5,
   appIcon: defaultAppIcon(),
+  iconLook: "dark-cool",
   /* The first steps open at every start until the reader says not to. */
   welcome: true,
   /* Whether the reader folded the steps of the way to a model away: open
@@ -257,6 +271,9 @@ export function changedOnto(now, drawn, next) {
 function normalizeWays(raw) {
   const text = (value) => (typeof value === "string" ? value.trim() : "");
   const model = text(raw.model);
+  const thinkingIn = (entry) => (THINKING.includes(entry.thinking) ? entry.thinking : THINKING[0]);
+  const thinking = thinkingIn(raw);
+  const wayOf = (address, name, how) => ({ endpoint: address, model: name, ...(how === THINKING[0] ? {} : { thinking: how }) });
   const way = WAYS.includes(raw.way) ? raw.way : setupOf({ endpoint: text(raw.endpoint) });
   const fixed = (name, endpoint) => presetOf(name).endpoint || endpoint;
   const endpoint = fixed(way, text(raw.endpoint));
@@ -264,17 +281,22 @@ function normalizeWays(raw) {
   const ways = {};
   for (const name of WAYS) {
     const entry = isPlainObject(stored[name]) ? stored[name] : null;
-    if (entry) ways[name] = { endpoint: fixed(name, text(entry.endpoint)), model: text(entry.model) };
+    if (entry) ways[name] = wayOf(fixed(name, text(entry.endpoint)), text(entry.model), thinkingIn(entry));
   }
-  if (way) ways[way] = { endpoint, model };
-  return { endpoint, model, way, ways };
+  if (way) ways[way] = wayOf(endpoint, model, thinking);
+  const servers = {};
+  for (const [server, entry] of Object.entries(isPlainObject(raw.servers) ? raw.servers : {})) {
+    if (isPlainObject(entry)) servers[server] = { model: text(entry.model), thinking: thinkingIn(entry) };
+  }
+  return { endpoint, model, thinking, way, ways, servers };
 }
 
 /* How a language is asked, each learned language on its own (author
    2026-11-17, as Anki's options per deck): which way a new word is asked,
    how many new cards a day (any number), how many reviews a day at most.
-   New cards come the oldest first. */
-export const LEARN_RULES = { direction: "both", newPerDay: 3, reviewsPerDay: 30 };
+   New cards come the oldest first; with `ownFirst` the words made in
+   Triglosa before the imported ones (author 2026-12-18). */
+export const LEARN_RULES = { direction: "both", newPerDay: 3, reviewsPerDay: 30, ownFirst: true };
 /* How a new card is learned by default: both ways, one, or not at all
    ("off", the card window's preset only — a word being learned never takes
    it as its way, review.js). */
@@ -288,6 +310,7 @@ function normalizeRules(stored) {
     direction: LEARN_DIRECTIONS.includes(raw.direction) ? raw.direction : LEARN_RULES.direction,
     newPerDay: count(raw.newPerDay, LEARN_RULES.newPerDay),
     reviewsPerDay: count(raw.reviewsPerDay, LEARN_RULES.reviewsPerDay),
+    ownFirst: raw.ownFirst !== false,
   };
 }
 
@@ -304,6 +327,9 @@ function normalizeLearn(stored) {
        by the model (author 2026-12-06). */
     cardExamples: raw.cardExamples !== false,
     speak: raw.speak !== false,
+    /* A word being learned left out of a reading's second translation to
+       be recalled (gap.js); off until the reader turns it on. */
+    gaps: raw.gaps === true,
     trayCount: raw.trayCount !== false,
     /* The most sentences a story in the reviews in sentences has, as the
        reader last set it (practice.js). */
@@ -415,6 +441,7 @@ export function normalizeSettings(stored, { systemLanguages } = {}) {
     phoneArea: [raw.phoneArea, raw.phoneStart].find((area) => PHONE_AREAS.includes(area)) || DEFAULTS.phoneArea,
     kept: KEPT_READINGS.includes(raw.kept) ? raw.kept : DEFAULTS.kept,
     appIcon: APP_ICONS.includes(raw.appIcon) ? raw.appIcon : defaultAppIcon(),
+    iconLook: ICON_LOOKS.includes(raw.iconLook) ? raw.iconLook : DEFAULTS.iconLook,
     sync: normalizeSync(raw.sync),
   };
 }
@@ -543,6 +570,8 @@ export function showsSection(settings, section, sourceCode) {
   const wide = mode === "foreign" || mode === "all";
   if (mode === "never") return false;
   if (section === "verbs" && !isSupported(sourceCode)) return false;
+  /* At C2 no tense of most languages is still worth a row (run 172). */
+  if (section === "verbs" && sourceCode !== clean.languages[0] && clean.levels[sourceCode] === "C2") return false;
   if (!sourceCode) return section === "terms" && wide;
   if (sourceCode === clean.languages[0]) return mode === "all";
   if (learnedLanguages(clean).includes(sourceCode)) return true;

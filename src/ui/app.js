@@ -22,21 +22,23 @@ import { chooseLanguage as choosePanel, configuredCount, otherPanels } from "../
 import { placeMarked, placesOfPick } from "../match/links.js";
 import { HELPER_URL, PAIR_DOWNLOADABLE, createTranslationBackend } from "../platform/translation.js";
 import { createLlmBackend } from "../platform/llm.js";
-import { allowKeyboard, appleDictionary, soundFor, copyText, ensureTranslationHelper, feelHeld, insideApp, languageIdentifier, modelFetch, noteFault, noteJournal, onOpenedWith, openUrl, paintGround, pasteHeld, pastedText, putAwayOverPage, searchName, searchUrl, spellingChecker, textHandedOver, trace, translationFetch, wordAligner } from "../platform/env.js";
+import { allowKeyboard, appleDictionary, soundFor, copyText, ensureTranslationHelper, feelHeld, hasShell, inSheet, languageIdentifier, modelFetch, noteFault, noteJournal, onOpenedWith, openUrl, paintGround, placeHandedOver, pasteHeld, pastedText, putAwayOverPage, searchName, searchUrl, shell, spellingChecker, textHandedOver, trace, translationFetch, wordAddress, wordAligner } from "../platform/env.js";
 import { faultLine } from "../diagnostics.js";
-import { accessibilityGranted, insertText, keyLabels, useDirectSelection } from "../platform/capture.js";
+import { NO_ACCESS, accessibilityAccess, insertText, keyLabels, useDirectSelection } from "../platform/capture.js";
 import { hotkeyLabel, menuAccelerator } from "../hotkey.js";
 import { countFault, countRead, countSeen } from "../platform/stats.js";
-import { applyPresence, applyScheme, applyTray, fitReadingWindow, showDueCount, hideWindow, onAppearAsked, onFreshAsked, onHandOverAsked, takenOver, unveilWindow, onSettingsChanged, onWindowShown, openCard, openLearn, openSettings, showNote, updateCard, showWindow } from "../platform/windows.js";
+import { applyIconLook, applyPresence, applyScheme, applyTray, fitReadingWindow, showDueCount, hideWindow, onAppearAsked, onFreshAsked, onHandOverAsked, takenOver, unveilWindow, onSettingsChanged, onWindowShown, openCard, openLearn, openSettings, showNote, updateCard, showWindow } from "../platform/windows.js";
 import { lightUp, onCapture, onCardCapture, registerShortcuts } from "../platform/shortcut.js";
-import { beginningOf, selectionSpan, sentenceAfter } from "../sentence.js";
+import { HANDED_MOST, beginningOf, selectionSpan, sentenceAfter } from "../sentence.js";
 import { rightToLeft, screenText } from "../screen-text.js";
 import { copyRecognized, frameImage, onImageDropped, onScreen, readPicture, readScreen } from "../platform/screen.js";
 import { searchLink } from "../platform/search.js";
+import { sheetPuller } from "../platform/sheet-height.js";
 import { createSpeech } from "../platform/speech.js";
+import { sheetVoice } from "../platform/sheet-speech.js";
 import { loadSettings, saveSettings } from "../platform/store.js";
 import { createMemoryStore } from "../platform/memory.js";
-import { HIDDEN, emptyMemory, entryWith, formsIn, hasCard, headwordOf, headwordsOf, cardNoun, keptAsCard, knownEntry, nounAsMet, withFirstMeaning, withHiding, withWordRenamed, wordId } from "../memory.js";
+import { HIDDEN, emptyMemory, entryWith, formsIn, hasCard, headwordOf, headwordsOf, cardNoun, keptAsCard, knownEntry, isOwnWord, nounAsMet, sensesOf, withFirstMeaning, withHiding, withWordRenamed, wordId } from "../memory.js";
 import { baseFinder } from "./card-improver.js";
 import { loadApiKey } from "../platform/keychain.js";
 import { faultForCapture, faultOf } from "../faults.js";
@@ -45,19 +47,23 @@ import { MARKED, faultPlace, renderHeading, renderReading } from "./reading-view
 import { readingHelp } from "./reading-help.js";
 import { helpMark } from "./help-mark.js";
 import { readRecognized } from "../platform/translation.js";
-import { barEdges, closeRowMenu, drawnWhenNotWriting, element, labelsInside, nameButton, quietContextMenu, watchBarEdges, watchButtonRows, watchFootBars } from "./elements.js";
+import { barEdges, closeRowMenu, drawnWhenNotWriting, element, labelsInside, letMenusGrow, nameButton, placeRowMenu, quietContextMenu, rowButton, watchBarEdges, watchButtonRows, watchFootBars } from "./elements.js";
 import { watchGlance } from "./glance-view.js";
 import { glossOf } from "../glance.js";
 import { casedLike } from "../parse/alternatives.js";
 import { deviceBaseForm, deviceHeadword, verbInTranslation, verbMeaning } from "../base-form.js";
 import { citationForm, isSupported, languageLabel } from "../languages/index.js";
-import { dueByLanguage } from "../review.js";
+import { answerableInReading, dueByLanguage, inLearning, queueOf, readingAnswerToday, whereInReviews, whyNotInReading, withReadingAnswer } from "../review.js";
+import { whereText } from "./standing.js";
+import { askedGapDue, entryGap, gapLanguage, heldPanels, noGapsShown, readingGap, restingWords, withGapShown, withReading } from "../gap.js";
+import { createSchedule } from "../schedule.js";
 import { iconPaths } from "./icons.js";
 import { roomForExample, withExamples } from "../examples.js";
+import { watchPaste } from "./paste-watch.js";
 import { nameAreas, phoneAreas, settleAreas, showArea } from "./phone-areas.js";
 import { stickyHeading } from "./sticky-heading.js";
 import { cardLanguages, learnRules, learnedLanguages, levelFor, modelConsentFor, neededPairs, offersCard, phoneSettings, usesPermission } from "../settings.js";
-import { carriedState, dropOldest, handOver, keptReading, lastPlace, orphanedLater, readingKey, takeOver } from "../history.js";
+import { carriedState, dropOldest, handOver, keptReading, lastPlace, orphanedLater, readingKey, readingsOf, settled as settledReading, takeOver } from "../history.js";
 
 /* What a phone acts on of the settings (settings.js). */
 const forSystem = (read) => (onPhone() ? phoneSettings(read) : read);
@@ -129,18 +135,22 @@ const freshButton = root.querySelector("#fresh");
 /* A new card, on a phone alone: joined to the vocabulary, it needs no card
    in its symbol — the plus says it (author 2026-11-24, back in the bar
    since 2026-12-06). */
-const cardButton = onPhone() ? element("button", "icon") : null;
+const cardButton = onPhone() && !inSheet() ? element("button", "icon") : null;
 /* On a phone the areas' bar along the bottom (phone-areas.js), a plus
    joined to the translation and one to the vocabulary. The chevrons stay
-   in the first line. */
-if (onPhone()) {
+   in the first line. In the translation sheet there are no areas: it shows
+   the one text it was opened for. */
+if (onPhone() && !inSheet()) {
   cardButton.type = "button";
   cardButton.innerHTML = `${FRESH}<span class="pill-label"></span>`;
   document.body.append(phoneAreas({
     text,
     actions: { translation: freshButton, vocabulary: cardButton },
     open: {
-      translation: (again) => again && toAreaStart("translation"),
+      translation: (again) => {
+        pasteWatch.refresh();
+        return again && toAreaStart("translation");
+      },
       vocabulary: async (again) => {
         if (again) await toAreaStart("vocabulary");
         else await openVocabularyArea(null);
@@ -212,7 +222,14 @@ const glance = watchGlance({
   signs: () => settings.glance !== false,
 });
 
-const say = (message) => { statusLine.textContent = message || ""; fitSoon(); };
+/* While the language is still being found, the translation sheet holds its
+   buttons back and says so only after a moment (style.css): most texts are
+   known at once, and a flash of both read as flicker. */
+const say = (message) => {
+  statusLine.textContent = message || "";
+  document.documentElement.toggleAttribute("data-detecting", !!message && message === text.detecting);
+  fitSoon();
+};
 
 /* The pending fit of the window to its page, and what watches the page for
    it — see pageHeight. */
@@ -248,18 +265,24 @@ let source = 0;
    (`granted`). Off, the shortcut reads
    what the reader copied, the menu bar's entry says so, and a translation
    has no Insert: that button is the permission's other half, and Copy stands
-   beside it anyway. Asked again whenever the window comes forward — the
-   reader turns the switch in System Settings, which takes the window away,
-   and comes back — rather than on a timer. */
+   beside it anyway. Insert also needs the whole Mac allowed (`insertable`):
+   with only some programs chosen (macOS 27.3) the selection is read there,
+   but no key reaches any program. Asked again whenever the window comes
+   forward — the reader turns the switch in System Settings, which takes the
+   window away, and comes back — rather than on a timer. */
 let granted = false;
 let trusted = false;
+let insertable = false;
 
 async function checkPermission() {
-  const there = insideApp() && await accessibilityGranted();
+  const access = hasShell() ? await accessibilityAccess() : NO_ACCESS;
+  const there = access.state !== "none";
   const now = there && usesPermission(settings);
-  if (now === granted && there === trusted) return;
+  const inserts = now && access.state === "all";
+  if (now === granted && there === trusted && inserts === insertable) return;
   trusted = there;
   granted = now;
+  insertable = inserts;
   tools = makeTools();
   applyMenu();
   draw();
@@ -307,6 +330,8 @@ let place = 0;
    this one's place to read again while the reading is still being worked
    out (handOver). */
 let lastSelection = null;
+/* The text of an address as cut to HANDED_MOST, while it is the one read. */
+let handedCut = null;
 /* What was written on a blank sheet and not read yet, kept when the reader
    steps back from it (goTo) and given back by the step forward. A reading
    that starts, or the plus's blank sheet, lets it go. */
@@ -343,12 +368,21 @@ async function goTo(index) {
   editing = false;
   /* Rebuilt because the way back into another program hangs on which program
      this reading came out of, and that is different for every entry. */
+  await modelForKept();
   tools = await makeTools();
   draw();
   toTop();
   /* A kept reading carries its own reason, and it is as true now as it was
      then: this is the only place it stands. */
   sayFor(current);
+}
+
+/* A kept reading shown, perhaps the first thing a page shows (one handed
+   over by the translation sheet or by the window before): a word picked in
+   it is asked about with the model configured now, as after a change of
+   the settings — no reading of this page's own may have set one. */
+async function modelForKept() {
+  currentLlm = (await backends()).llm;
 }
 
 /* The blank sheet stepped back from, with what was written on it. */
@@ -495,6 +529,10 @@ async function applyShortcut() {
   if (failed) say(text.hotkeyFailed(failed));
 }
 
+/* The answer a press asked for, while it is being written. */
+const choosing = new Map();
+let readingSchedule = null;
+
 /* The first of these words, in this language, whose entry has a card —
    for the card button's look and its press alike. `noun` whether they are
    known to be a noun or none (nounAsMet). */
@@ -520,7 +558,7 @@ function makeTools() {
        the shell brings that program in front. The window goes away first
        unless it is pinned, and comes back if the writing failed, or the
        reason for it would be announced to an empty screen. */
-    insert: granted
+    insert: insertable
       ? async (value) => {
           const pinned = settings.pinned;
           if (!pinned) await hideWindow();
@@ -534,6 +572,8 @@ function makeTools() {
           }
         }
       : null,
+    /* The translation sheet offers inserting in copying's place. */
+    insertOnly: inSheet(),
     search: async (term) => openUrl(searchLink(await searchUrl(settings.search), term)),
     /* Which service that is, for the button's hover. */
     searchName: () => searchEngine,
@@ -544,22 +584,23 @@ function makeTools() {
     /* Opens the card in a window of its own and files nothing. What happens
        to it afterwards is that window's business — copied out field by field,
        copied as one line, or handed to Anki where the reader set that up. */
-    card: async (card, { language = card.termLanguage, words = [], kind = "" } = {}) => {
+    card: async (card, { language = card.termLanguage, words = [], kind = "", fresh = false } = {}) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       /* A word whose card is in the reader's vocabulary is shown there,
          where a card is corrected; this window only makes cards. Every
          word on the list has one, a hidden one too (author 2026-11-23).
          Looked for as the button looked (`words`, in `language`), and by
-         the card's own term. */
+         the card's own term. `fresh`: a card of its own all the same, for a
+         word the reader says was found under another one's. */
       const bases = [card.base].filter(Boolean);
       const noun = cardNoun(card, { language, kind });
-      const carded = cardedEntry(language, words, [], nounAsMet(language, words, kind))
+      const carded = fresh ? null : cardedEntry(language, words, [], nounAsMet(language, words, kind))
         || cardedEntry(card.termLanguage, [card.seen, card.term], bases, noun);
       if (carded) {
         await showLearn(wordId(carded.language, carded.word));
         return;
       }
-      const kept = entryWith(memory, card.termLanguage, [card.seen, card.term].filter(Boolean), bases, { noun });
+      const kept = fresh ? null : entryWith(memory, card.termLanguage, [card.seen, card.term].filter(Boolean), bases, { noun });
       await showCard(windowTitle(text.cardCreate), { ...card, stored: kept ? wordId(kept.language, kept.word) : "", id });
     },
     /* Which languages are worth a card is the reader's answer, by place in
@@ -603,6 +644,80 @@ function makeTools() {
       /* Whether one of these words has a card in the vocabulary; `kind` the
          class the reading named them. */
       carded: (language, words, kind = "") => !!cardedEntry(language, words, [], nounAsMet(language, words, kind)),
+      /* What the vocabulary button of a word with a card opens (author
+         2026-12-14): the card's word and first meaning with how many more,
+         where it stands in the reviews, and the reviews' three answers where
+         it can be answered from this place in the reading (`quiz`, which
+         answers the place offers: reading-view.js, askFrom; `answers`: the
+         question they answer, today's
+         answer from a reading, `fixed` once the card was answered elsewhere
+         since);
+         `other` where the word in the text is not the card's own, which may
+         be another word filed under it. */
+      menu: (language, words, kind = "", { way = "recognize", quiz = "read" } = {}) => {
+        const entry = cardedEntry(language, words, [], nounAsMet(language, words, kind));
+        if (!entry) return null;
+        const reader = settings.languages[0];
+        const rules = learnRules(settings, entry.language);
+        const senses = sensesOf(entry, reader);
+        const [from, to] = way === "produce" ? [reader, entry.language] : [entry.language, reader];
+        const otherOnly = text.directionOnly(languageLabel(to, reader), languageLabel(from, reader));
+        const learning = inLearning(entry);
+        const given = readingAnswerToday(entry, way);
+        /* Not when it is asked next (author 2026-12-15): only why there are
+           no answers here — the other way alone learned or begun, said as
+           the word page's switch says it — or that it is not learned; and
+           where a word still waits in the queue of new words, its place
+           there, as its page says it. */
+        const other = quiz !== "none" && ["wayOff", "afterOther"].includes(whyNotInReading(entry, rules, way));
+        const queued = learning && ["place", "first"].includes(whereInReviews(memory, entry, { rules })?.kind)
+          ? whereText(memory, entry, { text, reader, rules }) : "";
+        let reason = "";
+        if (!learning) reason = text.wordNotLearning;
+        else if (other) reason = otherOnly;
+        const status = [reason, queued].filter(Boolean).join("\n");
+        const asks = {
+          read: () => text.readingAsk,
+          gap: () => "",
+          forgot: () => (way === "produce" ? text.readingAskForgotWord(languageLabel(entry.language, reader)) : text.readingAskForgotMeaning),
+        };
+        const ask = (asks[quiz] || asks.forgot)();
+        return {
+          word: entry.word, language: entry.language, meanings: senses,
+          status,
+          answers: quiz !== "none" && answerableInReading(entry, rules, way) ? { ask, fixed: !!given && !given.last,
+                                                              grade: choosing.get(`${wordId(entry.language, entry.word)}:${way}`) ?? given?.grade ?? 0 } : null,
+          other: !isOwnWord(entry, words),
+        };
+      },
+      /* An answer from the reading, as in the reviews (withReadingAnswer):
+         one a day, another replacing it, the same one taking it back. */
+      answer: async (language, words, kind, grade, way = "recognize") => {
+        const entry = cardedEntry(language, words, [], nounAsMet(language, words, kind));
+        if (!entry) return;
+        const word = wordId(entry.language, entry.word);
+        const id = `${word}:${way}`;
+        /* Marked as chosen at once: a reading drawn before the answer is
+           written shows it so too. */
+        choosing.set(id, readingAnswerToday(entry, way)?.grade === grade ? 0 : grade);
+        let wrote = false;
+        try {
+          const schedule = await (readingSchedule ??= createSchedule());
+          await memoryStore.change((list) => {
+            const next = withReadingAnswer(list, { word, way, grade, rules: learnRules(settings, entry.language), schedule });
+            wrote = next !== list;
+            return next;
+          });
+        } catch (error) {
+          wrote = false;
+          noteJournal(`reading answer not written: ${error?.message ?? error}`);
+        } finally {
+          choosing.delete(id);
+          /* Where nothing was written, no change redraws the reading: the
+             menu is drawn anew from what stands, not from the press. */
+          if (!wrote && current) drawForMemory();
+        }
+      },
     },
     speak: speech.speak,
     canSpeak: speech.canSpeak,
@@ -611,7 +726,7 @@ function makeTools() {
        "library" or "files"). */
     picture: onPhone() ? recognisePicture : null,
     paste: onPhone() ? pasteClipboard : null,
-    copied: () => copiedHeld,
+    copied: () => pasteWatch?.held() ?? true,
     /* On a computer a picture dropped on the window is read (onImageDropped). */
   };
 }
@@ -701,6 +816,8 @@ if (onPhone()) {
       remindNow();
       return;
     }
+    /* A day may have turned while the app was away, its timers stopped. */
+    if (memoryKnown) showDue();
     openIfReminded();
     setTimeout(openIfReminded, 1000);
   });
@@ -725,8 +842,10 @@ memoryStore.load().then(memoryRead, () => {});
 memoryStore.onChanged(memoryRead);
 
 /* One for the window's life. Its voices can arrive after the first drawing,
-   and a reading on screen then gets its loudspeakers. */
-const speech = createSpeech(globalThis.speechSynthesis, globalThis.SpeechSynthesisUtterance, () => {
+   and a reading on screen then gets its loudspeakers. In the translation
+   sheet the sheet itself speaks (sheet-speech.js). */
+const voice = inSheet() ? sheetVoice(shell) : { synth: globalThis.speechSynthesis, Utterance: globalThis.SpeechSynthesisUtterance };
+const speech = createSpeech(voice.synth, voice.Utterance, () => {
   if (current) draw();
 }, soundFor);
 
@@ -742,9 +861,9 @@ function learnSearchEngine() {
 }
 learnSearchEngine();
 
-/* Whether something was copied on a phone, asked of the system (see
-   refreshPaste below); until it has answered, as if something were. */
-let copiedHeld = true;
+/* Whether something was copied, for the button under a new translation's
+   field on a phone. */
+const pasteWatch = onPhone() ? watchPaste(pasteHeld) : null;
 
 let tools = { reader: settings.languages[0], copy: copyText, open: openUrl,
               search: async (term) => openUrl(searchLink(await searchUrl(settings.search), term)),
@@ -752,7 +871,7 @@ let tools = { reader: settings.languages[0], copy: copyText, open: openUrl,
               translations: () => openSettingsWindow("translation"),
               card: null, cardFor: () => false, insert: null,
               speak: speech.speak, canSpeak: speech.canSpeak, picture: onPhone() ? recognisePicture : null,
-              paste: onPhone() ? pasteClipboard : null, copied: () => copiedHeld };
+              paste: onPhone() ? pasteClipboard : null, copied: () => pasteWatch?.held() ?? true };
 
 /* What the line under the sheet says while a reading is on screen: the one
    reason nothing came of it, or what the run is doing, or nothing at all.
@@ -843,7 +962,7 @@ if (onPhone()) {
       document.documentElement.classList.toggle("keyboard", up);
       document.documentElement.style.setProperty("--keyboard", `${up ? keyboard : 0}px`);
       edge();
-      if (up) requestAnimationFrame(intoSight);
+      if (up || inSheet()) toSight();
     };
     /* The page as a whole is held still (Translation.swift), so the field
        written in is brought into sight in the part that scrolls round it —
@@ -857,10 +976,18 @@ if (onPhone()) {
       const room = field.closest(".card-window")?.clientHeight || 0;
       (pair && pair.getBoundingClientRect().height < room * 0.6 ? pair : field).scrollIntoView({ block: "nearest" });
     };
+    /* The translation sheet is made shorter by the keyboard instead of
+       covered, on the phone only once the keyboard has come in: the field
+       is brought into sight then too. */
+    const toSight = () => {
+      requestAnimationFrame(intoSight);
+      if (inSheet()) setTimeout(intoSight, 450);
+    };
     document.addEventListener("focusin", () => {
-      if (document.documentElement.classList.contains("keyboard")) requestAnimationFrame(intoSight);
+      if (document.documentElement.classList.contains("keyboard") || inSheet()) toSight();
     });
     seen.addEventListener("resize", covered);
+    if (inSheet()) window.addEventListener("resize", toSight);
     /* What is left to push is the page as a whole, by a finger that drags
        where nothing scrolls. That drag is not taken up; pulling the page
        back afterwards would fight the system frame by frame. A field being
@@ -900,6 +1027,31 @@ function draw() {
   watchHeight();
   glance.refresh();
   stuckHeading.refresh();
+  pasteWatch?.refresh();
+  if (inSheet()) drawSheet();
+}
+
+/* What the translation sheet's half height cuts by (style.css): a word
+   looked up keeps its entry's term in sight, and an original longer than
+   two lines is cut to one, so that the translations, as long as it, show
+   beneath it. Its lines are estimated from its length — a character half
+   as wide as the text is tall — not measured. */
+let sheetKept = null;
+function drawSheet() {
+  document.documentElement.toggleAttribute("data-sheet-waiting", !current && !draft);
+  /* A reading once settled is kept where the app takes it (takeFromSheet):
+     loaded anew, the sheet shows it rather than asking for it again. */
+  const shown = history[place];
+  if (shown && shown !== sheetKept && settledReading(shown)) {
+    sheetKept = shown;
+    shell("write_state", { name: "handed", contents: handOver(history, place) }).catch(() => {});
+  }
+  const sheet = root.querySelector("#sheet");
+  sheet.toggleAttribute("data-short", !!current?.short);
+  const box = sheet.querySelector(":scope > .pane:first-child .box");
+  const size = box ? parseFloat(getComputedStyle(box).fontSize) : 0;
+  const perLine = size ? box.clientWidth / (size / 2) : Infinity;
+  sheet.toggleAttribute("data-long", (draft || "").length > 2 * perLine);
 }
 
 /* The window is as tall as what it holds, the way Spotlight is: a blank
@@ -924,8 +1076,22 @@ function pageHeight() {
   const height = root.querySelector(".topline").offsetHeight + (bottom - top) + padding + statusLine.offsetHeight;
   /* The question mark's card where it is shown, with a little room under it. */
   const help = helpShown() ? helpCard.getBoundingClientRect().bottom - root.getBoundingClientRect().top + 10 : 0;
-  return Math.ceil(Math.max(height, help));
+  /* A word's menu hung under it, the same (elements.js, letMenusGrow). */
+  const menu = document.querySelector(".row-menu");
+  const held = menu ? menu.getBoundingClientRect().bottom - root.getBoundingClientRect().top + 12 : 0;
+  return Math.ceil(Math.max(height, help, held));
 }
+
+/* The window grows to hold a menu hung under a word, and is fitted again
+   once it closes; the menu is placed again once the window has its size. */
+letMenusGrow({
+  grows: (anchor) => !onPhone() && !!settings?.fitWindow && sheet.contains(anchor),
+  changed: () => {
+    /* At once, not after the press ends: the window's answer, and its
+       animation, before the menu is placed again. */
+    fitNow().then((resized) => setTimeout(placeRowMenu, resized ? 240 : 0));
+  },
+});
 
 const arriving = () =>
   !!current && (current.busy || current.markedStatus === "working" || current.markedStatus === "linking");
@@ -977,7 +1143,50 @@ function watchHeight() {
   fitSoon();
 }
 
+/* A word left out of a reading's translation, or a line of a dictionary
+   entry (gap.js), where turned on: which panels wait for it — a
+   translation beside the reader's own language, or their own beside a
+   text in a language learned, with a word to leave out; a panel asked for
+   only now and then — and the word, once the panels stand. A word left
+   out rests for the day. */
+let gapsShown = noGapsShown();
+const readingGaps = {
+  held(state) {
+    if (!settings.learn.gaps) return [];
+    return heldPanels(state, memory, settings.languages[0], { asking: gapAsked, mayAsk: askedGapDue(gapsShown) });
+  },
+  of(state, { panel, pairs, tagged } = {}) {
+    const reader = settings.languages[0];
+    const language = gapLanguage(state, reader, panel);
+    if (!memory || !language) return null;
+    const asked = { reader, panel, ...gapAsked(language) };
+    return state.short ? entryGap(state, memory, asked) : readingGap(state, memory, { ...asked, pairs, tagged });
+  },
+  shown(gap) {
+    gapsShown = withGapShown(gapsShown, gap);
+  },
+};
+
+/* What gap.js asks of a language: its learning rules, its reviews' queue
+   and the words resting today. */
+function gapAsked(language) {
+  return { ...gapRules(language), resting: restingWords(gapsShown, language) };
+}
+
+/* A language's learning rules and its reviews' queue, as gap.js asks for
+   them. */
+function gapRules(language) {
+  const rules = learnRules(settings, language);
+  return { rules, queue: queueOf(memory, language, { rules }) };
+}
+
+/* The reading a word's menu was opened over: another one drawn, the menu
+   goes with the old (author 2026-12-15). */
+let menuReading = null;
+
 function drawReading() {
+  if (current !== menuReading) closeRowMenu();
+  menuReading = current;
   return renderReading(sheet, current, {
     settings,
     tools,
@@ -987,7 +1196,9 @@ function drawReading() {
       /* A text that has been changed here is no longer the one standing over
          there, so that program is no longer where it belongs. */
       onDraft: (value) => { draft = value; source = 0; },
-      onEdit: startEditing,
+      /* The translation sheet reads the text it was opened for, as it
+         stands over there: it is not changed here. */
+      onEdit: inSheet() ? null : startEditing,
       onTranslate: translate,
       onLeave: leaveUnchanged,
     },
@@ -1092,7 +1303,7 @@ async function backends() {
   const translation = await deviceBackend();
   const llm = settings.endpoint
     ? createLlmBackend(
-        { endpoint: settings.endpoint, apiKey, model: settings.model },
+        { endpoint: settings.endpoint, apiKey, model: settings.model, thinking: settings.thinking },
         await modelFetch(),
       )
     : null;
@@ -1102,7 +1313,8 @@ async function backends() {
 async function translate() {
   untouched = null;
   /* Past the most one reading takes only the beginning is read, and said. */
-  const { text: body, cut } = beginningOf(draft.trim());
+  const { text: body, cut: past } = beginningOf(draft.trim());
+  const cut = past || body === handedCut;
   /* Nothing to read. The field is where that gets fixed, so the window goes
      into the state that has one — it may not be in it: the shortcut can
      arrive with a text that is nothing but spaces, and answering that with a
@@ -1117,7 +1329,6 @@ async function translate() {
     focusDraft();
     return;
   }
-
   /* On a phone, before a text could first go to the AI model at this
      address, the reader is asked whether it may (phone-sheets.js). */
   if (onPhone()) {
@@ -1144,6 +1355,7 @@ async function translate() {
      `onDraft` had given up on it at the first keystroke. */
   const kept = keptReading(history, body, settings, lookedUp?.text || "", panelChoice);
   if (kept) {
+    await modelForKept();
     const moved = history.indexOf(kept) !== place;
     place = history.indexOf(kept);
     draft = body;
@@ -1231,7 +1443,8 @@ async function stepSentence(delta) {
   if (!span) return;
   const from = showing();
   here.at += delta;
-  lightUp(span.start, span.end);
+  /* A text from an address stands nowhere on the screen. */
+  if (lastSelection?.route !== "address") lightUp(span.start, span.end);
   /* The language the reader said the text is in goes on with it. */
   if (chosen.has(from.draft) && !chosen.has(span.text)) rememberChoice(span.text, chosen.get(from.draft));
   const kept = here.entries[here.at];
@@ -1323,12 +1536,38 @@ async function chooseTarget(index, code) {
   await read(entry);
 }
 
-/* The reading on screen made again, as it was asked (author 2026-11-30):
-   on the button under a panel nothing came to. */
+/* The reading on screen tried again, on the button beside the reason
+   nothing came (author 2026-11-30; 2026-12-21: wherever the reason stands,
+   and the reason stays until it is pressed — nothing is asked again by
+   itself). Only what was lost is asked once more, in place: the panels that
+   came to nothing or that Apple wrote in the model's stead, failed terms and
+   verbs, and a picked word answered without the model; what did come stays,
+   the picked word included, which the run carries over from the state it
+   starts from. Without a language named there is nothing to keep but the
+   text, and the reading is made anew. */
 async function readAgain() {
   const old = showing();
-  if (!old || editing || old.state?.busy) return;
-  await readAnew(old);
+  const state = old?.state;
+  if (!old || editing || state?.busy) return;
+  if (!state?.source?.code) return readAnew(old);
+  const failed = (value) => Boolean(value) && typeof value === "object";
+  const lost = state.panels.some((panel) => panel.fault || panel.status === "no-answer")
+    || failed(state.status?.words) || failed(state.status?.verbs);
+  const selection = state.selection;
+  const pickAgain = Boolean(currentLlm && selection?.term && state.marked?.bare);
+  if (!lost) {
+    state.fault = null;
+    sayFor(state);
+    if (pickAgain) await pick(selection);
+    else draw();
+    return;
+  }
+  const entry = { draft: old.draft, source: old.source, state, key: keyNow(), sentence: old.sentence, cut: old.cut,
+                  kept: state, folded: state.folded };
+  swapEntry(old, entry);
+  const run = read(entry);
+  if (pickAgain) pick(selection);
+  await run;
 }
 
 /* The reading on screen made again in its own place, from its text alone. */
@@ -1387,6 +1626,7 @@ async function read(entry) {
 
   reading = true;
   countRead(settings);
+  gapsShown = withReading(gapsShown);
   try {
     await runText(entry.draft, {
       settings,
@@ -1400,6 +1640,7 @@ async function read(entry) {
       choice: panelChoice,
       kept: entry.kept || null,
       known: (language) => formsIn(memory, language, HIDDEN, settings.learn.autoHide, learnRules(settings, language).direction),
+      gap: readingGaps,
       later: {
         folded: (key) => (entry.state?.folded ?? entry.folded ?? folds).has(key),
         unfolded: (key) => gateOf(entry, key).promise,
@@ -1842,13 +2083,18 @@ const pickedText = (choice, panel, reading) =>
    question is asked once, when it is released. */
 async function pick(choice) {
   if (!current || !current.panels.length) return;
+  /* A word tapped in the translation sheet pulls it up to its full height,
+     where its entry has room. */
+  if (inSheet() && !choice.dragging) expandSheet();
   const panel = current.panels[choice.panel];
   /* In short mode a translation panel holds lines rather than a text, and a
      word picked there is picked out of its line. */
   const from = pickedText(choice, panel, current);
   if (!from) return;
 
-  const term = from.slice(choice.start, choice.end).trim();
+  /* Without the soft hyphen or word joiner a model may have written into
+     the word: asked about and put on a card as it reads. */
+  const term = from.slice(choice.start, choice.end).replace(/[\u00AD\u2060\uFEFF]/g, "").trim();
   /* Something new picked is something to read: its area opens again. */
   current.folded?.delete(MARKED);
   if (choice.dragging) {
@@ -2066,10 +2312,14 @@ forwardButton.addEventListener("click", () => goTo(place + 1));
    (holdable); either way into the translation's area, which the plus
    belongs to. */
 const toReading = () => (onPhone() ? showArea("translation") : null);
+const freshOnPhone = async () => {
+  if (onPhone()) await (await import("./phone-sheets.js")).leaveWelcome();
+  toReading();
+};
 /* A blank sheet to write in, which is what the shortcut pressed with nothing
    selected gives — reachable without the shortcut, because the window is
    often already in front. What stood there before is one chevron away. */
-holdable(freshButton, () => { toReading(); startFresh(); say(""); }, () => { toReading(); pasteClipboard(); });
+holdable(freshButton, async () => { await freshOnPhone(); startFresh(); say(""); }, async () => { await freshOnPhone(); pasteClipboard(); });
 /* A press is a blank card, looked at before it is written: the keyboard
    comes when a field is touched (author 2026-11-18); a finger held on the
    button is a card out of what was copied (the card's own sheet has a
@@ -2143,18 +2393,7 @@ async function recognisePicture(source) {
   recognized = { text: read, by: found.by };
   readAtOnce(read);
 }
-/* On a phone the clipboard's button is greyed while nothing was copied: asked of the
-   system without reading what was copied, which iOS would answer with its
-   question whether the app may. Asked again whenever the app is in front,
-   and every moment while it is — another app copies while this one waits. */
 if (onPhone()) {
-  const refreshPaste = async () => {
-    copiedHeld = Boolean(await pasteHeld().catch(() => "text"));
-    for (const node of document.querySelectorAll('[data-source="clipboard"]')) node.disabled = !copiedHeld;
-  };
-  refreshPaste();
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshPaste(); });
-  setInterval(() => { if (!document.hidden) refreshPaste(); }, 1500);
   /* The edges of the screen the page does not reach — under the clock, over
      the home bar — in the page's own ground, light or dark. */
   paintGround();
@@ -2172,6 +2411,15 @@ let cameFromOutside = false;
    was, leaves the app as it was, or gives a blank card. */
 if (onPhone()) {
   onOpenedWith(async (address) => {
+    /* A word or a settings page the translation sheet sent the reader to. */
+    const sentTo = !inSheet() && placeHandedOver(address);
+    if (sentTo) {
+      cameFromOutside = true;
+      await putSheetsAway();
+      if (sentTo.word) return showLearn(sentTo.word);
+      await openSettingsArea(sentTo.settings);
+      return showArea("settings");
+    }
     const handed = textHandedOver(address);
     if (!handed) return;
     cameFromOutside = true;
@@ -2204,12 +2452,52 @@ if (onPhone()) {
     if (!read) return say(text.pictureNothing);
     if (handed.what === "card") return openFreeCard(handed.lines ? read.replace(/\s+/g, " ") : read);
     if (handed.lines) recognized = { text: read, by: "device" };
+    else await takeFromSheet(read);
     readAtOnce(read);
   });
+}
+/* What the translation sheet read of a text, handed over as it opened the
+   app with it: kept here, so the reading is shown rather than asked for a
+   second time. The app takes it once; the sheet itself, whose page the
+   system may end behind another app and load anew, takes it back each
+   time it is opened for that text (drawSheet keeps it). */
+async function takeFromSheet(read) {
+  const handed = await shell("read_state", { name: "handed" }).catch(() => "");
+  if (!handed) return;
+  if (!inSheet()) await shell("write_state", { name: "handed", contents: "" }).catch(() => {});
+  history.push(...readingsOf(handed, read));
+  dropOldest(history, settings);
 }
 /* The same as Escape and as the close button every other window has: the
    window goes away, the app stays. */
 closeButton.addEventListener("click", () => { forgetPointer(); hideWindow(); });
+
+/* The translation sheet pulled up to its full height. The system does it
+   once: pulled down again by hand, the sheet stays where it is at every
+   further call, and the way up is the handle — so the button for it goes
+   (style.css), but only once the sheet has really grown (sheet-height.js). */
+const expandSheet = sheetPuller(shell, window, document.documentElement);
+
+/* The translation sheet's way into the app, with the text it was opened
+   for and what was read of it (takeFromSheet), under the reading and the
+   line under it; beside
+   it, below the full height, the way up to it. */
+if (inSheet()) {
+  const openApp = rowButton(text.openInApp, "reading", async () => {
+    await shell("write_state", { name: "handed", contents: handOver(history, place) }).catch(() => {});
+    shell("sheet_open", { address: globalThis.TRIGLOSA_SHEET.address }).catch(() => {});
+  });
+  /* Below the full height, the way up to it before it, and its own name
+     the shorter one (style.css). */
+  openApp.querySelector(".row-button-label")
+    .replaceChildren(element("span", "full", text.openInApp), element("span", "short", text.openInAppShort));
+  const expand = rowButton(text.sheetExpand, "expand", expandSheet);
+  expand.id = "sheet-expand";
+  const ways = element("div", "button-row");
+  ways.id = "sheet-ways";
+  ways.append(expand, openApp);
+  statusLine.after(ways);
+}
 
 /* The pin says what a click on it will do, and shows what it is. */
 function showPin() {
@@ -2312,6 +2600,7 @@ await onSettingsChanged(async () => {
   applyLanguage();
   applyPresence(settings);
   applyScheme(settings);
+  applyIconLook(settings);
   await applyShortcut();
   /* The day's share, the preset way or the number beside the symbol may
      be what changed. */
@@ -2346,6 +2635,13 @@ async function takeSelection(selection) {
   source = selection.source || 0;
   edited = null;
   draft = selection.text;
+  /* A text from an address is read to HANDED_MOST, and said where cut. */
+  handedCut = null;
+  if (selection.route === "address") {
+    const begun = beginningOf(draft, HANDED_MOST);
+    draft = begun.text;
+    if (begun.cut) handedCut = draft.trim();
+  }
   let stretch = null;
   if (selection.context && wordCount(selection.text) > SHORT_MAX_WORDS) {
     stretch = selectionSpan(selection.context, selection.text);
@@ -2524,6 +2820,9 @@ const failedSaying = (failed) => ({ absent: text.screenAbsent, nothing: text.scr
    learning's area (author 2026-12-03). */
 async function showLearn(asked = "", { over = false } = {}) {
   if (!onPhone()) return openLearn(asked);
+  /* The translation sheet has no vocabulary: the app opens at the word,
+     the sheet left behind (author 2026-12-13). */
+  if (inSheet()) return openUrl(wordAddress(asked));
   const { LIST_ASKED, REVIEW_ASKED } = await import("./learn-page.js");
   if (asked === LIST_ASKED || asked.startsWith(REVIEW_ASKED)) {
     await openLearningArea(asked);
@@ -2581,6 +2880,9 @@ async function openSettingsArea(page) {
 
 async function showCard(title, card, { area = null } = {}) {
   if (!onPhone()) return openCard(title, card);
+  /* In the translation sheet the card wants the full height: pulled up
+     where the system still lets it, else the reader pulls it up. */
+  if (inSheet()) expandSheet();
   /* One window: the card lies over the reading, in the same page. */
   const [{ openCardLayer }, { learnSheetOpen, underCards }] = await Promise.all([import("./card-layer.js"), import("./learn-sheet.js")]);
   underCards();
@@ -2658,7 +2960,7 @@ async function openFreeCard(selected, around = null) {
       : null;
     sentence = lookup?.text || "";
     const found = lookup?.detected?.code ? lookup.detected : await detectLanguage(selected, {
-      languages: settings.languages, reader, translation, llm, identifier, speller,
+      languages: settings.languages, moreLanguages: settings.moreLanguages, reader, translation, llm, identifier, speller,
     });
     /* A language without a pack is named apart from `code`; the card is in
        it all the same. */
@@ -2674,7 +2976,7 @@ async function openFreeCard(selected, around = null) {
     /* Not named: the text goes on the word side, as any foreign word. */
   }
   const card = build(detected);
-  await refreshCard(base ? { ...card, term: citationForm(detected, base) } : card);
+  await refreshCard(base ? { ...card, term: citationForm(detected, base), seen: selected } : card);
 }
 
 await onCardCapture({
@@ -2744,6 +3046,7 @@ checkPermission();
 applyLanguage();
 applyPresence(settings);
 applyScheme(settings);
+applyIconLook(settings);
 draw();
 focusDraft();
 
@@ -2760,7 +3063,7 @@ if (handed !== null) {
   else appear();
 }
 /* On a phone, once, as a sheet over the reading. */
-if (settings.welcome && onPhone()) import("./phone-sheets.js").then((sheets) => sheets.openWelcomeSheet({ first: true }));
+if (settings.welcome && onPhone() && !inSheet()) import("./phone-sheets.js").then((sheets) => sheets.openWelcomeSheet({ first: true }));
 /* The area the reader last had open (author 2026-11-24) — not over what
    came from outside. */
 if (onPhone() && !cameFromOutside) showArea(settings.phoneArea, { remember: false });

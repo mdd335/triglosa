@@ -11,8 +11,8 @@ globalThis.Node = dom.window.Node;
 globalThis.fetch = async () => { throw new TypeError("fetch failed"); };
 
 const { helpPrompt, modelSetup } = await import("../../src/ui/model-setup.js");
-const { MODEL_HELP_URL } = await import("../../src/updates.js");
-const { CLOUD_SERVICES, LOCAL_SERVERS, ONLINE, keyAccount, setupOf } = await import("../../src/setup.js");
+const { README_TEXT_URL } = await import("../../src/updates.js");
+const { ONLINE, keyAccount, setupOf, withEndpoint } = await import("../../src/setup.js");
 const { normalizeSettings } = await import("../../src/settings.js");
 const { labels } = await import("../../src/ui/labels.js");
 
@@ -49,10 +49,22 @@ test("Online's address is OpenRouter's, whatever the file holds", () => {
   assert.strictEqual(put.endpoint, "https://api.mistral.ai/v1", "the reader's own stays theirs");
 });
 
-test("a key belongs to its way", () => {
-  assert.strictEqual(keyAccount({ way: "online" }), "model-online");
+test("whether the model thinks is the way's too, the quick one where nothing known was chosen (author 2026-12-19)", () => {
+  assert.strictEqual(normalizeSettings({}).thinking, "fast");
+  assert.strictEqual(normalizeSettings({ thinking: "always" }).thinking, "fast");
+  const chosen = normalizeSettings({ way: "own", endpoint: "https://api.mistral.ai/v1", model: "x", thinking: "model",
+    ways: { online: { endpoint: ONLINE.endpoint, model: ONLINE.model, thinking: "thorough" } } });
+  assert.strictEqual(chosen.thinking, "model");
+  assert.strictEqual(chosen.ways.own.thinking, "model");
+  assert.strictEqual(chosen.ways.online.thinking, "thorough");
+  assert.deepStrictEqual(normalizeSettings(chosen), chosen, "read again as written");
+});
+
+test("a key belongs to its way, and under any provider to its server", () => {
+  assert.strictEqual(keyAccount({ way: "online", endpoint: ONLINE.endpoint }), "model-online");
+  assert.strictEqual(keyAccount({ way: "own", endpoint: "http://127.0.0.1:1234/v1" }), "model-own:127.0.0.1:1234");
   assert.strictEqual(keyAccount({ way: "own" }), "model-own");
-  assert.strictEqual(keyAccount({ way: "", endpoint: "https://api.mistral.ai/v1" }), "model-own");
+  assert.strictEqual(keyAccount({ way: "", endpoint: "https://api.mistral.ai/v1" }), "model-own:api.mistral.ai");
   assert.strictEqual(keyAccount({ way: "", endpoint: "" }), "model-own");
 });
 
@@ -75,6 +87,45 @@ test("forgetting one way's key leaves the other's, and the key from before goes 
   } finally {
     delete globalThis.localStorage;
   }
+});
+
+test("a key never goes to another server: each keeps its own, and one given before goes to the first that asks", async () => {
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (name) => store.get(name) ?? null,
+    setItem: (name, value) => store.set(name, String(value)),
+    removeItem: (name) => store.delete(name),
+  };
+  try {
+    const { loadApiKey, saveApiKey } = await import("../../src/platform/keychain.js");
+    const groq = { way: "own", endpoint: "https://api.groq.com/openai/v1" };
+    const mistral = { way: "own", endpoint: "https://api.mistral.ai/v1" };
+    await saveApiKey("gsk-before", { way: "own", endpoint: "" });
+    assert.strictEqual(await loadApiKey(groq), "gsk-before", "given before the address, or by an earlier version");
+    assert.strictEqual(await loadApiKey(mistral), "");
+    await saveApiKey("sk-mistral", mistral);
+    await saveApiKey("", groq);
+    assert.strictEqual(await loadApiKey(mistral), "sk-mistral");
+    assert.strictEqual(await loadApiKey(groq), "");
+  } finally {
+    delete globalThis.localStorage;
+  }
+});
+
+test("another server brings its own model and thinking, and going back finds them as they were", () => {
+  const groq = "https://api.groq.com/openai/v1";
+  const gemini = "https://generativelanguage.googleapis.com/v1beta/openai";
+  const set = (settings) => [settings.model, settings.thinking];
+  const first = normalizeSettings({ way: "own", endpoint: groq, model: "gpt-oss", thinking: "model" });
+  const second = normalizeSettings(withEndpoint(first, gemini));
+  assert.deepStrictEqual(set(second), ["", "fast"], "nothing of the last provider's");
+  const back = normalizeSettings(withEndpoint({ ...second, model: "gemini" }, ` ${groq}/ `));
+  assert.strictEqual(back.endpoint, groq, "the spaces and slashes around it left out");
+  assert.deepStrictEqual(set(back), ["gpt-oss", "model"]);
+  assert.deepStrictEqual(set(withEndpoint(back, gemini)), ["gemini", "fast"]);
+  assert.deepStrictEqual(set(withEndpoint(back, "https://api.groq.com/v1")), ["gpt-oss", "model"], "the same server's path corrected");
+  const typed = normalizeSettings({ way: "own", endpoint: "", model: "typed first" });
+  assert.strictEqual(withEndpoint(typed, gemini).model, "typed first");
 });
 
 async function draw(code, stored, { system = "mac", hasKey = false } = {}) {
@@ -111,8 +162,8 @@ for (const code of ["de", "en"]) {
     const steps = [...again.view.querySelectorAll(".setup-steps li")];
     assert.strictEqual(steps.length, 4);
     assert.ok(steps[3].textContent.includes("Zero Data Retention"), "the optional step last among the steps");
-    const recommended = again.view.querySelector(".setup-steps ol + p");
-    assert.strictEqual(recommended?.textContent, text.setupRecommended(ONLINE.title, true), "the model under the steps");
+    assert.ok(steps[1].querySelector("a"), "credit is a link to where it is topped up");
+    assert.strictEqual(again.view.querySelector(".setup-steps ol + p"), null, "the model stands under its field, not under the steps");
     assert.ok(!again.view.querySelector(".setup-steps").contains(again.view.querySelector(".setup-line")),
       "what the way is good and bad at stands outside the fold");
     assert.strictEqual(again.view.querySelector(".setup-steps").tagName, "DETAILS");
@@ -127,23 +178,6 @@ for (const code of ["de", "en"]) {
       [false, false, true], "the chatbot in a paragraph of its own, after the README");
     assert.strictEqual(help.querySelector(".hint").textContent, text.setupKinds, "first the kinds of model and what each is good at");
     assert.strictEqual(help.querySelector("button").textContent, text.setupPromptCopy, "the prompt inside the fold");
-  });
-
-  test(`online offers the free model to try, and the recommended one back from any other (${code})`, async () => {
-    const buttons = (view) => [...view.querySelectorAll(".setup-steps button")].map((button) => button.textContent);
-    let { view, text, changes } = await draw(code, { way: "online", endpoint: ONLINE.endpoint, model: ONLINE.model });
-    assert.ok(view.querySelector(".setup-free").textContent.includes(text.setupOnlineFree(ONLINE.free.title)));
-    assert.deepStrictEqual(buttons(view), [text.setupOnlineFreeTake]);
-    view.querySelector(".setup-free button").click();
-    assert.strictEqual(changes.at(-1).model, ONLINE.free.model);
-    ({ view, text, changes } = await draw(code, changes.at(-1)));
-    assert.deepStrictEqual(buttons(view), [text.setupOnlinePaidTake]);
-    assert.ok(view.querySelector(".setup-steps").textContent.includes(text.setupRecommended(ONLINE.title, false)),
-      "not said to be filled in while another stands there");
-    view.querySelector(".setup-steps button").click();
-    assert.strictEqual(changes.at(-1).model, ONLINE.model);
-    ({ view, text } = await draw(code, { way: "online", endpoint: ONLINE.endpoint, model: "openai/gpt-6-luna" }));
-    assert.deepStrictEqual(buttons(view), [text.setupOnlinePaidTake, text.setupOnlineFreeTake], "a third model typed in: both");
   });
 
   test(`the guide stands open, a key stored or not, until the reader folds it away (${code})`, async () => {
@@ -178,7 +212,7 @@ for (const code of ["de", "en"]) {
     let next = changes.at(-1);
     assert.deepStrictEqual({ way: next.way, endpoint: next.endpoint, model: next.model },
       { way: "own", endpoint: "", model: "" }, "any provider starts from empty fields");
-    assert.deepStrictEqual(next.ways.online, { endpoint: ONLINE.endpoint, model: "openai/gpt-6-luna" });
+    assert.deepStrictEqual(next.ways.online, { endpoint: ONLINE.endpoint, model: "openai/gpt-6-luna", thinking: "fast" });
 
     next = normalizeSettings({ ...next, endpoint: "https://api.mistral.ai/v1", model: "mistral-small" });
     ({ view, changes } = await draw(code, next));
@@ -191,30 +225,28 @@ for (const code of ["de", "en"]) {
 }
 
 /* The prompt a reader sends a chatbot of their own when stuck: copied, never
-   shown, and holding only what is true for every reader of the system. */
+   shown, short, pointing at the README as plain text and holding only what
+   is true for every reader of the system. */
 for (const code of ["de", "en", "es", "fr", "it", "pt", "ru"]) {
   test(`the help prompt names the fields as the window does and nothing that is set (${code})`, async () => {
     const { view, text } = await draw(code, { way: "own", endpoint: "https://secret.example/v1", model: "my-model" });
     const copy = view.querySelector(".setup-prompt button");
     assert.strictEqual(copy.textContent, text.setupPromptCopy);
-    assert.ok(!view.textContent.includes(MODEL_HELP_URL), "not shown");
+    assert.ok(!view.textContent.includes(README_TEXT_URL), "not shown");
     const prompt = await helpPrompt(text);
     for (const name of [text.groupModel, text.setupOnline, text.setupOwn, text.endpoint, text.model, text.apiKey, text.testConnection]) {
       assert.ok(prompt.includes(name), `${code}: ${name}`);
     }
-    assert.ok(prompt.includes(MODEL_HELP_URL) && prompt.includes("macOS"));
-    assert.ok(prompt.includes("Gemma 4 E4B") && prompt.includes("16"), "what a local model needs, for the chatbot to judge the computer");
+    assert.ok(prompt.includes(README_TEXT_URL) && prompt.includes("macOS"));
+    assert.ok(prompt.length < 1100, `${code}: short (${prompt.length})`);
     assert.ok(prompt.includes("Triglosa") && !/Triglosa {2}/.test(prompt), "no version outside the app, and no gap for it");
-    for (const { endpoint } of [...CLOUD_SERVICES, ...LOCAL_SERVERS]) assert.ok(prompt.includes(endpoint), "every address a button fills in");
     assert.ok(!prompt.includes("secret.example") && !prompt.includes("my-model"), "nothing from the settings");
     assert.doesNotMatch(prompt, /\$\{|undefined/);
+    assert.match(prompt, /^[^\n]+\n\n[^\n]+\n\n[^\n]+$/, "three paragraphs");
     globalThis.TRIGLOSA_SYSTEM = "ios";
     try {
       const phone = await helpPrompt(labels(code, "ios"));
-      assert.ok(phone.includes("iOS") && !phone.includes("127.0.0.1"), "a phone runs no server");
-      for (const { endpoint } of CLOUD_SERVICES) assert.ok(phone.includes(endpoint), "the cloud's addresses on a phone too");
-      assert.ok(!phone.includes("Gemma") && !phone.includes("LM Studio"), "nor is cloud against local weighed there");
-      assert.match(phone, /^[^\n]+\n\n[^\n]+\n\n\S/, "no empty paragraph where it would stand");
+      assert.ok(phone.includes("iOS") && phone.length < prompt.length, "a phone runs no local model");
     } finally {
       delete globalThis.TRIGLOSA_SYSTEM;
     }

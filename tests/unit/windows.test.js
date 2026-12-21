@@ -24,7 +24,8 @@ test("the Windows wording names no Mac and no Apple", () => {
     const text = labels(code, "windows");
     for (const key of ["noDevice", "onlyKnownLanguages", "modelIntro", "lockedHow", "lockedHowShort", "apiKeyHints", "endpointHints", "hotkeyLead",
       "hotkeyTakenSystem", "enterKey"]) {
-      assert.doesNotMatch(JSON.stringify(text[key]), /Apple|macOS|⌘|Schlüsselbund|keychain/i, `${code}.${key}`);
+      const value = typeof text[key] === "function" ? text[key]((word) => word) : text[key];
+      assert.doesNotMatch(JSON.stringify(value), /Apple|macOS|⌘|Schlüsselbund|keychain/i, `${code}.${key}`);
     }
     assert.doesNotMatch(text.copyFirst("Ctrl+Alt+T"), /⌘/);
     assert.doesNotMatch(text.pairMissing("A", "B"), /Sprachpaket|language pack/i);

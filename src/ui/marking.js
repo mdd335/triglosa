@@ -13,6 +13,11 @@ import { isFunctionWord } from "../vocabulary.js";
    also the last. */
 export const SHADES = 3;
 
+/* How long a finger lies still on a word before it is held and marks it
+   (selection.js, example-view.js): a little longer than the phone's own,
+   so a finger resting before a scroll marks nothing (author 2026-12-21). */
+export const HOLD = 600;
+
 /* `near` says, entry by entry, whereabouts in the panel the entry stands
    where the word aligner knows: of several occurrences the nearest is taken. */
 export function markGroups(list, prefix, near = []) {

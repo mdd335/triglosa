@@ -411,6 +411,11 @@ test("the window is not pinned and the app sits in the menu bar unless told othe
   assert.strictEqual(normalizeSettings({}).appIcon, "menubar");
   assert.strictEqual(normalizeSettings({ appIcon: "both" }).appIcon, "both");
   assert.strictEqual(normalizeSettings({ appIcon: "taskbar" }).appIcon, "menubar");
+  /* The app icon's look: the dark, cold one the app ships with until
+     another is chosen. */
+  assert.strictEqual(normalizeSettings({}).iconLook, "dark-cool");
+  assert.strictEqual(normalizeSettings({ iconLook: "light-warm" }).iconLook, "light-warm");
+  assert.strictEqual(normalizeSettings({ iconLook: "light" }).iconLook, "dark-cool");
   globalThis.TRIGLOSA_SYSTEM = "windows";
   try {
     assert.strictEqual(normalizeSettings({}).appIcon, "both", "Windows: a taskbar button too");
@@ -507,7 +512,8 @@ test("each learned language has its own rules for its reviews, any whole number 
   const { LEARN_RULES, learnRules } = await import("../../src/settings.js");
   const s = normalizeSettings({ learn: { languages: { es: { newPerDay: 12, reviewsPerDay: 150, direction: "produce" },
     fr: { newPerDay: -3, reviewsPerDay: 2.5, direction: "up" } } } });
-  assert.deepStrictEqual(learnRules(s, "es"), { direction: "produce", newPerDay: 12, reviewsPerDay: 150 });
+  assert.deepStrictEqual(learnRules(s, "es"), { direction: "produce", newPerDay: 12, reviewsPerDay: 150, ownFirst: true });
+  assert.strictEqual(learnRules(normalizeSettings({ learn: { languages: { es: { ownFirst: false } } } }), "es").ownFirst, false);
   assert.deepStrictEqual(learnRules(s, "fr"), LEARN_RULES, "what is no rule falls back");
   assert.deepStrictEqual(learnRules(normalizeSettings({}), "it"), LEARN_RULES);
   assert.deepStrictEqual([LEARN_RULES.newPerDay, LEARN_RULES.reviewsPerDay], [3, 30]);
@@ -554,4 +560,11 @@ test("further learned languages follow the third, are never one of the three, an
   assert.deepStrictEqual(cardLanguages(four).choices.slice(0, 4), ["es", "en", "fr", "it"], "a blank card offers them first");
   assert.deepStrictEqual(ankiTargets(four), ["es", "en", "fr", "it"]);
   assert.strictEqual(levelFor({ ...four, levels: { fr: "A2" } }, "fr"), "A2");
+});
+
+test("at C2 the verb forms are neither asked nor drawn", () => {
+  const s = { languages: ["de", "es", "en"], levels: { es: "C2", en: "C1" }, show: { verbs: "foreign", terms: "foreign" } };
+  assert.strictEqual(showsSection(s, "verbs", "es"), false);
+  assert.strictEqual(showsSection(s, "verbs", "en"), true);
+  assert.strictEqual(showsSection(s, "terms", "es"), true, "the terms still");
 });

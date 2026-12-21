@@ -322,6 +322,14 @@ export async function applyPresence({ pinned, appIcon }) {
   await shell("apply_presence", { pinned, icon: appIcon });
 }
 
+/* The app icon's look (`iconLook`): the iPhone's Home Screen icon, which the
+   app's Swift switches only where it differs. A computer keeps the app's
+   own. */
+export async function applyIconLook({ iconLook }) {
+  if (!insideApp() || !onPhone()) return;
+  await shell("apple_translation", { route: `/icon?look=${iconLook}`, body: "" }).catch(() => {});
+}
+
 /* Light or dark for the whole app, or as the system is (`scheme`, author
    2026-11-19). The system's own parts follow too — menus, pickers, the
    phone's clock — and the pages with them, through prefers-color-scheme:

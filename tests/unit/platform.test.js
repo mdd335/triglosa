@@ -15,6 +15,7 @@ import {
   readProtocol,
   readRecognized,
 } from "../../src/platform/translation.js";
+import { alternativesFor, annotateVerbs, findVerbForms, translateText } from "../../src/ask.js";
 import { neededPairs } from "../../src/settings.js";
 import {
   RETRIES,
@@ -260,6 +261,7 @@ test("both rungs send a field, and neither buys room for thinking", () => {
 
 test("only a refusal that names reasoning is one to answer differently", () => {
   assert.ok(refusesReasoning(400, "Reasoning is mandatory for this endpoint and cannot be disabled."));
+  assert.ok(refusesReasoning(400, "Thinking level MINIMAL is not supported for this model."), "Google's word for it");
   assert.ok(!refusesReasoning(400, "model not found"), "another 400 is a wrong request");
   assert.ok(!refusesReasoning(401, "Reasoning is mandatory"), "a wrong key is not this");
   assert.ok(!refusesReasoning(400, ""), "a refusal that says nothing says nothing");
@@ -409,15 +411,20 @@ test("the connection test asks a named model itself, not the endpoint's list", a
   assert.deepStrictEqual(urls, ["http://x/v1/chat/completions"]);
 });
 
-test("without a model named, the connection test still asks what the endpoint has", async () => {
+test("without a model named, the connection test asks the one a reading would take", async () => {
+  /* The list alone said "answers" of a model nobody had asked; LM Studio's
+     own model for embeddings could be the first in it. */
   const urls = [];
-  const impl = async (url) => {
+  const impl = async (url, init) => {
     urls.push(url);
-    return { ok: true, status: 200, json: async () => ({ data: [{ id: "a-uncensored" }, { id: "a-it" }] }) };
+    if (init.body) assert.strictEqual(JSON.parse(init.body).model, "a-it");
+    return { ok: true, status: 200, json: async () => (init.body
+      ? { choices: [{ message: { content: "OK" } }] }
+      : { data: [{ id: "a-embedding-it" }, { id: "a-uncensored" }, { id: "a-it" }] }) };
   };
   const llm = createLlmBackend({ endpoint: "http://x/v1", model: "" }, impl);
   assert.strictEqual((await llm.test()).chosen, "a-it");
-  assert.deepStrictEqual(urls, ["http://x/v1/models"]);
+  assert.deepStrictEqual(urls, ["http://x/v1/models", "http://x/v1/chat/completions"]);
 });
 
 test("a cloud service of hundreds of models is never asked for its first: a model must be named", async () => {
@@ -479,6 +486,32 @@ test("Anthropic is told in its own field not to think, and nobody else is", asyn
     [["none", true], ["none", false], ["none", false]]);
 });
 
+test("a switch the refusal names is taken instead, and a model that refuses every one is said to think", async () => {
+  /* Claude Sonnet 5.5 passed the connection test and then came back empty:
+     without a switch it thinks unseen. Opus 5.5 has none at all. */
+  const endpoint = "https://api.anthropic.com/v1";
+  const sonnet = picky((sent) => sent.thinking?.type === "disabled");
+  sonnet.refusal = 'To turn thinking off on this model, send "thinking": {"type": "between_tools"} instead of {"type": "disabled"}.';
+  const first = createLlmBackend({ endpoint, model: "m" }, sonnet);
+  assert.strictEqual((await first.test()).thinks, false);
+  await first.chat({ system: "s", user: "u", maxTokens: 100 });
+  assert.deepStrictEqual(sonnet.calls.map((c) => c.thinking.type), ["disabled", "between_tools", "between_tools"]);
+  const opus = picky((sent) => "thinking" in sent);
+  opus.refusal = '"thinking.type.disabled" is not supported for this model. Use "thinking.type.adaptive".';
+  assert.strictEqual((await createLlmBackend({ endpoint, model: "m" }, opus).test()).thinks, true);
+});
+
+test("Google's refusal of both rungs is a model that must think, and credit in a 400 is credit", async () => {
+  const gemini = picky((sent) => "reasoning_effort" in sent);
+  gemini.refusal = "Thinking level MINIMAL is not supported for this model. Please retry with other thinking level.";
+  await assert.rejects(() => createLlmBackend({ endpoint: "http://x/v1", model: "m" }, gemini).test(), (error) => error.fault.kind === "thinking");
+  assert.deepStrictEqual(gemini.calls.map((c) => c.reasoning_effort), ["none", "minimal"]);
+  const broke = picky(() => true);
+  broke.refusal = "Your credit balance is too low to access the Anthropic API.";
+  await assert.rejects(() => createLlmBackend({ endpoint: "http://x/v1", model: "m" }, broke).test(), (error) => error.fault.kind === "credit");
+  assert.strictEqual(broke.calls.length, 1, "nothing else is tried");
+});
+
 test("a question asked with thinking keeps it to itself: nothing it meets is kept for the others", async () => {
   /* The practising story is the one question asked with thinking (author
      2026-11-29); every other goes on without. */
@@ -523,6 +556,89 @@ test("a thinking question that fails in a way only it may cause is asked once wi
   /* A wrong key is said at once: the plain question would meet it too. */
   const locked = async () => ({ ok: false, status: 401, statusText: "Unauthorized", headers: { get: () => "" }, text: async () => "" });
   await assert.rejects(createLlmBackend({ endpoint: "http://x/v1", model: "m" }, locked).chat({ system: "s", user: "u", maxTokens: 100, think: "low" }), (error) => error.fault?.kind === "key");
+});
+
+/* The settings' choice (author 2026-12-19): setup.js, THINKING. */
+test("the questions marked thorough think only where the reader chose it, with room of their own", async () => {
+  const ask = async (thinking, impl) => {
+    const llm = createLlmBackend({ endpoint: "http://x/v1", model: "m", thinking }, impl);
+    await llm.chat({ system: "s", user: "u", maxTokens: 100, thorough: true });
+    await llm.chat({ system: "s", user: "u", maxTokens: 100 });
+    await llm.chat({ system: "s", user: "u", maxTokens: 100, thorough: true });
+    return impl.calls.map((c) => [c.reasoning_effort, c.max_tokens]);
+  };
+  assert.deepStrictEqual(await ask("fast", picky(() => false)), [["none", 100], ["none", 100], ["none", 100]]);
+  assert.deepStrictEqual(await ask("thorough", picky(() => false)), [["low", 16100], ["none", 100], ["low", 16100]]);
+  /* A model that will not think on request is found out once. */
+  const cold = picky((sent) => sent.reasoning_effort === "low");
+  cold.refusal = "Provider returned error";
+  assert.deepStrictEqual(await ask("thorough", cold), [["low", 16100], ["none", 100], ["none", 100], ["none", 100]]);
+});
+
+test("the dictionary entry and both questions of the verb forms are the ones marked thorough", async () => {
+  const asked = [];
+  const llm = { chat: async (question) => { asked.push(question); return ""; } };
+  await alternativesFor(llm, { text: "llave", source: "es", target: "de", reader: "de" });
+  await findVerbForms(llm, { text: "Llegó tarde.", source: "es" });
+  await annotateVerbs(llm, { text: "Llegó tarde.", source: "es", reader: "de", level: "B1", forms: ["Llegó"] });
+  await translateText(llm, { text: "Llegó tarde.", target: "de" }).catch(() => "");
+  assert.deepStrictEqual(asked.map((question) => !!question.thorough), [true, true, true, false]);
+});
+
+test("thinking that took too long once is not waited for again in the same reading", async () => {
+  const calls = [];
+  const slow = async (_url, init) => {
+    const sent = JSON.parse(init.body);
+    calls.push(sent.reasoning_effort);
+    if (sent.reasoning_effort === "low") throw Object.assign(new Error("The operation timed out."), { name: "TimeoutError" });
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "fine" } }] }) };
+  };
+  const llm = createLlmBackend({ endpoint: "http://x/v1", model: "m", thinking: "thorough" }, slow);
+  assert.strictEqual(await llm.chat({ system: "s", user: "u", maxTokens: 100, thorough: true }), "fine");
+  assert.strictEqual(await llm.chat({ system: "s", user: "u", maxTokens: 100, thorough: true }), "fine");
+  assert.deepStrictEqual(calls, ["low", "none", "none"]);
+  /* A story is worth its own try. */
+  await llm.chat({ system: "s", user: "u", maxTokens: 100, think: "low" });
+  assert.deepStrictEqual(calls.slice(3), ["low", "none"]);
+});
+
+test("left to the model, no question says anything about thinking, and each has room for it", async () => {
+  const impl = picky((sent) => "reasoning_effort" in sent || "thinking" in sent);
+  const llm = createLlmBackend({ endpoint: "https://api.anthropic.com/v1", model: "m", thinking: "model" }, impl);
+  const plain = [];
+  await llm.chat({ system: "s", user: "u", maxTokens: 100 });
+  await llm.chat({ system: "s", user: "u", maxTokens: 100, thorough: true });
+  await llm.chat({ system: "s", user: "u", maxTokens: 100, think: "low", onPlain: (why) => plain.push(why) });
+  assert.deepStrictEqual(impl.calls.map((c) => c.max_tokens), [16100, 16100, 16100]);
+  assert.deepStrictEqual(plain, [], "nobody is told it was written without thinking");
+  /* More room than the model has: less, found once. */
+  const small = picky((sent) => sent.max_tokens > 8192);
+  small.refusal = "max_tokens: 16100 > 8192, which is the maximum allowed number of output tokens";
+  const second = createLlmBackend({ endpoint: "http://x/v1", model: "m", thinking: "model" }, small);
+  assert.strictEqual(await second.chat({ system: "s", user: "u", maxTokens: 100 }), "fine");
+  await second.chat({ system: "s", user: "u", maxTokens: 100 });
+  assert.deepStrictEqual(small.calls.map((c) => c.max_tokens), [16100, 4100, 4100]);
+  const never = picky(() => true);
+  never.refusal = small.refusal;
+  await assert.rejects(createLlmBackend({ endpoint: "http://x/v1", model: "m", thinking: "model" }, never).chat({ system: "s", user: "u", maxTokens: 100 }));
+  assert.ok(never.calls.length <= 4, "and an end to the asking");
+});
+
+test("left to the model and still no answer: said as the room used up, without climbing the ladder", async () => {
+  const calls = [];
+  const impl = async (_url, init) => {
+    calls.push(JSON.parse(init.body));
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "", reasoning: "hmm" } }] }) };
+  };
+  await assert.rejects(
+    createLlmBackend({ endpoint: "http://x/v1", model: "m", thinking: "model" }, impl).chat({ system: "s", user: "u", maxTokens: 100 }),
+    (error) => error.fault.kind === "thinking" && error.fault.open === true,
+  );
+  assert.strictEqual(calls.length, 1);
+});
+
+test("thinking whose opening mark the server kept is no part of the answer", () => {
+  assert.strictEqual(readAnswer({ choices: [{ message: { content: "Let me see.\n</think>\nHola." } }] }), "Hola.");
 });
 
 test("a reasoning block never closed, the room run out, is thinking and not an answer", () => {
@@ -1222,6 +1338,83 @@ test("a shortcut is not registered outside the app, and says nothing went wrong"
   stopCard();
 });
 
+/* A text handed over in `triglosa://read?text=…` is held by the shell until
+   the reading window takes it: once as the window starts listening — the
+   app may have been started by the address — and again whenever it is told. */
+test("a text handed over in an address is taken as the window starts and when told", async () => {
+  const held = [{ text: "Hola", source: 0, route: "address", context: null }, null, { text: "Adiós", source: 0, route: "address", context: null }];
+  const told = {};
+  const internals = {
+    transformCallback: (callback) => callback,
+    invoke: async (command, args) => {
+      if (command === "plugin:event|listen") {
+        told[args.event] = args.handler;
+        return 1;
+      }
+      if (command === "take_handed") return held.shift() ?? null;
+      return null;
+    },
+  };
+  globalThis.__TAURI_INTERNALS__ = internals;
+  globalThis.window = { __TAURI_INTERNALS__: internals };
+  globalThis.TRIGLOSA_SYSTEM = "macos";
+  try {
+    const read = [];
+    await onCapture({ onText: (selection) => read.push(selection.text), onFailed() {} });
+    assert.deepStrictEqual(read, ["Hola"], "held from before the page listened");
+    await told.handed({ event: "handed", payload: null });
+    assert.deepStrictEqual(read, ["Hola"], "nothing held, nothing read");
+    await told.handed({ event: "handed", payload: null });
+    assert.deepStrictEqual(read, ["Hola", "Adiós"]);
+  } finally {
+    delete globalThis.__TAURI_INTERNALS__;
+    delete globalThis.window;
+    delete globalThis.TRIGLOSA_SYSTEM;
+  }
+});
+
+/* Word ends a paragraph with a bare carriage return and a line broken by
+   hand with a vertical tab, which the window draws as nothing: the
+   paragraphs of a letter ran together. */
+test("a taken text's line ends are line feeds, and the text around it keeps its places", async () => {
+  const told = {};
+  const internals = {
+    transformCallback: (callback) => callback,
+    invoke: async (command, args) => {
+      if (command === "plugin:event|listen") told[args.event] = args.handler;
+      return null;
+    },
+  };
+  globalThis.__TAURI_INTERNALS__ = internals;
+  globalThis.window = { __TAURI_INTERNALS__: internals };
+  globalThis.TRIGLOSA_SYSTEM = "windows";
+  try {
+    const read = [];
+    const onText = (selection) => read.push(selection);
+    await onCapture({ onText, onFailed() {} });
+    await onCardCapture({ onText, onFailed() {}, onBlank() {} });
+    const around = "Vor.\r2025.\rÀ défaut\vde\r\npaiement.";
+    const payload = { text: "2025.\rÀ défaut\vde\r\npaiement.", source: 7, route: "automation", context: { text: around, at: 5, more: true } };
+    for (const event of ["capture", "capture-card"]) await told[event]({ event, payload });
+    assert.strictEqual(read.length, 2);
+    for (const selection of read) {
+      assert.strictEqual(selection.text, "2025.\nÀ défaut\nde\npaiement.");
+      assert.strictEqual(selection.source, 7);
+      /* A sentence is lit up by its place in this text (lightUp). */
+      assert.strictEqual(selection.context.text, "Vor.\n2025.\nÀ défaut\nde\r\npaiement.");
+      assert.strictEqual(selection.context.text.length, around.length);
+      assert.strictEqual(selection.context.at, 5);
+      assert.strictEqual(selection.context.more, true);
+    }
+    await told.capture({ event: "capture", payload: { text: "Haus", source: 0, route: "copied", context: null } });
+    assert.deepStrictEqual(read[2], { text: "Haus", source: 0, route: "copied", context: null });
+  } finally {
+    delete globalThis.__TAURI_INTERNALS__;
+    delete globalThis.window;
+    delete globalThis.TRIGLOSA_SYSTEM;
+  }
+});
+
 /* AnkiConnect always answers something. An empty reply is a helper that went
    away mid-question, and reading it as JSON would throw where the caller
    expects a state it can report. */
@@ -1294,6 +1487,18 @@ test("a text handed over in the app's own address is taken, and nothing else is"
   const lines = "10 20 200 40\tDas Ziel ist es,\t\n10 50 180 70\tdie Lücke zu füllen.\t";
   assert.deepStrictEqual(textHandedOver(`triglosa://card?lines=${encodeURIComponent(lines)}`), { what: "card", lines });
   assert.strictEqual(textHandedOver("triglosa://read?lines=%20"), null);
+});
+
+test("the translation sheet sends the reader to a word or a settings page by addresses of the app's own", async () => {
+  const { placeHandedOver, settingsAddress, textHandedOver, wordAddress } = await import("../../src/platform/env.js");
+  assert.deepStrictEqual(placeHandedOver(wordAddress("es:andar")), { word: "es:andar" });
+  assert.deepStrictEqual(placeHandedOver(wordAddress("de:Straße & Weg")), { word: "de:Straße & Weg" });
+  assert.deepStrictEqual(placeHandedOver(settingsAddress("cards")), { settings: "cards" });
+  assert.strictEqual(textHandedOver(wordAddress("es:andar")), null, "no text to read");
+  assert.strictEqual(placeHandedOver("triglosa://word"), null);
+  assert.strictEqual(placeHandedOver("triglosa://read?text=hola"), null);
+  assert.strictEqual(placeHandedOver("https://word?id=x"), null);
+  assert.strictEqual(placeHandedOver(""), null);
 });
 
 test("on a phone a picture's text is asked of the app itself, and a cancelled picture is no failure", async () => {
@@ -1462,6 +1667,9 @@ test("the connection check says where the model thought before answering", async
   const thinks = createLlmBackend({ endpoint: "http://x/v1", model: "m" },
     answer({ completion_tokens: 40, completion_tokens_details: { reasoning_tokens: 38 } }));
   assert.strictEqual((await thinks.test()).thinks, true);
-  const quiet = createLlmBackend({ endpoint: "http://x/v1", model: "m" }, answer({ completion_tokens: 2 }));
+  const hidden = createLlmBackend({ endpoint: "http://x/v1", model: "m" },
+    answer({ prompt_tokens: 104, completion_tokens: 179, total_tokens: 1414 }));
+  assert.strictEqual((await hidden.test()).thinks, true, "Google counts it in the total alone");
+  const quiet = createLlmBackend({ endpoint: "http://x/v1", model: "m" }, answer({ prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 }));
   assert.strictEqual((await quiet.test()).thinks, false);
 });

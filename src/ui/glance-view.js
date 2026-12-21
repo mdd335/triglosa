@@ -16,6 +16,7 @@
    it never stands over the reader's own panel: a word there would be
    answered with itself. */
 
+import { gapRanges } from "../gap.js";
 import { glanceAt, glanceUnitsAt, glossOf, unitsOver, withoutHoles, withoutParts } from "../glance.js";
 import { onPhone } from "../system.js";
 import { element } from "./elements.js";
@@ -41,6 +42,165 @@ const WORD = ".words[data-panel] .w";
    from one to the other has not left the text. */
 const PIECE = ".words[data-panel] .w, .words[data-panel] .g";
 const SHADE = /^[vw]mark\d$/;
+
+/* A panel's pieces. A panel is one box in a reading; a page of the
+   vocabulary lays several sentence pairs out as two panels, each in as many
+   boxes as there are sentences, their places counted on through all of them
+   (learn-view.js). */
+const piecesOf = (sheet) => (panel, selector) => [...sheet.querySelectorAll(`.words[data-panel="${panel}"]`)]
+  .flatMap((body) => [...body.querySelectorAll(selector)]);
+
+function marksIn(inPanel, panel, shade) {
+  if (!shade) return [];
+  const seen = new Map();
+  for (const mark of inPanel(panel, `.mark.${shade}`)) {
+    seen.set(mark.dataset.markFrom, { start: Number(mark.dataset.markFrom), end: Number(mark.dataset.markTo) });
+  }
+  return [...seen.values()].sort((x, y) => x.start - y.start);
+}
+
+const shadesOf = (inPanel, panel) => [...new Set(inPanel(panel, ".mark")
+  .map((mark) => [...mark.classList].find((name) => SHADE.test(name)))
+  .filter(Boolean))];
+
+/* Which panel is which: the two the alignment was asked about, and the
+   one holding the reader's own language — the original itself where the
+   text is in it. */
+function columnsOf(state, reader) {
+  const glance = state?.glance;
+  if (!glance) return null;
+  const columns = glance.panels
+    || [glance.panel ?? state.panels.findIndex((entry, index) => index > 0 && entry.code === reader)];
+  const [first, other = -1] = columns;
+  return { own: glance.reader ?? columns[0], first, other };
+}
+
+/* What the sign says: the reader's own words, wherever they stand. Over
+   their own panel nothing is written — a word there would be answered
+   with itself; nor while those words are a word left out still covered
+   (gap.js): the sign would give it away. */
+function saidOver(state, { own, first }, panel, ranges) {
+  if (panel === own) return "";
+  const said = ownRanges(own, first, ranges);
+  if (coveredIn(state.gap, own, said)) return "";
+  return glossOf(state.panels[own]?.text || "", said);
+}
+
+/* The ranges of the reader's own words: of the original, the first
+   translation or the other one, wherever they stand. */
+function ownRanges(own, first, ranges) {
+  if (own === 0) return ranges.source;
+  if (own === first) return ranges.target;
+  return ranges.extra;
+}
+
+function coveredIn(gap, panel, ranges) {
+  if (!gap?.at || gap.open || gap.panel !== panel) return false;
+  const covered = gapRanges(gap);
+  return ranges.some((range) => covered.some((one) => range.start < one.end && range.end > one.start));
+}
+
+/* What is known about a word of a drawn reading — the sheet as
+   renderReading drew it, the state it drew — as { first, other, source,
+   target, extra, sign, pending }, or null: the ranges to light in the
+   original, in the reader's panel and in the other translation, and what
+   stands over the word. The sign is the reader's own language wherever it
+   appears, and it never appears over their own panel: there it would say
+   what stands there. The first steps' example asks it too, without the
+   pointer's watching around it. */
+export function glanceAnswer(sheet, state, reader, panel, word) {
+  const inPanel = piecesOf(sheet);
+  const marks = (at, shade) => marksIn(inPanel, at, shade);
+  const shadesIn = (at) => shadesOf(inPanel, at);
+  const glance = state?.glance;
+  const columns = columnsOf(state, reader);
+  if (!columns) return null;
+  const { own, first, other } = columns;
+  const side = panel === 0 ? "source" : panel === first ? "target" : panel === other ? "second" : null;
+  if (side === null || first < 1) return null;
+  const textOf = (index) => state.panels[index]?.text || "";
+  const said = (ranges) => saidOver(state, columns, panel, ranges);
+
+  const shade = [...(word.closest(".mark")?.classList || [])].find((name) => SHADE.test(name));
+  if (shade) {
+    const source = marks(0, shade);
+    const target = marks(first, shade);
+    const extra = other === -1 ? [] : marks(other, shade);
+    const ranges = { source, target, extra };
+    if (source.length && target.length) {
+      return { first, other, ...ranges, sign: said(ranges) };
+    }
+    if (side === "source" && source.length) {
+      const units = source.flatMap((range) => unitsOver(glance, range.start, range.end));
+      const found = {
+        source,
+        target: units.flatMap((unit) => unit.to),
+        extra: units.flatMap((unit) => unit.second?.to || []),
+      };
+      if (found.target.length || found.extra.length) return { first, other, ...found, sign: said(found) };
+    }
+  }
+
+  const position = Number(word.dataset.from);
+  const unit = glanceAt(glance, side, position);
+  if (!unit) return null;
+  if (unit.pending) {
+    return panel === own ? null : { first, other, source: [], target: [], extra: [], sign: "…", pending: true };
+  }
+  const inside = (ranges) => ranges.filter((range) => position >= range.start && position < range.end);
+
+  /* What one unit says about the word. */
+  const foundOf = (unit) => {
+    const secondTo = unit.second?.to || [];
+    if (!unit.to.length && !secondTo.length && own !== 0) return null;
+    /* A unit of the third panel's own: its place there, what it became in
+       the reader's panel and the words of the source text it renders. */
+    const third = unit.third ? { source: unit.source, target: unit.to, extra: [{ start: unit.start, end: unit.end }] } : null;
+
+    /* A marked verb or term is one group, and nothing else's: where the
+       hover's unit runs into one — "del archipiélago canario" against the
+       term "archipiélago canario" — the unit keeps what lies outside the
+       mark in every panel, and the word under the pointer the piece it is
+       in. */
+    const span = third ? third.source : [{ start: unit.start, end: unit.end }];
+    const shades = shadesIn(0).filter((name) =>
+      marks(0, name).some((range) => span.some((part) => range.start < part.end && range.end > part.start)));
+    const found = third || { source: [{ start: unit.start, end: unit.end }], target: unit.to, extra: secondTo };
+    if (shades.length) {
+      const holes = (at) => shades.flatMap((name) => marks(at, name));
+      const cut = third ? null : withoutParts(unit, holes(0), { source: textOf(0), target: textOf(first), extra: textOf(other) });
+      if (cut) Object.assign(found, cut, { extra: other === -1 ? [] : cut.extra });
+      found.source = withoutHoles(textOf(0), found.source, holes(0));
+      found.target = withoutHoles(textOf(first), found.target, holes(first));
+      found.extra = other === -1 ? [] : withoutHoles(textOf(other), found.extra, holes(other));
+      const mine = side === "source" ? found.source : side === "target" ? found.target : found.extra;
+      if (!inside(mine).length) return null;
+      if (side === "source") found.source = inside(found.source);
+      if (!found.source.length) return null;
+    }
+    return found;
+  };
+
+  /* A word of a translation that renders several units of the original
+     answers for all of them, their places side by side. */
+  const all = glanceUnitsAt(glance, side, position).map(foundOf).filter(Boolean);
+  if (!all.length) return null;
+  const joined = (ranges) => ranges
+    .map((range) => ({ start: range.start, end: range.end }))
+    .sort((x, y) => x.start - y.start)
+    .reduce((out, range) => {
+      const last = out[out.length - 1];
+      if (last && range.start < last.end) last.end = Math.max(last.end, range.end);
+      else out.push(range);
+      return out;
+    }, []);
+  const found = all.length === 1 ? all[0] : {
+    source: joined(all.flatMap((one) => one.source)),
+    target: joined(all.flatMap((one) => one.target)),
+    extra: joined(all.flatMap((one) => one.extra)),
+  };
+  return { first, other, ...found, sign: said(found) };
+}
 
 /* signs: whether the sign over a word is wanted (`settings.glance`); the
    places light up either way. */
@@ -71,12 +231,7 @@ export function watchGlance({ sheet, layer, reading, signs = () => true, delay =
      answer was — an answer arriving later is then drawn where it belongs. */
   let answered = false;
 
-  /* A panel's pieces. A panel is one box in a reading; a page of the
-     vocabulary lays several sentence pairs out as two panels, each in as
-     many boxes as there are sentences, their places counted on through
-     all of them (learn-view.js). */
-  const inPanel = (panel, selector) => [...sheet.querySelectorAll(`.words[data-panel="${panel}"]`)]
-    .flatMap((body) => [...body.querySelectorAll(selector)]);
+  const inPanel = piecesOf(sheet);
   const wordAt = (at) => inPanel(at.panel, `.w[data-from="${at.from}"]`)[0] || null;
   /* Whether an answer stands — the sign, or the places lit in every panel —
      as against a group lit in its own panel while the pointer has not yet
@@ -108,143 +263,10 @@ export function watchGlance({ sheet, layer, reading, signs = () => true, delay =
     const word = spot && wordAt(spot);
     const now = reading();
     if (!word || !now || pressed || document.documentElement.classList.contains("pointer-stale")) return;
-    const found = resolve(now.state, now.reader, spot.panel, word);
+    const found = glanceAnswer(sheet, now.state, now.reader, spot.panel, word);
     if (!found) return;
     const here = spot.panel === 0 ? found.source : spot.panel === found.first ? found.target : found.extra;
     light(spot.panel, here || []);
-  }
-
-  function marks(panel, shade) {
-    if (!shade) return [];
-    const seen = new Map();
-    for (const mark of inPanel(panel, `.mark.${shade}`)) {
-      seen.set(mark.dataset.markFrom, { start: Number(mark.dataset.markFrom), end: Number(mark.dataset.markTo) });
-    }
-    return [...seen.values()].sort((x, y) => x.start - y.start);
-  }
-
-  const shadesIn = (panel) => [...new Set(inPanel(panel, ".mark")
-    .map((mark) => [...mark.classList].find((name) => SHADE.test(name)))
-    .filter(Boolean))];
-
-  /* What is known about the word, as { source, target, extra, sign, pending }:
-     the ranges to light in the original, in the reader's panel and in the
-     other translation, and what stands over the word.
-
-     The sign is the reader's own language wherever it appears, and it never
-     appears over their own panel: there it would say what stands there. */
-  /* Which panel is which: the two the alignment was asked about, and the
-     one holding the reader's own language — the original itself where the
-     text is in it. */
-  function columnsOf(state, reader) {
-    const glance = state?.glance;
-    if (!glance) return null;
-    const columns = glance.panels
-      || [glance.panel ?? state.panels.findIndex((entry, index) => index > 0 && entry.code === reader)];
-    const [first, other = -1] = columns;
-    return { own: glance.reader ?? columns[0], first, other };
-  }
-
-  /* What the sign says: the reader's own words, wherever they stand. Over
-     their own panel nothing is written — a word there would be answered
-     with itself. */
-  function saidOver(state, { own, first, other }, panel, ranges) {
-    const textOf = (index) => state.panels[index]?.text || "";
-    if (panel === own) return "";
-    if (own === 0) return glossOf(textOf(0), ranges.source);
-    if (own === first) return glossOf(textOf(first), ranges.target);
-    return glossOf(textOf(other), ranges.extra);
-  }
-
-  function resolve(state, reader, panel, word) {
-    const glance = state?.glance;
-    const columns = columnsOf(state, reader);
-    if (!columns) return null;
-    const { own, first, other } = columns;
-    const side = panel === 0 ? "source" : panel === first ? "target" : panel === other ? "second" : null;
-    if (side === null || first < 1) return null;
-    const textOf = (index) => state.panels[index]?.text || "";
-    const said = (ranges) => saidOver(state, columns, panel, ranges);
-
-    const shade = [...(word.closest(".mark")?.classList || [])].find((name) => SHADE.test(name));
-    if (shade) {
-      const source = marks(0, shade);
-      const target = marks(first, shade);
-      const extra = other === -1 ? [] : marks(other, shade);
-      const ranges = { source, target, extra };
-      if (source.length && target.length) {
-        return { first, other, ...ranges, sign: said(ranges) };
-      }
-      if (side === "source" && source.length) {
-        const units = source.flatMap((range) => unitsOver(glance, range.start, range.end));
-        const found = {
-          source,
-          target: units.flatMap((unit) => unit.to),
-          extra: units.flatMap((unit) => unit.second?.to || []),
-        };
-        if (found.target.length || found.extra.length) return { first, other, ...found, sign: said(found) };
-      }
-    }
-
-    const position = Number(word.dataset.from);
-    const unit = glanceAt(glance, side, position);
-    if (!unit) return null;
-    if (unit.pending) {
-      return panel === own ? null : { first, other, source: [], target: [], extra: [], sign: "…", pending: true };
-    }
-    const inside = (ranges) => ranges.filter((range) => position >= range.start && position < range.end);
-
-    /* What one unit says about the word. */
-    const foundOf = (unit) => {
-      const secondTo = unit.second?.to || [];
-      if (!unit.to.length && !secondTo.length && own !== 0) return null;
-      /* A unit of the third panel's own: its place there, what it became in
-         the reader's panel and the words of the source text it renders. */
-      const third = unit.third ? { source: unit.source, target: unit.to, extra: [{ start: unit.start, end: unit.end }] } : null;
-
-      /* A marked verb or term is one group, and nothing else's: where the
-         hover's unit runs into one — "del archipiélago canario" against the
-         term "archipiélago canario" — the unit keeps what lies outside the
-         mark in every panel, and the word under the pointer the piece it is
-         in. */
-      const span = third ? third.source : [{ start: unit.start, end: unit.end }];
-      const shades = shadesIn(0).filter((name) =>
-        marks(0, name).some((range) => span.some((part) => range.start < part.end && range.end > part.start)));
-      const found = third || { source: [{ start: unit.start, end: unit.end }], target: unit.to, extra: secondTo };
-      if (shades.length) {
-        const holes = (at) => shades.flatMap((name) => marks(at, name));
-        const cut = third ? null : withoutParts(unit, holes(0), { source: textOf(0), target: textOf(first), extra: textOf(other) });
-        if (cut) Object.assign(found, cut, { extra: other === -1 ? [] : cut.extra });
-        found.source = withoutHoles(textOf(0), found.source, holes(0));
-        found.target = withoutHoles(textOf(first), found.target, holes(first));
-        found.extra = other === -1 ? [] : withoutHoles(textOf(other), found.extra, holes(other));
-        const mine = side === "source" ? found.source : side === "target" ? found.target : found.extra;
-        if (!inside(mine).length) return null;
-        if (side === "source") found.source = inside(found.source);
-        if (!found.source.length) return null;
-      }
-      return found;
-    };
-
-    /* A word of a translation that renders several units of the original
-       answers for all of them, their places side by side. */
-    const all = glanceUnitsAt(glance, side, position).map(foundOf).filter(Boolean);
-    if (!all.length) return null;
-    const joined = (ranges) => ranges
-      .map((range) => ({ start: range.start, end: range.end }))
-      .sort((x, y) => x.start - y.start)
-      .reduce((out, range) => {
-        const last = out[out.length - 1];
-        if (last && range.start < last.end) last.end = Math.max(last.end, range.end);
-        else out.push(range);
-        return out;
-      }, []);
-    const found = all.length === 1 ? all[0] : {
-      source: joined(all.flatMap((one) => one.source)),
-      target: joined(all.flatMap((one) => one.target)),
-      extra: joined(all.flatMap((one) => one.extra)),
-    };
-    return { first, other, ...found, sign: said(found) };
   }
 
   /* One place for a group, whichever of its words the pointer is on: over the
@@ -305,7 +327,7 @@ export function watchGlance({ sheet, layer, reading, signs = () => true, delay =
       hide();
       return;
     }
-    const found = resolve(now.state, now.reader, spot.panel, word);
+    const found = glanceAnswer(sheet, now.state, now.reader, spot.panel, word);
     if (!found) {
       hide();
       return;
@@ -416,7 +438,7 @@ export function watchGlance({ sheet, layer, reading, signs = () => true, delay =
     const found = { source: [], target: [], extra: [] };
     let pending = false;
     for (const word of words) {
-      const one = resolve(now.state, now.reader, panel, word);
+      const one = glanceAnswer(sheet, now.state, now.reader, panel, word);
       if (!one) continue;
       if (one.pending) pending = true;
       for (const side of ["source", "target", "extra"]) found[side].push(...(one[side] || []));

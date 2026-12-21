@@ -43,7 +43,7 @@ test("the kind of model is all that is said of it", () => {
   assert.strictEqual(modelKind(normalizeSettings({ endpoint: "https://api.example.com/v1", way: "own" })), "online");
   const openRouter = { endpoint: "https://openrouter.ai/api/v1", way: "online" };
   assert.strictEqual(modelKind(normalizeSettings({ ...openRouter, model: ONLINE.model })), "preset");
-  assert.strictEqual(modelKind(normalizeSettings({ ...openRouter, model: ONLINE.free.model })), "preset", "the free one too");
+  assert.strictEqual(modelKind(normalizeSettings({ ...openRouter, model: "google/gemma-4-26b-a4b-it:free" })), "online", "a model once offered free");
   assert.strictEqual(modelKind(normalizeSettings({ ...openRouter, model: "openai/gpt-6-luna" })), "online");
 });
 

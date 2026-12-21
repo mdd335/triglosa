@@ -14,7 +14,7 @@ globalThis.localStorage = dom.window.localStorage;
 globalThis.MouseEvent = dom.window.MouseEvent;
 globalThis.TRIGLOSA_SYSTEM = "ios";
 
-const { askModelConsent, closePhoneSheets, openWelcomeSheet, offerPasteSetting, phoneWelcomeView } = await import("../../src/ui/phone-sheets.js");
+const { askModelConsent, closePhoneSheets, leaveWelcome, openWelcomeSheet, offerPasteSetting, phoneWelcomeView } = await import("../../src/ui/phone-sheets.js");
 const { INTERFACE_LANGUAGES, labels } = await import("../../src/ui/labels.js");
 const { loadSettings, saveSettings } = await import("../../src/platform/store.js");
 const { modelConsentFor, normalizeSettings } = await import("../../src/settings.js");
@@ -31,6 +31,8 @@ test("the phone's first steps show the example and say what the plus does", () =
     assert.deepStrictEqual(setup.slice(0, 2).map((item) => item.querySelectorAll(".text-link").length), [1, 1], `${code}: "settings" a link`);
     assert.ok(setup[2].textContent.startsWith(text.welcome.start.title), `${code}: getting started, as on a computer`);
     assert.ok(setup[2].textContent.includes(text.phoneAreas.learning), `${code}: where cards are practised`);
+    assert.deepStrictEqual([...setup[2].querySelectorAll(".inline-icon")].map((node) => node.classList.contains("in-bar")),
+      [false, true, true], `${code}: the card's symbol as a word has it, the vocabulary's and learning's as the bar has them`);
     assert.deepStrictEqual([...view.querySelectorAll(".label")].slice(0, 2).map((node) => node.textContent),
       [text.welcomePhone.setup, text.welcomePhone.start], `${code}: setting up first`);
     const ways = [...view.querySelectorAll("ul.welcome-steps li")];
@@ -82,6 +84,22 @@ test("at the first start the first steps end in a button that gets started, with
   assert.strictEqual(document.querySelector(".phone-sheet"), null);
   assert.strictEqual((await loadSettings()).welcome, false);
   for (const code of INTERFACE_LANGUAGES) assert.ok(labels(code, "ios").welcomePhone.go, code);
+});
+
+/* The first steps say to tap the plus beside the translation: doing so
+   leaves them as their own button does, so the field the plus opens is
+   seen. Any other sheet is left standing. */
+test("the bar's plus leaves the first steps as their button does", async () => {
+  await saveSettings(normalizeSettings({ languages: ["de", "en"] }));
+  await openWelcomeSheet({ first: true });
+  assert.ok(document.querySelector(".phone-sheet"));
+  await leaveWelcome();
+  assert.strictEqual(document.querySelector(".phone-sheet"), null);
+  assert.strictEqual((await loadSettings()).welcome, false);
+  offerPasteSetting(await loadSettings());
+  await leaveWelcome();
+  assert.ok(document.querySelector(".phone-sheet"), "not another sheet");
+  closePhoneSheets();
 });
 
 test("the phone's page rules reach nothing in the example", () => {
@@ -280,4 +298,17 @@ test("a new card's way out is named as discarding it", async () => {
   assert.ok(INTERFACE_LANGUAGES.some((code) => labels(code, "ios").cardDiscard === said), said);
   assert.strictEqual(labels("de", "ios").cardDiscard, "Verwerfen");
   closeCardLayer();
+});
+
+test("on the phone a card stands over its area's page, whichever was built first", () => {
+  const fs = globalThis.process.getBuiltinModule("node:fs");
+  const css = fs.readFileSync(new URL("../../src/ui/style.css", import.meta.url), "utf8");
+  const page = new JSDOM(`<!doctype html><html data-system="ios"><head><style>${css}</style></head><body>
+    <div class="settings-sheet card-layer" data-area-sheet="vocabulary"></div>
+    <div class="settings-sheet learn-sheet" data-area-sheet="vocabulary"></div>
+    <div class="settings-sheet learn-sheet learn-sheet-over" data-area-sheet="vocabulary"></div>
+  </body></html>`, { pretendToBeVisual: true });
+  const [card, vocabulary, over] = [...page.window.document.body.children].map((node) => Number(page.window.getComputedStyle(node).zIndex));
+  assert.ok(card > vocabulary, `card ${card}, vocabulary ${vocabulary}`);
+  assert.ok(over > card, `vocabulary laid over ${over}, card ${card}`);
 });

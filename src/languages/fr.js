@@ -41,6 +41,8 @@ export default {
     ],
     /* The forms among them that carry no person, the infinitive first. */
     nonFinite: ["infinitif", "participe présent", "participe passé"],
+    /* The level each tense is first taught at, after the CIEP / Eaquals inventory of the CEFR levels' key contents. */
+    tenseLevels: { "présent": "A1", "passé composé": "A1", "imparfait": "A2", "passé simple": "C1", "plus-que-parfait": "B1", "futur simple": "A2", "conditionnel": "B1", "subjonctif présent": "B1", "subjonctif imparfait": "C2", "futur antérieur": "B2", "conditionnel passé": "B2", "subjonctif passé": "B2", "impératif": "A1", "futur proche": "A1", "infinitif": "A1", "participe présent": "B2", "participe passé": "A2" },
     genders: ["masculine", "feminine"],
   },
   /* Where a conjugation table for this language lives. A verb row offers it

@@ -109,6 +109,11 @@ const startsAfterFullStop = (text, i) =>
    (`mostCharacters` in ShareViewController.swift; a test keeps them equal). */
 export const MOST_CHARACTERS = 20000;
 
+/* The most of a text handed over in an address (`triglosa://read?text=…`),
+   which any web page can open: the shell hands one character more, so a
+   longer one is cut and said like any other. */
+export const HANDED_MOST = 5000;
+
 /* The beginning of a text that is too long, cut where a sentence ends — by
    the same shape a reading cuts by, never by a list of abbreviations — in
    the last tenth of what is allowed; failing that at a space, and where

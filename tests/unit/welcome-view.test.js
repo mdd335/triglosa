@@ -15,7 +15,11 @@ globalThis.CustomEvent = dom.window.CustomEvent;
 
 const { welcomeView } = await import("../../src/ui/welcome-view.js");
 const { INTERFACE_LANGUAGES, labels } = await import("../../src/ui/labels.js");
-const { exampleView, snapshotFor } = await import("../../src/ui/example-view.js");
+const { exampleView } = await import("../../src/ui/example-view.js");
+const { exampleSettings, exampleState, exampleTools, linksFit } = await import("../../src/ui/example-reading.js");
+const { renderReading } = await import("../../src/ui/reading-view.js");
+const { glanceAnswer } = await import("../../src/ui/glance-view.js");
+const { HOLD } = await import("../../src/ui/marking.js");
 
 const draw = (code, system, more = {}, handlers = {}) => welcomeView(
   { text: labels(code, system), system, key: system === "windows" ? "Ctrl+Alt+T" : "⌃⌥T", permission: false, hidden: false, ...more },
@@ -40,6 +44,17 @@ test("a Mac without the permission is told to copy, and of the permission as a f
     assert.ok(!said[0].includes("(^)"), code);
     assert.ok(said[3].includes("⌘C") && said[3].includes("⌃⌥T"), code);
     assert.match(said[4], /macOS/, code);
+  }
+});
+
+test("the permission's step names it as the reader's macOS does", () => {
+  for (const code of INTERFACE_LANGUAGES) {
+    const names = labels(code, "mac").permissionNames;
+    for (const pane of Object.keys(names)) {
+      const step = steps(draw(code, "mac", { pane }))[4];
+      assert.ok(step.includes(names[pane]), `${code} ${pane}`);
+      for (const other of Object.keys(names).filter((one) => one !== pane)) assert.ok(!step.includes(names[other]), `${code} ${pane}: not ${other}`);
+    }
   }
 });
 
@@ -177,32 +192,140 @@ test("the example is a reading: the original, the reader's own language and one 
   }
 });
 
-test("the example is the snapshot of its texts, taken anew whenever a text changes", () => {
+test("the aligner's links were made for the example's texts as they stand", () => {
   for (const code of INTERFACE_LANGUAGES) {
-    const example = labels(code).welcome.example;
-    assert.deepStrictEqual(snapshotFor(code).texts, [example.text, ...example.panels.map((panel) => panel.text)],
-      `${code}: node scripts/example-links.mjs, then node scripts/example-snapshot.mjs`);
+    assert.ok(linksFit(labels(code).welcome.example, code), `${code}: node scripts/example-links.mjs`);
   }
 });
 
-test("the example draws itself: nothing of the reading window's drawing or of its hover", () => {
-  const source = fs.readFileSync(new URL("../../src/ui/example-view.js", import.meta.url), "utf8");
-  const imports = [...source.matchAll(/from\s+"([^"]+)"/g)].map((match) => match[1]);
-  assert.deepStrictEqual(imports.sort(), ["../system.js", "./elements.js", "./example-snapshot.js"]);
+/* The example is the reading window's drawing (author 2026-12-13), its
+   behaviour its own (author 2026-11-13): nothing of the window's selection,
+   sweep or look-up bar. */
+test("the example is drawn by the reading window, and nothing of its selection comes along", () => {
+  const importsOf = (file) => [...fs.readFileSync(new URL(`../../src/ui/${file}`, import.meta.url), "utf8")
+    .matchAll(/from\s+"([^"]+)"/g)].map((match) => match[1]);
+  assert.ok(importsOf("example-reading.js").includes("./reading-view.js"), "drawn by renderReading");
+  for (const file of ["example-view.js", "example-reading.js"]) {
+    assert.ok(!importsOf(file).includes("./selection.js"), `${file}: no selection of the window's`);
+  }
+  assert.ok(!fs.existsSync(new URL("../../src/ui/example-snapshot.js", import.meta.url)), "no frozen copy beside it");
+});
+
+const SYSTEMS = ["mac", "windows", "ios"];
+const onSystem = (system, run) => {
+  globalThis.TRIGLOSA_SYSTEM = system;
+  try {
+    return run();
+  } finally {
+    delete globalThis.TRIGLOSA_SYSTEM;
+  }
+};
+
+/* Every tool the reading window reads off what it is handed: a new one is
+   handed to the example too, or named here as one a first start lacks. */
+test("the example is handed every tool the reading window draws a button for", () => {
+  const read = ["reading-view.js", "elements.js"].flatMap((file) =>
+    [...fs.readFileSync(new URL(`../../src/ui/${file}`, import.meta.url), "utf8").matchAll(/\btools\??\.(\w+)/g)].map((match) => match[1]));
+  /* Not on a first start: inserting needs the permission, which is never
+     asked then; the rest belong to a fresh sheet or a panel that failed. */
+  const lacking = new Set(["insert", "picture", "paste", "copied", "dictionary", "readAgain", "translations"]);
+  const handed = exampleTools("de");
+  for (const name of new Set(read)) {
+    if (!lacking.has(name)) assert.ok(name in handed && handed[name] !== null, `tools.${name}`);
+  }
+});
+
+/* What the example draws against the reading window drawing the same
+   reading with real tools in the app: every section, row, button and menu
+   alike, on every system — only the text being pickable differs. */
+const skeleton = (node) => [...node.querySelectorAll("*")]
+  .map((one) => `${one.tagName.toLowerCase()}.${[...one.classList].filter((name) => !/^touch-|^glance-|^writes-on-blank$/.test(name)).sort().join(".")}`
+    + (one.dataset.icon ? `[${one.dataset.icon}]` : ""));
+test("the example looks as the reading window draws its reading, on every system and in every language", () => {
+  for (const system of SYSTEMS) {
+    onSystem(system, () => {
+      for (const code of INTERFACE_LANGUAGES) {
+        const example = labels(code, system).welcome.example;
+        const node = exampleView(example, code);
+        const real = document.createElement("div");
+        renderReading(real, exampleState(example, code), {
+          settings: exampleSettings(example, code),
+          tools: exampleTools(code),
+          edit: { editing: false, draft: example.text, onDraft: () => {}, onEdit: () => {}, onTranslate: () => {} },
+          onPick: () => {}, onLookUp: () => {}, onStep: () => {}, onFold: null, onMore: () => {}, onExample: () => {},
+        });
+        /* The heading the window keeps in its first line, the example over
+           its original. */
+        const unlabelled = (node) => skeleton(node).filter((one) => !/^div\.label$|^span\.(name|status)$/.test(one));
+        assert.deepStrictEqual(unlabelled(node.querySelector(".sheet")), unlabelled(real), `${system} ${code}`);
+      }
+    });
+  }
+});
+
+/* The phone gathers a row's buttons behind three dots (author 2026-12-09):
+   the example shows them so, and a computer shows them in a row. */
+test("on the phone the example's rows have their buttons behind three dots, on a computer in a row", () => {
+  for (const system of SYSTEMS) {
+    onSystem(system, () => {
+      const node = exampleView(labels("de", system).welcome.example, "de");
+      const rows = [...node.querySelectorAll(".row")].filter((row) => row.querySelector(".row-actions"));
+      assert.ok(rows.length >= 3, system);
+      for (const row of rows) {
+        const shown = row.querySelectorAll(":scope > .row-actions > button").length;
+        if (system === "ios") {
+          assert.ok(row.classList.contains("with-menu"), `${system}: ${row.textContent}`);
+          assert.ok(shown <= 2, `${system}: one button and the dots`);
+        } else {
+          assert.ok(!row.classList.contains("with-menu") && shown >= 3, `${system}: ${row.textContent}`);
+        }
+      }
+    });
+  }
+});
+
+/* What a row offers is to be seen (author 2026-12-13): the dots open their
+   menu; an entry in it, like every button of the example, does nothing. */
+test("on the phone the example's three dots open their menu, and its entries do nothing", () => {
+  onSystem("ios", () => {
+    const node = exampleView(labels("de", "ios").welcome.example, "de");
+    document.body.append(node);
+    const dots = node.querySelector(".row-menu-button");
+    const pressed = [];
+    for (const one of node.querySelectorAll(".row-actions button")) one.addEventListener("click", () => pressed.push(one.dataset.icon));
+    dots.click();
+    const menu = document.querySelector(".row-menu");
+    assert.ok(menu, "the menu opened");
+    assert.ok(menu.querySelectorAll(".row-menu-item").length >= 3, "its entries shown");
+    const before = node.innerHTML;
+    const speak = [...menu.querySelectorAll(".row-menu-item")].find((item) => item.dataset.icon === "speak");
+    speak.click();
+    assert.deepStrictEqual(pressed, ["ellipsis"], "only the dots answered");
+    assert.strictEqual(node.innerHTML, before, "nothing changed in the example");
+    document.querySelector(".row-menu .row-menu-item:not([data-icon=\"speak\"])").click();
+    assert.strictEqual(document.querySelector(".row-menu"), null, "an entry closes the menu, as in a reading");
+    node.remove();
+  });
 });
 
 /* A word the reader's language has no word for ("it" in "it was raining",
    for a Spanish reader) only lights its places, as in a reading. */
-test("every word of the example's original says what it became, or at least where it went", () => {
-  for (const code of INTERFACE_LANGUAGES) {
-    const node = exampleView(labels(code).welcome.example, code);
-    const shot = snapshotFor(code);
-    for (const word of node.querySelectorAll('.words[data-panel="0"] .w')) {
-      const found = shot.hover[`0:${word.dataset.from}`];
-      assert.ok(found, `${code}: "${word.textContent}" answered`);
-      assert.ok(found[1].some(([panel]) => panel !== 0), `${code}: "${word.textContent}" lit in a translation`);
-      if (found[0]) assert.ok(found[1].some(([panel]) => panel === 1), `${code}: "${word.textContent}" lit where its sign comes from`);
-    }
+test("every word of the example's original says what it became, or at least where it went, on every system", () => {
+  for (const system of SYSTEMS) {
+    onSystem(system, () => {
+      for (const code of INTERFACE_LANGUAGES) {
+        const example = labels(code, system).welcome.example;
+        const node = exampleView(example, code);
+        const sheet = node.querySelector(".sheet");
+        const state = exampleState(example, code);
+        for (const word of node.querySelectorAll('.words[data-panel="0"] .w')) {
+          const found = glanceAnswer(sheet, state, code, 0, word);
+          assert.ok(found, `${system} ${code}: "${word.textContent}" answered`);
+          assert.ok(found.target.length || found.extra.length, `${system} ${code}: "${word.textContent}" lit in a translation`);
+          if (found.sign) assert.ok(found.target.length, `${system} ${code}: "${word.textContent}" lit where its sign comes from`);
+        }
+      }
+    });
   }
 });
 
@@ -291,6 +414,40 @@ test("on the phone a tap on a word looks it up at once and lights its places, wi
     beside.dispatchEvent(touchEvent("touchend", beside));
     assert.strictEqual(node.querySelector(".glance-lit"), null);
     assert.strictEqual(node.querySelector(".touch-marked"), null, "and the mark");
+    node.remove();
+  } finally {
+    delete globalThis.TRIGLOSA_SYSTEM;
+  }
+});
+
+/* Author 2026-12-21: a finger held on a word is answered while still
+   down, as in a reading; scrolled after, the answer goes. */
+test("on the phone a finger held on a word looks it up while down, and a scroll after lets it go", (t) => {
+  globalThis.TRIGLOSA_SYSTEM = "ios";
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const node = exampleView(labels("de").welcome.example, "de");
+    document.body.append(node);
+    const find = (text) => [...node.querySelectorAll('.words[data-panel="0"] .w')].find((one) => one.textContent === text);
+    const casco = find("casco");
+    casco.dispatchEvent(touchEvent("touchstart", casco));
+    t.mock.timers.tick(HOLD - 50);
+    assert.strictEqual(node.querySelector('.row[data-hl="sel"]'), null, "not yet");
+    t.mock.timers.tick(50);
+    assert.strictEqual(node.querySelector('.row[data-hl="sel"] .term').textContent, "casco", "looked up while down");
+    assert.deepStrictEqual([...node.querySelectorAll(".touch-marked")].map((one) => one.textContent), ["casco"]);
+    const lifted = touchEvent("touchend", casco);
+    casco.dispatchEvent(lifted);
+    assert.ok(lifted.defaultPrevented, "no click after it");
+    assert.strictEqual(node.querySelectorAll('.row[data-hl="sel"]').length, 1, "not twice");
+    /* Held, then scrolled: the lights go. */
+    const salimos = find("salimos");
+    salimos.dispatchEvent(touchEvent("touchstart", salimos, 10, 10));
+    t.mock.timers.tick(HOLD);
+    assert.ok(node.querySelector(".glance-lit"));
+    salimos.dispatchEvent(touchEvent("touchmove", salimos, 12, 70));
+    salimos.dispatchEvent(touchEvent("touchend", salimos));
+    assert.strictEqual(node.querySelector(".glance-lit, .touch-marked"), null);
     node.remove();
   } finally {
     delete globalThis.TRIGLOSA_SYSTEM;

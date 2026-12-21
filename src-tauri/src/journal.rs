@@ -12,6 +12,10 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 static PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
+/* Lines said before the file is known — an address the app was started by
+comes before its setup — written once it is. */
+static EARLY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+const EARLY_LINES: usize = 20;
 /* Trimmed back to the last lines once the file has grown past this. */
 const MOST_BYTES: u64 = 64 * 1024;
 const KEPT_LINES: usize = 400;
@@ -21,7 +25,14 @@ pub const REPORTED: usize = 40;
 /* The file, in the folder the system keeps an app's logs in. */
 pub fn open(directory: PathBuf) {
     if fs::create_dir_all(&directory).is_ok() {
-        *PATH.lock().unwrap_or_else(|e| e.into_inner()) = Some(directory.join("journal.txt"));
+        let path = directory.join("journal.txt");
+        *PATH.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
+        let early = std::mem::take(&mut *EARLY.lock().unwrap_or_else(|e| e.into_inner()));
+        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+            for line in early {
+                let _ = writeln!(file, "{line}");
+            }
+        }
     }
 }
 
@@ -32,7 +43,13 @@ fn path() -> Option<PathBuf> {
 /* One line, with the time in UTC before it. Nothing is said where the file
 cannot be written: a journal that fails is no reason for the app to. */
 pub fn note(what: &str) {
+    let said: String = what.chars().filter(|c| !c.is_control()).take(200).collect();
+    let line = format!("{} {said}", stamp(std::time::SystemTime::now()));
     let Some(path) = path() else {
+        let mut early = EARLY.lock().unwrap_or_else(|e| e.into_inner());
+        if early.len() < EARLY_LINES {
+            early.push(line);
+        }
         return;
     };
     if fs::metadata(&path).is_ok_and(|meta| meta.len() > MOST_BYTES) {
@@ -42,9 +59,8 @@ pub fn note(what: &str) {
             let _ = fs::write(&path, kept + "\n");
         }
     }
-    let line: String = what.chars().filter(|c| !c.is_control()).take(200).collect();
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = writeln!(file, "{} {line}", stamp(std::time::SystemTime::now()));
+        let _ = writeln!(file, "{line}");
     }
 }
 
@@ -124,7 +140,11 @@ mod tests {
     fn the_journal_keeps_its_last_lines_and_takes_only_known_words_from_the_page() {
         let folder = std::env::temp_dir().join(format!("triglosa-journal-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
+        note("said before the file was known");
         open(folder.clone());
+        assert!(fs::read_to_string(folder.join("journal.txt"))
+            .unwrap()
+            .contains(" said before the file was known\n"));
         for n in 0..3000 {
             note(&format!(
                 "line {n} with a little more to say so that the file grows"

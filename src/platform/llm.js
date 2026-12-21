@@ -8,7 +8,8 @@
    reader as "no verbs found", which is worse than a message. */
 
 import { stripModelWrapping } from "../text.js";
-import { namesItsModel, quietFields } from "../setup.js";
+import { bareAddress, namesItsModel, quietFields } from "../setup.js";
+import { inOwnNetwork } from "../stats.js";
 import { fault, faultForRefusal, faultForStatus, faultForThrow, isRefusal } from "../faults.js";
 
 /* Every error that leaves this file carries a fault: which kind of failure it
@@ -57,9 +58,9 @@ export function retryDelay(header, attempt) {
 /* Pick a model out of what the endpoint offers. Not simply the first match:
    a server lists alphabetically, and an uncensored variant sorts before the
    instruction-tuned one. That variant answers technical vocabulary with
-   slang and invents words. */
+   slang and invents words. A model for embeddings answers nothing. */
 export function pickModel(ids) {
-  const list = (ids || []).filter(Boolean);
+  const list = (ids || []).filter((id) => id && !/embed/i.test(id));
   if (!list.length) return "";
   const usable = list.filter((id) => !/uncensor|abliterat|aggressive|nsfw|roleplay/i.test(id));
   const tuned = usable.filter((id) => /(^|[-_])it([-_.]|$)|instruct/i.test(id));
@@ -75,15 +76,18 @@ function textOf(content) {
 }
 
 /* Whether an answer shows thinking behind it: the reasoning a service sends
-   beside the text, a part of thinking, or thinking tokens counted. Where a
-   service hides it all (Anthropic), nothing can be said. */
+   beside the text, a part of thinking, or thinking tokens counted — by name,
+   or only in the total, as Google does. Where a service hides it all
+   (Anthropic), nothing can be said. */
 export function thoughtIn(body) {
   const message = body?.choices?.[0]?.message || {};
+  const { total_tokens: total, prompt_tokens: asked, completion_tokens: written } = body?.usage || {};
   return Boolean(
     String(message.reasoning_content || "").trim()
     || String(message.reasoning || "").trim()
     || (Array.isArray(message.content) && message.content.some((part) => part?.type === "thinking"))
-    || (body?.usage?.completion_tokens_details?.reasoning_tokens || 0) > 0,
+    || (body?.usage?.completion_tokens_details?.reasoning_tokens || 0) > 0
+    || total - asked - written > 0,
   );
 }
 
@@ -155,9 +159,27 @@ export function readAnswer(body, onCut = null) {
    cost 142,000 output tokens instead of about 5,000 — thirty times the money
    and the latency, on a reading that fires from a keystroke.
 
-   A model that cannot be made to answer without thinking is therefore a
-   model this app does not use, and says so. */
+   A model that cannot be made to answer without thinking is therefore
+   refused by name — unless the reader chose to leave thinking to the model
+   (`OPEN`), knowing what it costs. Never reached from the ladder. */
 export const REASONING_LADDER = ["none", "minimal"];
+/* Nothing said about thinking, no field of the service's own either: what
+   every question is asked with under "model" (setup.js, THINKING). */
+export const OPEN = "open";
+/* The room a question that may think is given beside its answer: thinking
+   spends the same allowance. And the room where a service says the first is
+   more than the model has. */
+const THINKING_ROOM = 16000;
+const SMALLER_ROOM = 4000;
+/* How long a question of a reading may think ("thorough") before it is asked
+   without: in the cloud nine in ten were done within 22 seconds (run 187),
+   and a slow machine should not keep the reader for three minutes. */
+const THOROUGH_TIMEOUT_MS = 60000;
+/* A refusal of the room itself: "max_tokens must be at most 8192", "maximum
+   context length is 8192 tokens". A number tells it from a field's name
+   refused. */
+const ROOM_REFUSED = /(max_(completion_)?tokens|output tokens|context)[\s\S]*\d{3}|\d{3}[\s\S]*(max_(completion_)?tokens|output tokens|context)/i;
+
 /* Which rung to try next, or nothing when there is nothing left to try.
 
    Both kinds of failure climb the same ladder: a refusal that names
@@ -165,14 +187,16 @@ export const REASONING_LADDER = ["none", "minimal"];
    one field that quiets the models which refuse "none", so neither kind may
    jump past it. */
 export function nextReasoningMode(current, error) {
-  if (!error || !(error.reasoningRefused || error.onlyReasoned)) return "";
+  if (current === OPEN || !error || !(error.reasoningRefused || error.onlyReasoned)) return "";
   return REASONING_LADDER[REASONING_LADDER.indexOf(current) + 1] || "";
 }
 
-/* A refusal naming reasoning is the one worth answering differently. Any
-   other refusal is a wrong request and asking again changes nothing. */
+/* A refusal naming reasoning, or thinking as Google does ("Thinking level
+   MINIMAL is not supported for this model"), is the one worth answering
+   differently. Any other refusal is a wrong request and asking again changes
+   nothing. */
 export function refusesReasoning(status, detail) {
-  return isRefusal(status) && /reason/i.test(String(detail || ""));
+  return isRefusal(status) && /reason|thinking/i.test(String(detail || ""));
 }
 
 /* Fields of the request a service may refuse by name, and what is sent
@@ -203,24 +227,26 @@ const MUST_THINK = /mandatory|required|cannot be disabled|must/i;
    not a service that does not know the field. */
 const VALUE_REFUSED = /\bvalues?\b|['"`]none['"`]/i;
 
-/* Which of those a refusal names, or nothing. */
-export function refusedField(status, detail) {
+/* Which of those a refusal names, or nothing. `thinking` is a field only
+   where the service's own switch is sent (`switched`); elsewhere the word
+   means the model's thinking. */
+export function refusedField(status, detail, switched = false) {
   if (!isRefusal(status)) return "";
   const said = String(detail || "");
-  return Object.keys(REFUSABLE).find((field) => new RegExp(`\\b${field}\\b`, "i").test(said)
+  return Object.keys(REFUSABLE).find((field) => (field !== "thinking" || switched) && new RegExp(`\\b${field}\\b`, "i").test(said)
     && (field !== "reasoning_effort"
       || (UNKNOWN_FIELD.test(said) && !MUST_THINK.test(said) && !VALUE_REFUSED.test(said)))) || "";
 }
 
 /* `quiet`: a service's own fields for answering without thinking
    (`quietFields`), sent on the ladder's rungs and never with a question
-   asked with thinking. */
+   asked with thinking or left open (OPEN). */
 export function chatPayload({ model, system, user, maxTokens, temperature, reasoning, refused = new Set(), quiet = {} }) {
   const mode = reasoning || "none";
   const fields = {
     temperature: typeof temperature === "number" ? temperature : DEFAULT_TEMPERATURE,
     max_tokens: maxTokens,
-    reasoning_effort: mode,
+    ...(mode === OPEN ? {} : { reasoning_effort: mode }),
     ...(REASONING_LADDER.includes(mode) ? quiet : {}),
   };
   const sent = {};
@@ -238,8 +264,6 @@ export function chatPayload({ model, system, user, maxTokens, temperature, reaso
     ],
   };
 }
-
-const trimSlash = (s) => String(s || "").replace(/\/+$/, "");
 
 /* The message inside a refusal, where there is one. A test double and a
    server that answers plain text both have to survive this, so every step is
@@ -266,7 +290,7 @@ async function errorDetail(response) {
    endpoint answers "none" with "Request contains an invalid argument.", and
    which part it means can only be found by asking again. */
 function unexplained(error) {
-  return isRefusal(error.status) && !error.refusedField && !error.reasoningRefused;
+  return error.fault?.kind === "refused" && isRefusal(error.status) && !error.refusedField && !error.reasoningRefused;
 }
 
 /* What may be changed to find out, one change at a time from the request
@@ -287,14 +311,30 @@ export function probes(reasoning, refused) {
   return changes;
 }
 
-/* settings: { endpoint, apiKey, model }. model may be empty, in which case
-   the endpoint is asked what it has. fetchImpl exists so tests can answer
-   without a server. */
-export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch) {
-  const base = trimSlash(endpoint);
-  let chosen = model || "";
-  const quiet = quietFields(endpoint);
-  let reasoning = REASONING_LADDER[0];
+/* Whether the server is this computer's or one in the reader's own network. */
+const runsNearby = (base) => URL.canParse(base) && inOwnNetwork(new URL(base).hostname);
+
+/* settings: { endpoint, apiKey, model, thinking }. model may be empty, in
+   which case the endpoint is asked what it has; thinking is the reader's
+   choice (setup.js, THINKING). fetchImpl exists so tests can answer without
+   a server. */
+export function createLlmBackend({ endpoint, apiKey, model, thinking: choice = "fast" }, fetchImpl = fetch) {
+  const base = bareAddress(endpoint);
+  let chosen = String(model || "").trim();
+  /* The service's own switches for answering without thinking, and the one
+     in use: the first, until a refusal names another. */
+  const switches = quietFields(endpoint);
+  let quiet = switches[0] || {};
+  const open = choice === "model";
+  let reasoning = open ? OPEN : REASONING_LADDER[0];
+  /* The room added to every question: some where thinking is left open,
+     smaller once refused. */
+  let room = open ? THINKING_ROOM : 0;
+  /* Whether a question of "thorough" came to nothing with thinking —
+     refused, or the time or the room used up: the rest are then asked
+     without at once, rather than wait a minute each. Kept as long as the
+     backend, for a reading. */
+  let unthinking = false;
   /* The fields this endpoint refused (REFUSABLE), found once and kept. */
   let refused = new Set();
   /* The search after a refusal that named nothing (`probes`): one at a
@@ -309,15 +349,14 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
     ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
   });
 
-  /* One question asked with thinking (`think`, an effort such as "low"):
-     the story of the practising sentences, the one question whose answer
-     is worth the wait (author 2026-11-29). Nothing it meets is kept for
+  /* One question asked with thinking (`think`, an effort such as "low"),
+     the room for it added to `maxTokens`. Nothing it meets is kept for
      the backend — neither a rung nor a field refused — so that every other
      question goes on being asked without thinking. A field this question
      alone refuses is left out of it; where the service will not think on
-     request, or the thinking used up the room, null: the question is then
-     asked as every other is. */
-  async function thinking({ name, system, user, maxTokens, temperature, think, onCut }) {
+     request, or the thinking used up the room or the time, `{ plain }` says
+     why: the question is then asked as every other is. */
+  async function thinking({ name, system, user, maxTokens, temperature, think, onCut, timeout = REQUEST_TIMEOUT_MS }) {
     let without = refused;
     for (;;) {
       try {
@@ -326,10 +365,10 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
           {
             method: "POST",
             body: JSON.stringify(
-              chatPayload({ model: name, system, user, maxTokens, temperature, reasoning: think, refused: without }),
+              chatPayload({ model: name, system, user, maxTokens: maxTokens + THINKING_ROOM, temperature, reasoning: think, refused: without }),
             ),
           },
-          REQUEST_TIMEOUT_MS,
+          timeout,
         );
         return readAnswer(body, onCut);
       } catch (error) {
@@ -370,7 +409,7 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
            was reached, or nothing came back in time. Neither carries a
            status, and the two mean different things to do. */
         if (error && error.fault) throw error;
-        throw throwing(String(error?.message || error), faultForThrow(error));
+        throw throwing(String(error?.message || error), faultForThrow(error, { local: runsNearby(base) }));
       }
       if (response.ok) {
         let body;
@@ -397,7 +436,7 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
           continue;
         }
         const detail = String(body.error.message || "").slice(0, 200);
-        const error = throwing(`The endpoint answered ${code}. ${detail}`.trim(), faultForStatus(code, detail));
+        const error = throwing(`The endpoint answered ${code}. ${detail}`.trim(), faultForStatus(code, detail, { address: base }));
         error.status = code;
         throw error;
       }
@@ -407,7 +446,7 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
          to think, and there is a rung for that. Read before waiting, too: a
          429 about used-up credit is not waited out. */
       const detail = await errorDetail(response);
-      const found = faultForStatus(response.status, detail);
+      const found = faultForStatus(response.status, detail, { address: base });
       if (attempt < RETRIES && RETRY_STATUS.includes(response.status) && found.kind !== "credit") {
         const wait = retryDelay(response.headers?.get?.("retry-after"), attempt);
         await new Promise((done) => setTimeout(done, wait));
@@ -420,7 +459,9 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
       );
       error.status = response.status;
       error.reasoningRefused = refusesReasoning(response.status, detail);
-      error.refusedField = refusedField(response.status, detail);
+      error.refusedField = refusedField(response.status, detail, switches.length > 0);
+      error.otherSwitch = switches.find((other) => other !== quiet && detail.includes(`"${other.thinking.type}"`));
+      error.roomRefused = isRefusal(response.status) && ROOM_REFUSED.test(detail);
       throw error;
     }
   }
@@ -447,13 +488,9 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
     return (body.data || []).map((m) => m.id).filter(Boolean);
   }
 
-  function refuseUnnamed() {
-    if (namesItsModel(endpoint)) throw throwing("No model is named for this service.", "unnamedModel");
-  }
-
   async function modelName() {
     if (chosen) return chosen;
-    refuseUnnamed();
+    if (namesItsModel(endpoint)) throw throwing("No model is named for this service.", "unnamedModel");
     const ids = await listModels();
     chosen = pickModel(ids);
     if (!chosen) throw throwing("The endpoint has no model loaded.", "noModel");
@@ -467,16 +504,13 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
        a question of its own, the one route every reading takes: some
        services answer the common shape there and list their models only in
        their own (Anthropic, which wants a header of its own for the list).
-       Only without a name is the endpoint asked what it has. */
+       Without a name the endpoint is first asked what it has, and the model
+       a reading would take is asked the same question. A model that refused
+       every switch for its thinking thinks, though the service hides it. */
     async test() {
-      if (chosen) {
-        thought = false;
-        await backend.chat({ system: "Reply with OK.", user: "OK?", maxTokens: 32, temperature: 0 });
-        return { reachable: true, models: [chosen], chosen, thinks: thought };
-      }
-      refuseUnnamed();
-      const ids = await listModels();
-      return { reachable: true, models: ids, chosen: pickModel(ids) };
+      thought = false;
+      await backend.chat({ system: "Reply with OK.", user: "OK?", maxTokens: 32, temperature: 0 });
+      return { chosen, thinks: thought || refused.has("thinking") };
     },
     /* Which rung of the reasoning ladder this endpoint turned out to want.
        Found once and kept: a model does not change its mind between two
@@ -487,10 +521,18 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
     /* `onPlain(why)` hears where a question asked with thinking was asked
        without it after all: `{ kind: "refused" | "room" | "time", status,
        detail }`. `onCut()` hears an answer that ended for want of room
-       (finish_reason "length") with something written. */
-    async chat({ system, user, maxTokens, temperature, think = "", onPlain = null, onCut = null }) {
+       (finish_reason "length") with something written. `thorough`: a question
+       of a reading that thinks only where the reader chose so. The room for
+       thinking is added here; a question with `think` keeps it where it is
+       asked without after all. */
+    async chat({ system, user, maxTokens, temperature, think = "", thorough = false, onPlain = null, onCut = null }) {
       const name = await modelName();
-      if (think) {
+      if (thorough && choice === "thorough" && !unthinking) {
+        const said = await thinking({ name, system, user, maxTokens, temperature, think: "low", onCut, timeout: THOROUGH_TIMEOUT_MS });
+        if (typeof said === "string") return said;
+        unthinking = true;
+      }
+      if (think && !open) {
         const thought = await thinking({ name, system, user, maxTokens, temperature, think, onCut });
         if (typeof thought === "string") return thought;
         onPlain?.(thought.plain);
@@ -507,11 +549,14 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
            text. */
         const used = reasoning;
         const without = refused;
+        const switched = quiet;
+        const given = room;
+        const allowed = maxTokens + (think && !open ? THINKING_ROOM : given);
         const ask = (state) => request(
           "/chat/completions",
           {
             method: "POST",
-            body: JSON.stringify(chatPayload({ model: name, system, user, maxTokens, temperature, quiet, ...state })),
+            body: JSON.stringify(chatPayload({ model: name, system, user, maxTokens: allowed, temperature, quiet: switched, ...state })),
           },
           REQUEST_TIMEOUT_MS,
         );
@@ -521,7 +566,15 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
           if (thoughtIn(body)) thought = true;
           return readAnswer(body, onCut);
         } catch (error) {
-          if (reasoning !== used || refused !== without) continue;
+          if (reasoning !== used || refused !== without || quiet !== switched || room !== given) continue;
+          if (open && error.roomRefused && room !== SMALLER_ROOM) {
+            room = SMALLER_ROOM;
+            continue;
+          }
+          if (error.refusedField === "thinking" && error.otherSwitch) {
+            quiet = error.otherSwitch;
+            continue;
+          }
           if (error.refusedField && !without.has(error.refusedField)) {
             refused = new Set([...without, error.refusedField]);
             continue;
@@ -547,11 +600,14 @@ export function createLlmBackend({ endpoint, apiKey, model }, fetchImpl = fetch)
             reasoning = next;
             continue;
           }
+          if (open && error.onlyReasoned) {
+            throw throwing(`${name} spent all its room on thinking and never wrote an answer.`, "thinking", { model: name, detail: "", open: true });
+          }
           /* The end of the ladder, and the failure was about thinking: this
              model cannot be made to answer without it. Say that, rather than
              hand on "it never wrote an answer" — the reader can act on the
              first and not on the second. */
-          if (error.reasoningRefused || error.onlyReasoned) {
+          if (!open && (error.reasoningRefused || error.onlyReasoned)) {
             /* What the endpoint said is kept: for a refusal it is often the
                whole of the explanation, and without it the reader is left
                with "answered 400 Bad Request". */

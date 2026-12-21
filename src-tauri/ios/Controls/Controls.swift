@@ -4,7 +4,6 @@
    (`textHandedOver` in src/platform/env.js). What was copied is read by the
    app, not here: an extension that read it would ask the reader twice.
 
-     Open Triglosa                triglosa://open
      Translate copied text        triglosa://read?from=clipboard   (nothing copied: the app opens)
      New translation              triglosa://read
      Flashcard from copied text   triglosa://card?from=clipboard   (no text copied: a blank card)
@@ -36,10 +35,6 @@ private func button<Action: AppIntent>(_ kind: String, _ name: LocalizedStringRe
   .displayName(name)
 }
 
-struct OpenAppControl: ControlWidget {
-  var body: some ControlWidgetConfiguration { button("open", "Open Triglosa", Image("triglosa.open"), OpenAppIntent()) }
-}
-
 struct ReadClipboardControl: ControlWidget {
   var body: some ControlWidgetConfiguration {
     button("read-clipboard", "Translate copied text", Image("triglosa.read.clipboard"), ReadClipboardIntent())
@@ -67,7 +62,6 @@ struct ReadPhotoControl: ControlWidget {
 @main
 struct TriglosaControls: WidgetBundle {
   var body: some Widget {
-    OpenAppControl()
     ReadClipboardControl()
     NewReadingControl()
     CardFromClipboardControl()

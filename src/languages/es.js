@@ -237,6 +237,8 @@ export default {
     ],
     /* The forms among them that carry no person, the infinitive first. */
     nonFinite: ["infinitivo", "gerundio", "participio"],
+    /* The level each tense is first taught at, after the Plan curricular del Instituto Cervantes, whose bands (A1-A2, B1-B2) are split as the other inventories split them. */
+    tenseLevels: { "presente": "A1", "pretérito indefinido": "A2", "pretérito imperfecto": "A2", "futuro simple": "B1", "condicional": "B1", "subjuntivo presente": "B1", "subjuntivo imperfecto": "B2", "imperativo": "A1", "pretérito perfecto": "A2", "pretérito pluscuamperfecto": "B1", "futuro compuesto": "B2", "condicional compuesto": "B2", "subjuntivo perfecto": "B2", "subjuntivo pluscuamperfecto": "B2", "futuro perifrástico": "A1", "infinitivo": "A1", "gerundio": "A2", "participio": "A2" },
     genders: ["masculine", "feminine"],
   },
   /* Where a conjugation table for this language lives. A verb row offers it

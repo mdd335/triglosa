@@ -18,6 +18,7 @@
    2026-11-25) — nor the AI model and its key, the shortcuts, the window. */
 
 import { merge, normalizeMemory, withMeaningLanguages } from "./memory.js";
+import { normalizeSettings } from "./settings.js";
 
 export const FORMAT = 2;
 
@@ -195,8 +196,13 @@ function withShared(settings, file, own) {
     const at = counted(theirs.at, file.since);
     const mine = counted(next.sync?.stamps?.[group], own.since);
     const first = (file.since || Infinity) < (own.since || Infinity);
-    if (at < mine || (at === mine && !first) || same(of(next), theirs.value)) continue;
-    next = into(next, theirs.value);
+    if (at < mine || (at === mine && !first)) continue;
+    /* Compared as it would be kept here: another version's file leaves
+       things out or has them in another shape, and would otherwise count
+       as something new every time. */
+    const laid = into(next, theirs.value);
+    if (same(of(next), of(normalizeSettings(laid)))) continue;
+    next = laid;
     next = { ...next, sync: { ...next.sync, stamps: { ...(next.sync?.stamps || {}), [group]: at } } };
   }
   return next;

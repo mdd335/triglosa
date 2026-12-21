@@ -121,10 +121,12 @@ export function wordsPrompt({ code, name, languages, levels, retry, lookup = nul
     /* A lookup has no verb table beside it, and a looked-up verb form is
        often exactly what is hard: its base form, person and tense are asked
        after this (ask.js). Without saying so, a note named the form instead
-       of the verb — "past tense of ir; verb conjugation" (run fifty-four). */
+       of the verb — "past tense of ir; verb conjugation" (run fifty-four).
+       In a longer text the form has a section of its own, so there a verb
+       counts for what it means alone (run 183). */
     lookup
       ? "- A verb form counts like any other word: <term> is the form as the text has it, and <meaning> and <note> are about the verb itself. Its base form, person and tense are shown beside it, so <note> never names the form or how it is built - only what the verb means. A fixed expression built around a verb counts as the whole expression."
-      : "- NOT a single verb: verb forms have a table of their own. A fixed expression built around a verb does count.",
+      : "- A verb counts like any other word where the verb itself is new to the reader, never for its form alone: <meaning> and <note> are about the verb, and <note> never names the form or how it is built. A fixed expression built around a verb counts as the whole expression.",
     "",
     "SELECTION:",
     own
@@ -161,7 +163,7 @@ export function wordsPrompt({ code, name, languages, levels, retry, lookup = nul
     lookup?.inSentence
       ? `- <term> is copied EXACTLY from the ${source} text: same spelling, same capitalisation, same inflected form, one contiguous piece. Only where the words of a fixed expression stand apart in the sentence, <term> is the whole expression in its dictionary form. Never invented.`
       : `- <term> is copied EXACTLY from the ${source} text: same spelling, same capitalisation, same inflected form, one contiguous piece. Never a dictionary form, never invented.`,
-    `- <meaning> is the ${reader} equivalent, no article, no sentence. Where ${reader} renders the term with different words in different uses, give two, separated by a comma, the one fitting this text first - never two ${reader} words that mean the same thing. For an abbreviation, what it stands for; for a proper name, what kind of thing it is.`,
+    `- <meaning> is the ${reader} equivalent, no article, no sentence. Where ${reader} renders the term with different words in different uses, give two, separated by a comma, the one fitting this text first - never two ${reader} words that mean the same thing. Write it as a ${reader} dictionary lists a word: a verb in the infinitive, a noun in the singular, an adjective in its basic form. For an abbreviation, what it stands for; for a proper name, what kind of thing it is.`,
     /* Not "what the thing is here": measured over 41 explanations, that
        wording produced notes that retold the sentence instead of explaining
        the word. See the note in prompts/marked.js. And "no full sentence"
@@ -192,6 +194,10 @@ export function wordsPrompt({ code, name, languages, levels, retry, lookup = nul
       : lookup
       ? [`- <known> is how many ${source} learners at level ${level} know the term without looking it up: most, some or few. Be honest: a word of daily life is known by most.`]
       : []),
+    /* Between close languages the note came back in the text's, most of all
+       Italian for a Portuguese reader; this, with the line that ends the
+       input (writtenIn), cut that to a third (run 189). */
+    ...(own ? [] : [`- <term> alone is ${source}. <meaning> and <note> are written in ${reader}, never in ${source} and never in any third language.`]),
     "- The angle brackets mark the fields. Do not write them.",
     "- No numbering, no bullets, no quotation marks, no headings, no extra text.",
     "- The input may be a single word or a short phrase instead of a sentence. Judge it the same way.",

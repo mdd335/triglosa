@@ -26,6 +26,11 @@ export default {
     ],
     /* The forms among them that carry no person, the infinitive first. */
     nonFinite: ["المصدر", "اسم الفاعل", "اسم المفعول"],
+    /* The level each tense is first taught at, after a university course plan (Vienna); no CEFR inventory for Arabic was found. */
+    /* A form is built around its root, not onto a stem: whether it is
+       irregular cannot be read off its spelling. */
+    stemmed: false,
+    tenseLevels: { "الماضي": "A2", "المضارع": "A1", "الأمر": "A2", "المصدر": "B1", "اسم الفاعل": "B1", "اسم المفعول": "B1" },
     genders: ["masculine", "feminine"],
   },
   /* Where a conjugation table for this language lives. A verb row offers it

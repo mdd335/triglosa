@@ -36,6 +36,8 @@ export default {
     ],
     /* The forms among them that carry no person, the infinitive first. */
     nonFinite: ["инфинитив", "причастие", "деепричастие"],
+    /* The level each tense is first taught at, after the Russian state standard for Russian as a foreign language (TORFL). */
+    tenseLevels: { "настоящее время": "A1", "прошедшее время": "A1", "будущее время": "A1", "повелительное наклонение": "A1", "сослагательное наклонение": "B1", "инфинитив": "A1", "причастие": "B1", "деепричастие": "B1" },
     genders: ["masculine", "feminine", "neuter"],
   },
   /* Where a conjugation table for this language lives. A verb row offers it

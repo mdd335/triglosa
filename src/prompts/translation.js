@@ -57,17 +57,24 @@ export function readerSpelling(code) {
    three, or "general", which marks nothing. Allowed an empty note, the
    cloud model leaves one line in three without and writes such a note in
    one entry of twenty-five instead of one of six; the local model never
-   leaves one out (run thirty-nine). */
+   leaves one out (run thirty-nine).
+
+   A line stands for a meaning, and most words get one (author 2026-12-19):
+   asked for up to three translations, and two where there was no third, the
+   models filled the list, and most of what was wrong stood after the first
+   line. Asked this way a word of one meaning gets one line in three of four
+   entries instead of one in six, with fewer wrong, and words of several
+   meanings keep them, a few less beside a sentence (run 185). */
 export function alternativesPrompt({ source, target, reader, spelling, capitalisesNouns }) {
   const capitals = capitalisesNouns
     ? "Write a noun with a capital first letter and every other word in lower case."
     : "Write it in lower case unless it is a proper name.";
   return [
-    `You are a bilingual dictionary. Give up to 3 translations of the input into ${target}, ordered by how common they are.`,
+    `You are a bilingual dictionary. Translate the input into ${target}: one line for each common meaning of the input, the most common first, at most 3 lines.`,
     "",
     "HARD RULES:",
     `1. EVERY translation must be written in ${target}. Never output a word in ${source} or in any third language. If unsure, output fewer lines.`,
-    "2. Output only 2 lines if there is no third good option. Never pad the list.",
+    "2. Most inputs have one common meaning and get ONE line. A second or third line is only for a clearly different common meaning of the input itself, or for the word another region uses for the same thing. Never a near-synonym, never a rare or doubtful sense. Where the input does have two or three common meanings, give each its line.",
     "3. Format per line, nothing else: <translation> | <note>",
     `4. <note> is in ${reader}, at most four words: register, region or usage.${spelling ? ` ${spelling}` : ""}`,
     `5. Where regional usage differs, say so in <note>, naming the region in ${reader}. Where it does not, say what sets this translation apart from the other lines - what it is said of, or that it is more formal, colloquial, dated, technical. Only the first line may be the usual one. A note that would fit any word says nothing: leave <note> empty rather than write one.`,
@@ -86,11 +93,10 @@ export function alternativesPrompt({ source, target, reader, spelling, capitalis
    step in front of this question added nothing more
    (runs twenty-eight and twenty-nine). The lines after it are the input's
    other meanings, so that the entry stays a dictionary: without that rule
-   the sentence turned them into near-synonyms of the one sense. Allowed two
-   near-synonyms where there was no other meaning, the cloud model gave them
-   in two entries of three, and dressed some up as meanings of their own;
-   held to one in all, and fewer lines called a good answer, it gives them
-   in one of ten (run thirty).
+   the sentence turned them into near-synonyms of the one sense. A
+   near-synonym is none of them but where another region uses that word, and
+   the other meanings are asked for only where the input has them: told that
+   it has them, the models padded again (run 185).
 
    The note of another meaning is that meaning in the reader's language,
    which the window sets like a translation. The "=" in front tells it from
@@ -135,8 +141,8 @@ export function alternativesInput({ source, target, reader = target, text, sente
     lines.push(
       `The input stands in this sentence: ${sentence}`,
       "First line: the translation that fits the input in that sentence.",
-      `Then one line for each OTHER common meaning of the input, at most two, most common first; ${note}.`,
-      "A near-synonym of the first line is not another meaning. Give at most one near-synonym in all, and only if it is used differently (more formal, colloquial, regional). One or two lines are a good answer.",
+      `Then, only where the input has OTHER common meanings, one line for each, at most two, most common first; ${note}.`,
+      "A near-synonym of the first line is not another meaning: give one only where another region uses that word. One line is a good answer.",
     );
   }
   return lines.join("\n");

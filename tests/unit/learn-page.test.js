@@ -15,7 +15,7 @@ globalThis.MouseEvent = dom.window.MouseEvent;
 globalThis.KeyboardEvent = dom.window.KeyboardEvent;
 
 const { emptyMemory, withCard } = await import("../../src/memory.js");
-const { saveSettings } = await import("../../src/platform/store.js");
+const { loadSettings, saveSettings } = await import("../../src/platform/store.js");
 const { normalizeSettings } = await import("../../src/settings.js");
 const { roundStore } = await import("../../src/platform/kept.js");
 const { LIST_ASKED, REVIEW_ASKED, learnPage: openLearnPage } = await import("../../src/ui/learn-page.js");
@@ -168,6 +168,43 @@ test("a word taken off shows its note with the way back in the vocabulary's and 
   }
 });
 
+test("the reviews' loudspeaker says the word in sight as it is switched on, stops as it is switched off, and is kept", async () => {
+  const heard = [];
+  let stopped = 0;
+  globalThis.speechSynthesis = { getVoices: () => [{ lang: "es-ES", localService: true }], speak: (one) => { heard.push(one.text); one.onend?.(); }, cancel: () => { stopped += 1; } };
+  globalThis.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+  try {
+    await saveSettings(normalizeSettings({ languages: ["de", "es"], welcome: false, learn: { speak: false } }));
+    const memory = withCard(emptyMemory(), { language: "es", word: "la mesa", now: Date.now() - 3600e3, card: { meaning: "Tisch", note: "" } });
+    localStorage.setItem("triglosa.memory", JSON.stringify(memory));
+    const root = document.createElement("div");
+    document.body.append(root);
+    await learnPage({ root, makeCard: () => {}, inWindow: false });
+    root.querySelector(".learn-today-row").click();
+    root.querySelector(".learn-way button[data-icon=review]").click();
+    const voice = () => root.querySelector(".learn-auto-speak");
+    await settle();
+    assert.deepStrictEqual(heard, []);
+    voice().click();
+    await settle();
+    assert.strictEqual(voice().dataset.icon, "speak");
+    assert.deepStrictEqual(heard, ["la mesa"]);
+    assert.strictEqual((await loadSettings()).learn.speak, true);
+    const before = stopped;
+    voice().click();
+    await settle();
+    assert.ok(stopped > before);
+    assert.deepStrictEqual(heard, ["la mesa"]);
+    assert.strictEqual((await loadSettings()).learn.speak, false);
+    /* Ended, or the next test's line would lead back into them. */
+    root.querySelector(".way-back").click();
+  } finally {
+    delete globalThis.speechSynthesis;
+    delete globalThis.SpeechSynthesisUtterance;
+  }
+});
+
 test("reviews left without being ended are gone back into from the language's line, the answer shown and the last answer still to be taken back; ended, the line leads to the page", async () => {
   await saveSettings(normalizeSettings({ languages: ["de", "es"], welcome: false }));
   let memory = emptyMemory();
@@ -210,6 +247,36 @@ test("reviews left without being ended are gone back into from the language's li
   root.querySelector(".way-back").click();
   root.querySelector(".learn-today-row").click();
   assert.ok(root.querySelector(".learn-ways"), "ended: the language's page");
+  root.remove();
+});
+
+test("an answer in the reviews shows the next card at once, before the file is written, and the same card stands once it is", async () => {
+  await saveSettings(normalizeSettings({ languages: ["de", "es"], welcome: false }));
+  let memory = emptyMemory();
+  for (const [word, meaning] of [["el cajón", "Schublade"], ["la cocina", "Küche"], ["la mesa", "Tisch"]]) {
+    memory = withCard(memory, { language: "es", word, now: Date.now() - 3600e3, card: { meaning, note: "" } });
+  }
+  localStorage.setItem("triglosa.memory", JSON.stringify(memory));
+  const root = document.createElement("div");
+  document.body.append(root);
+  await learnPage({ root, makeCard: () => {}, inWindow: false });
+  const settle = async () => { for (let tries = 0; tries < 5; tries += 1) await new Promise((resolve) => setTimeout(resolve, 5)); };
+  root.querySelector(".learn-today-row").click();
+  root.querySelector(".learn-way button[data-icon=review]").click();
+  const first = root.querySelector(".learn-review-card").textContent;
+  root.querySelector(".learn-review-answers button").click();
+  const before = localStorage.getItem("triglosa.memory");
+  root.querySelectorAll(".learn-review-answers button")[2].click();
+  /* Nothing awaited: the file is still as it was. */
+  assert.strictEqual(localStorage.getItem("triglosa.memory"), before, "not written yet");
+  const next = root.querySelector(".learn-review-card").textContent;
+  assert.notStrictEqual(next, first, "the next card at once");
+  assert.strictEqual(root.querySelectorAll(".learn-review-answers button").length, 1, "its question side");
+  assert.ok(root.querySelector(".learn-undo"), "the answer can be taken back at once");
+  await settle();
+  assert.notStrictEqual(localStorage.getItem("triglosa.memory"), before, "written after");
+  assert.strictEqual(root.querySelector(".learn-review-card").textContent, next, "the same card once written");
+  root.querySelector(".way-back").click();
   root.remove();
 });
 
@@ -365,7 +432,7 @@ test("a help card that is closed takes no room: not drawn at all, so a card belo
   }
 });
 
-test("a word picked in a review's example opens its page in the vocabulary, the way back leading to the card; in a word's page, that page's way back", async () => {
+test("a word picked in a review's example opens its page in the vocabulary, the way back leading to the card; in a word's page, back to that word", async () => {
   const { wordOpenedFrom } = await import("../../src/ui/learn-page.js");
   const review = { language: "ru", review: true, shown: true, card: "ru:можно", word: "", editing: false };
   const opened = wordOpenedFrom(review, "из");
@@ -374,9 +441,102 @@ test("a word picked in a review's example opens its page in the vocabulary, the 
   assert.strictEqual(opened.fromReview, true);
   assert.strictEqual(opened.card, "ru:можно", "back at the same card");
   const story = { language: "ru", practice: true, review: false, word: "" };
-  assert.deepStrictEqual(wordOpenedFrom(story, "из"), { language: "ru", practice: false, review: false, word: "из", editing: false, fromPractice: true });
-  /* Picked in a word's page: its way back, not a story never begun. */
+  assert.deepStrictEqual(wordOpenedFrom(story, "из"), { language: "ru", practice: false, review: false, word: "из", editing: false, fromPractice: true, before: [] });
+  /* Picked in a word's page: back to that word, its own way back kept
+     for after it — not a story never begun (author 2026-12-17). */
   const page = { language: "ru", review: false, word: "можно", editing: false, fromReview: true };
-  assert.deepStrictEqual(wordOpenedFrom(page, "из"), { ...page, word: "из" });
-  assert.deepStrictEqual(wordOpenedFrom({ language: "ru", word: "можно" }, "из"), { language: "ru", word: "из", editing: false });
+  assert.deepStrictEqual(wordOpenedFrom(page, "из"), { ...page, word: "из", before: ["можно"] });
+  assert.deepStrictEqual(wordOpenedFrom({ language: "ru", word: "из", before: ["можно"] }, "в"), { language: "ru", word: "в", editing: false, before: ["можно", "из"] });
+});
+
+test("a new learning day redraws the numbers as the page is shown again, with nothing else changed", async (t) => {
+  await saveSettings(normalizeSettings({ languages: ["de", "es"], welcome: false }));
+  const { createSchedule, dayOf } = await import("../../src/schedule.js");
+  const { withWord } = await import("../../src/memory.js");
+  const schedule = await createSchedule({ fuzz: false });
+  const DAY = 86400e3;
+  const start = Date.now() - 40 * DAY;
+  let memory = withCard(emptyMemory(), { language: "es", word: "el cajón", now: start, card: { meaning: "Schublade", note: "" } });
+  let card = schedule.fresh("el cajón", start);
+  for (const day of [0, 1, 3, 8, 20]) card = schedule.answered(card, 3, start + day * DAY);
+  /* Due tomorrow, at noon: nothing to review today. */
+  const tomorrow = Date.now() + DAY;
+  card = { ...card, due: tomorrow };
+  memory = withWord(memory, { language: "es", word: "el cajón", cards: { recognize: card, produce: card }, now: start });
+  localStorage.setItem("triglosa.memory", JSON.stringify(memory));
+  const root = document.createElement("div");
+  document.body.append(root);
+  await learnPage({ root, makeCard: () => {}, inWindow: false });
+  const before = root.querySelector(".learn-today-row").textContent;
+  assert.notStrictEqual(dayOf(tomorrow), dayOf(Date.now()));
+  t.mock.method(Date, "now", () => tomorrow + 3600e3);
+  document.dispatchEvent(new window.Event("visibilitychange"));
+  const after = root.querySelector(".learn-today-row").textContent;
+  assert.notStrictEqual(after, before, "the word due today is counted");
+});
+
+test("a word pack taken off goes as a whole, its words alone, and comes back on the note's way back", async () => {
+  let memory = emptyMemory();
+  for (const word of ["la sartén", "el horno", "el cajón"]) memory = withCard(memory, { language: "es", word, now: Date.now() - 3600e3, card: { meaning: word, note: "" } });
+  for (const word of ["la sartén", "el horno"]) memory.words[`es:${word}`] = { ...memory.words[`es:${word}`], imported: true, pack: "Küche" };
+  localStorage.setItem("triglosa.memory", JSON.stringify(memory));
+  const root = document.createElement("div");
+  document.body.append(root);
+  const page = await learnPage({ root, makeCard: () => {}, inWindow: false });
+  await page.open(LIST_ASKED);
+  const filter = root.querySelector(".learn-filter select");
+  filter.value = "pack:Küche";
+  filter.dispatchEvent(new window.Event("change"));
+  root.querySelector(".learn-pack-remove").click();
+  const kept = () => JSON.parse(localStorage.getItem("triglosa.memory")).words;
+  for (let tries = 0; tries < 20 && !kept()["es:el horno"].removed; tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepStrictEqual(Object.values(kept()).filter((entry) => entry.removed).map((entry) => entry.word).sort(), ["el horno", "la sartén"]);
+  assert.ok(!root.querySelector(".learn-pack-remove"), "the list shows all again");
+  const note = document.querySelector(".learn-removed");
+  assert.match(note.textContent, /2 Vokabeln aus „Küche“ entfernt/);
+  note.querySelector("button").click();
+  for (let tries = 0; tries < 20 && kept()["es:el horno"].removed; tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(Object.values(kept()).every((entry) => !entry.removed && (entry.word === "el cajón" || entry.pack === "Küche")));
+  root.remove();
+});
+
+/* An import taken off and its way back taken (a persona, 2026-12-18): the
+   list stood on all words after it; it goes back to that import's words,
+   as a word taken back goes back to where it stood. */
+test("an import taken off and brought back by its way back lists that import's words again", async () => {
+  await saveSettings(normalizeSettings({ languages: ["de", "es"], welcome: false }));
+  let memory = emptyMemory();
+  memory = withCard(memory, { language: "es", word: "el cajón", now: Date.now() - 3600e3, card: { meaning: "Schublade", note: "" } });
+  for (const word of ["la olla", "el horno"]) {
+    memory = withCard(memory, { language: "es", word, now: Date.now() - 3600e3, card: { meaning: word, note: "" } });
+    const id = Object.keys(memory.words).find((key) => memory.words[key].word === word);
+    memory.words[id] = { ...memory.words[id], imported: true, pack: "Küche" };
+  }
+  localStorage.setItem("triglosa.memory", JSON.stringify(memory));
+  const sheet = document.createElement("div");
+  const root = document.createElement("div");
+  sheet.append(root);
+  document.body.append(sheet);
+  const page = await learnPage({ root, makeCard: () => {}, inWindow: true, leaveFromList: true });
+  const settle = async (done) => {
+    for (let tries = 0; tries < 50 && !done(); tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  try {
+    await page.open(LIST_ASKED);
+    const filter = () => root.querySelector(".learn-filter select");
+    filter().value = "pack:Küche";
+    filter().dispatchEvent(new window.Event("change"));
+    await settle(() => root.querySelector(".learn-pack-remove"));
+    root.querySelector(".learn-pack-remove").click();
+    await settle(() => document.querySelector(".learn-removed"));
+    assert.strictEqual(filter().value, "all");
+    document.querySelector(".learn-removed button").click();
+    await settle(() => filter().value === "pack:Küche");
+    assert.strictEqual(filter().value, "pack:Küche");
+    assert.strictEqual(root.querySelectorAll(".learn-rows .learn-row").length, 2);
+  } finally {
+    page.stop();
+    sheet.remove();
+    document.querySelector("body > .learn-removed")?.remove();
+  }
 });

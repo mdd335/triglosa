@@ -11,6 +11,7 @@ globalThis.window = dom.window;
 globalThis.document = dom.window.document;
 
 const { copiedText, letMarkGo, onTouchMark, watchSelection } = await import("../../src/ui/selection.js");
+const { HOLD } = await import("../../src/ui/marking.js");
 
 function panel(text) {
   const box = document.createElement("div");
@@ -480,4 +481,74 @@ test("on a phone a mark let go from outside takes its row with it", () => {
   assert.deepStrictEqual(marked(box), []);
   assert.strictEqual(button().hidden, true);
   letMarkGo();
+});
+
+/* Author 2026-12-21: a finger held on a word marks it while still down, as
+   the phone's own text does, and looks nothing up; swept sideways from
+   there it marks on, swept up or down the page scrolls and the mark goes. */
+test("on a phone a finger held on a word marks it while down, and scrolled after lets it go", (t) => {
+  globalThis.TRIGLOSA_SYSTEM = "ios";
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const fromPoint = document.elementFromPoint;
+  try {
+    const box = panel("el casco antiguo de la ciudad");
+    const words = [...box.querySelectorAll(".w")];
+    const picks = [];
+    const heard = [];
+    const stop = onTouchMark((mark) => heard.push(mark && mark.touching));
+    watchSelection(box, 1, (choice) => picks.push(choice));
+    /* Not yet held: nothing marked. */
+    touch("touchstart", words[1]);
+    t.mock.timers.tick(HOLD - 50);
+    assert.deepStrictEqual(marked(box), []);
+    /* Held: marked while the finger is down, the row already standing. */
+    t.mock.timers.tick(50);
+    assert.deepStrictEqual(marked(box), ["casco"]);
+    assert.strictEqual(heard.at(-1), true, "still touching");
+    assert.strictEqual(button().hidden, false);
+    /* Lifted: nothing looked up, the mark stays, no click after it. */
+    const lifted = touch("touchend", words[1]);
+    assert.ok(lifted.defaultPrevented);
+    assert.deepStrictEqual(picks, []);
+    assert.deepStrictEqual(marked(box), ["casco"]);
+    assert.strictEqual(heard.at(-1), false, "lifted");
+    /* Held, then swept sideways: marks on from the word held. */
+    document.elementFromPoint = (x) => (x < 20 ? words[2] : words[4]);
+    touch("touchstart", words[2], 10, 10);
+    t.mock.timers.tick(HOLD);
+    assert.deepStrictEqual(marked(box), ["antiguo"]);
+    const swept = touch("touchmove", words[2], 60, 12);
+    assert.ok(swept.defaultPrevented, "a sideways sweep does not scroll");
+    touch("touchend", words[2]);
+    assert.deepStrictEqual(marked(box), ["antiguo", "de", "la"]);
+    assert.deepStrictEqual(picks, []);
+    /* Held, then swept up or down: the page scrolls and the mark goes. */
+    touch("touchstart", words[5], 10, 10);
+    t.mock.timers.tick(HOLD);
+    assert.deepStrictEqual(marked(box), ["ciudad"]);
+    const scrolled = touch("touchmove", words[5], 12, 60);
+    assert.ok(!scrolled.defaultPrevented);
+    touch("touchend", words[5]);
+    assert.deepStrictEqual(marked(box), []);
+    assert.strictEqual(button().hidden, true);
+    /* A finger that moves off before the time marks nothing when it would
+       have been held. */
+    touch("touchstart", words[0], 10, 10);
+    touch("touchmove", words[0], 12, 60);
+    t.mock.timers.tick(HOLD);
+    touch("touchend", words[0]);
+    assert.deepStrictEqual(marked(box), []);
+    assert.deepStrictEqual(picks, []);
+    /* A tap stays the lookup at once. */
+    touch("touchstart", words[3]);
+    touch("touchend", words[3]);
+    t.mock.timers.tick(HOLD);
+    assert.deepStrictEqual(picks, [{ panel: 1, start: 17, end: 19 }]);
+    assert.deepStrictEqual(marked(box), []);
+    stop();
+    box.remove();
+  } finally {
+    document.elementFromPoint = fromPoint;
+    delete globalThis.TRIGLOSA_SYSTEM;
+  }
 });

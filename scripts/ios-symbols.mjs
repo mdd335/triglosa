@@ -1,7 +1,6 @@
 /* The Control Center's symbols (author 2026-11-06): Triglosa's own, filled
    and in two tones as the system's own controls are, or in one where the
-   control draws only one. Open Triglosa is the app's mark, a book with lines
-   of text on its pages as on the app's icon; the others are the
+   control draws only one: the
    translation's three rows as the app's bar has them (a reading, author
    2026-11-25) or the app's card (a card), each with a badge at the bottom
    right — a plus for something new, the app's clipboard for what was
@@ -29,8 +28,8 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /* A 16-unit square as 100-point type sets it, centred on the middle of the
-   capitals: the book and the card themselves as wide as the
-   system's book and rectangle (`--sizes`), a badge standing out over
+   capitals: the rows and the card themselves about as wide as the
+   system's rectangle (`--sizes`), a badge standing out over
    them as the system's do. */
 const SCALE = 7.6;
 const MIDDLE = -35.27;
@@ -39,33 +38,6 @@ const SIDE = 12;
 
 /* ---- The drawings, on the 16-unit square ---- */
 
-/* The menu bar's mark, an open book, as it stands in its own file, put on
-   the square: its outline filled, its spine a gap, lines of text of several
-   lengths on each page as the app's icon has them: the book bright, its
-   lines in the lighter tone. */
-function book({ fit = 0.8 } = {}) {
-  const svg = readFileSync(join(root, "src-tauri/icons/tray.svg"), "utf8");
-  const outline = svg.match(/<path d="([^"]*Z)"/)[1];
-  const place = (x, y) => [8 + (x - 12) * fit, 8 + (y - 12) * fit];
-  /* Along a page's top edge, which falls toward the spine, a little less
-     steeply than the edge. */
-  const top = (x) => 5.3 + (x - 5.69) / 4.5;
-  /* Left-aligned as text is, the longest in the middle of its page. */
-  const left = [[4.7, 9.5, 3.4], [4.7, 8.9, 6.1], [4.7, 7.7, 8.8]];
-  const right = [[14.5, 18.7, 3.4], [14.5, 19.3, 6.1], [14.5, 17.5, 8.8]];
-  const lines = [
-    ...left.map(([from, to, below]) => `M${from} ${top(from) + below}L${to} ${top(to) + below}`),
-    ...right.map(([from, to, below]) => `M${from} ${top(24 - from) + below}L${to} ${top(24 - to) + below}`),
-  ].join("");
-  return [
-    { layer: 0, op: "fill", svg: `<path d="${outline}"/>`, place },
-    { layer: 0, op: "stroke", width: 1.9 * fit, svg: `<path d="${outline}"/>`, place },
-    { op: "cut", width: 0.9, svg: '<path d="M12 6.2V20.4"/>', place },
-    { op: "cut", width: 1.05, svg: `<path d="${lines}"/>`, place },
-    { layer: 1, op: "stroke", width: 1.05, svg: `<path d="${lines}"/>`, place },
-  ];
-}
-const BOOK_ALONE = [{}, { secondary: true, hiddenAlone: true }];
 /* The badge's layer, outside the margins (template). */
 const BADGE = { badge: true };
 
@@ -96,7 +68,7 @@ const CARD_BADGE = { x: 15.4, y: 13.6, r: 4.6 };
 
 /* The four corners of a frame round what is to be read, as the system's
    own scanning symbols (text, a code) have them, in the lighter tone
-   (author 2026-11-13): the book is what is read. */
+   (author 2026-11-13): the rows are what is read. */
 function corners(layer = 2) {
   const [low, high, arm, r] = [1, 15, 3.5, 1.8];
   const corner = (x, y, dx, dy) =>
@@ -132,9 +104,8 @@ function badge(at, layer, mark) {
 }
 
 /* What was copied is read with the clipboard, something new with the plus:
-   on the book a reading, on the card a card. */
+   on the rows a reading, on the card a card. */
 export const SYMBOLS = [
-  { name: "triglosa.open", layers: BOOK_ALONE, steps: () => book() },
   { name: "triglosa.read.clipboard", layers: [{ secondary: true }, BADGE], steps: () => [...rows(), ...badge(ROWS_BADGE, 1, "clipboard")] },
   { name: "triglosa.read.new", layers: [{ secondary: true }, BADGE], steps: () => [...rows(), ...badge(ROWS_BADGE, 1, "plus")] },
   { name: "triglosa.card.clipboard", layers: [{ secondary: true }, BADGE], steps: () => [...card(), ...badge(CARD_BADGE, 1, "clipboard")] },
@@ -290,14 +261,12 @@ function placed(path, place = (x, y) => [x, y]) {
   });
 }
 
-/* Every symbol's layers and steps, as ios-symbols.swift reads them. */
 /* A symbol's layers and steps, as ios-symbols.swift reads them. */
 function drawing(layers, steps) {
   return {
     layers: layers.length,
     secondary: layers.map((layer) => Boolean(layer.secondary)),
     badge: layers.map((layer) => Boolean(layer.badge)),
-    hiddenAlone: layers.map((layer) => Boolean(layer.hiddenAlone)),
     steps: steps().map(({ op, svg, place, width, layer }) => ({
       op, layer, path: placed(commands(svg), place), ...(width ? { width: width * SCALE } : {}),
     })),
@@ -322,9 +291,8 @@ const COLUMNS = [["Ultralight-S", 559.711], ["Regular-S", 1449.84], ["Black-S", 
 
 const round = (value) => +value.toFixed(3);
 
-/* Each layer a class for each way of drawing: in one tone a layer that only
-   fills a hole cut for it is left out, so the hole shows; in two the
-   lighter tone is the secondary one. */
+/* Each layer a class for each way of drawing: in two tones the lighter one
+   is the secondary. */
 function template(name, layers, { layers: paths, box, boxes }) {
   /* Centred halfway between the shape alone and the shape with its badge
      (author 2026-11-06): on the shape alone, as the system places its own,
@@ -338,7 +306,7 @@ function template(name, layers, { layers: paths, box, boxes }) {
   const wide = shapeMaxX - shapeMinX + 2 * SIDE;
   const minX = centre - wide / 2 + SIDE;
   const style = layers.flatMap((layer, index) => [
-    `.monochrome-${index} {fill:#000000${layer.hiddenAlone ? ";opacity:0.0" : ""}}`,
+    `.monochrome-${index} {fill:#000000}`,
     `.hierarchical-${index}:${layer.secondary ? "secondary" : "primary"} {fill:${layer.secondary ? "#8E8E93" : "#212121"}}`,
   ]).join("\n");
   return [

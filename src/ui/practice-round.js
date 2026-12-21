@@ -111,7 +111,7 @@ export function practiceRound({ language, reader = "", wish = "", most = PRACTIC
         });
         if (found?.length) {
           told.plain = found.plain || null;
-          build(told, found);
+          build(told, found, await alignedOf(found));
         } else told.status = "failed";
       } catch (error) {
         Object.assign(told, { status: "failed", fault: faultOf(error) });
@@ -122,12 +122,28 @@ export function practiceRound({ language, reader = "", wish = "", most = PRACTIC
     return told;
   }
 
+  /* Which words became which, asked once for the story before it is
+     built: a word the model used of its own accord is asked only where
+     the aligner says what it became, and the hover once an answer is
+     shown reads the same. None where there is no aligner or it failed. */
+  async function alignedOf(found) {
+    if (!ask.align) return null;
+    try {
+      const answers = await ask.align(found.map((one) => ({ source: one.sentence, target: one.translation })));
+      return Array.isArray(answers) && answers.length === found.length ? answers : null;
+    } catch {
+      return null;
+    }
+  }
+
   /* The story's sentences, each asked the way its cards are due — a
      sentence holding none of the words too, with nothing but itself to
      answer: the reader asked for so many sentences. */
-  function build(told, found) {
+  function build(told, found, answers) {
+    if (answers) found = found.map((one, at) => ({ ...one, links: answers[at] }));
     /* A word of the vocabulary the model used of its own accord is asked
-       too, where a meaning of its card stands in the translation. */
+       too, where a meaning of its card stands in the translation, as what
+       the word became where the aligner answered. */
     const spotted = withSpotted(found, told.items, spottableOf(round.skipped) || [], { language, reader });
     told.items = spotted.items;
     found = spotted.sentences;
@@ -136,16 +152,6 @@ export function practiceRound({ language, reader = "", wish = "", most = PRACTIC
     told.sentences = found;
     told.tasks = asked.map(({ way, items, one }, at) => taskOf(told, at, way, items, one));
     told.status = told.tasks.length ? "ready" : "failed";
-    /* Which words became which, for the hover once an answer is shown:
-       the word aligner's, where there is one; asked once for the story. */
-    if (told.status === "ready" && ask.align) {
-      Promise.resolve(ask.align(found.map((one) => ({ source: one.sentence, target: one.translation }))))
-        .then((answers) => {
-          if (!Array.isArray(answers) || answers.length !== found.length) return;
-          found.forEach((one, at) => { one.links = answers[at]; });
-          onChange();
-        }, () => {});
-    }
   }
 
   /* Counted for a story the reader is given, not for one written ahead and

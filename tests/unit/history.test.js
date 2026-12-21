@@ -135,3 +135,15 @@ test("a section left on 'later' by a run that is gone is told from one a live ru
   assert.strictEqual(orphanedLater(gone, "terms"), false, "its run is still waiting on the gate");
   assert.strictEqual(orphanedLater(null, "terms"), false);
 });
+
+test("the sheet's kept reading of a text is shown again under the same settings only", async () => {
+  const { handOver, readingsOf } = await import("../../src/history.js");
+  const done = entry("Hola.", { panels: [], status: { words: "", verbs: "" } });
+  const handed = handOver([entry("Adiós.", { panels: [], status: {} }), done], 1);
+  const taken = readingsOf(handed, "Hola.");
+  assert.deepStrictEqual(taken.map((one) => one.draft), ["Hola."]);
+  assert.strictEqual(keptReading(taken, "Hola.", settings)?.draft, "Hola.");
+  assert.strictEqual(keptReading(taken, "Hola.", { ...settings, languages: ["de", "fr", "es"] }), null,
+    "made for other languages, it is read anew");
+  assert.deepStrictEqual(readingsOf("", "Hola."), []);
+});

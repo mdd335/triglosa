@@ -12,6 +12,9 @@ import test from "node:test";
 import assert from "node:assert";
 import { JSDOM } from "jsdom";
 
+/* A label with the settings as a link, as plain text. */
+const plain = (label) => label((word) => word).join("");
+
 const dom = new JSDOM("<!doctype html><div id=\"app\"></div>", { pretendToBeVisual: true });
 globalThis.window = dom.window;
 globalThis.document = dom.window.document;
@@ -20,6 +23,7 @@ globalThis.Node = dom.window.Node;
 
 const { renderCard } = await import("../../src/ui/card-view.js");
 const { labels } = await import("../../src/ui/labels.js");
+const { icon } = await import("../../src/ui/icons.js");
 
 const de = labels("de");
 const { ankiFields, lineFromModel, meaningsText } = await import("../../src/card.js");
@@ -265,7 +269,8 @@ test("an explanation with nowhere to go says so", () => {
             add: async () => "saved", start: async () => true },
   });
   const hint = without.host.querySelector(".card-field .hint");
-  assert.strictEqual(hint.textContent, de.cardNoteUnmapped);
+  assert.strictEqual(hint.textContent, plain(de.cardNoteUnmapped));
+  assert.strictEqual(hint.querySelector(".text-link")?.textContent, "Einstellungen", "the way to the fields");
   assert.strictEqual(hint.closest(".card-field").querySelector(".name").textContent, de.cardNote);
 });
 
@@ -694,7 +699,7 @@ test("what the reader writes while a field is being filled is not overwritten, a
   await settle();
   await settle();
   assert.match(failing.host.querySelector(".card-status").textContent, /Keine Verbindung/);
-  assert.strictEqual(failing.host.querySelector(".card-meaning").placeholder, "", "the field is the reader's again");
+  assert.strictEqual(failing.host.querySelector(".card-meaning").placeholder, de.vocabularyMeaning, "the field is the reader's again");
 });
 
 test("a sentence and an example are translated either way, from whichever half is written", async () => {
@@ -1351,6 +1356,7 @@ test("a word whose card is kept already is said so as the fields name it; saving
   const save = host.querySelector(".row-button[data-icon='vocabulary']");
   assert.ok(!known.hidden);
   assert.ok(known.textContent.startsWith(de.cardKnown), "written alike, nothing to choose");
+  assert.strictEqual(known.querySelector(".card-notice-line > svg").innerHTML, icon("vocabulary").innerHTML, "the vocabulary's symbol");
   assert.ok(!known.querySelector(".card-known-switch"));
   known.querySelector(".card-known-open").click();
   assert.deepStrictEqual(opened, [CARD.term], "the kept card opens");
@@ -1591,8 +1597,9 @@ test("with no connection to the model, Apple fills the field and the fault says 
   const fill = fillerFor({ endpoint: "http://127.0.0.1:9/v1", model: "m", languages: ["de", "en"] }, { termLanguage: "en", meaningLanguage: "de" }, { backend });
   const answer = await fill({ kind: "word", to: "term", text: "aufräumen" });
   assert.strictEqual(answer.value, "to tidy up");
-  assert.strictEqual(answer.said, de.unreachableByApple);
-  assert.match(answer.said, /^Keine Verbindung zum KI-Modell/);
+  /* The address is this computer's own. */
+  assert.strictEqual(answer.said, de.localUnreachableByApple);
+  assert.match(answer.said, /^Keine Verbindung zum lokalen KI-Modell/);
 });
 
 test("a fill that came with something to say writes the field and says it", async () => {
@@ -2083,4 +2090,82 @@ test("the text's sentence is one at most: its plus goes once it stands, as the n
   assert.match(rule[1], /\.card-notes \*/);
   assert.match(rule[1], /\.card-context \*/);
   assert.match(rule[2], /display:\s*none/);
+});
+
+/* ---- the word put in its base form as the card opened (author 2026-12-13) ---- */
+
+const undoLine = (host) => host.querySelector(".card-based");
+
+test("a word put in its base form as the card opened says so under it, the form met a link that puts it back", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const written = [];
+  renderCard(host,
+    { term: "brazos", termLanguage: "es", meanings: lines("Arme"), meaningLanguage: "de", note: "" },
+    { text: de, reader: "de", anki: null, improveNow: true,
+      improve: async () => ({ term: "el brazo", meanings: lines("der Arm"), note: "" }),
+      learn: { findBase: async () => "el brazo", existing: () => null, save: async () => "new" },
+      fill: async (request) => { written.push(request.text); return [request.text === "brazos" ? "Arme" : "der Arm"]; } });
+  await new Promise((done) => setTimeout(done, 5));
+  const [term] = fieldsIn(host);
+  const line = undoLine(host);
+  assert.strictEqual(term.value, "el brazo");
+  assert.ok(line && !line.hidden, "said under the word");
+  assert.ok(line.textContent.startsWith(de.cardBasedFrom("brazos")));
+  assert.strictEqual(line.querySelector(".learn-review-help-mark").getAttribute("aria-label"), de.cardBaseWhy, "the same question mark as the other way");
+  const back = line.querySelector(".text-link");
+  assert.strictEqual(back.textContent, "brazos", "the form met is the link, as a corrected word's in a reading");
+  assert.ok(host.querySelector(".card-base").hidden, "no suggestion while the word is its base form");
+  /* Put back: the word as met, its meanings written anew, and the
+     suggestion's line takes it the other way. */
+  back.click();
+  assert.strictEqual(term.value, "brazos");
+  await new Promise((done) => setTimeout(done, 0));
+  assert.strictEqual(fieldsIn(host)[1].value, "Arme");
+  assert.ok(line.hidden);
+  const hint = host.querySelector(".card-base");
+  assert.ok(!hint.hidden);
+  assert.strictEqual(hint.querySelector(".card-base-value").textContent, "el brazo");
+  const shown = [...hint.querySelector(".card-notice-text").childNodes].filter((node) => !node.hidden).map((node) => node.textContent).join("");
+  assert.strictEqual(shown, `${de.cardBase}: el brazo`, "short, the base form the link");
+  hint.querySelector(".card-base-take").click();
+  assert.strictEqual(term.value, "el brazo");
+  assert.ok(!line.hidden, "said again, as the card opened");
+  await new Promise((done) => setTimeout(done, 0));
+  assert.strictEqual(fieldsIn(host)[1].value, "der Arm");
+  assert.deepStrictEqual(written, ["brazos", "el brazo"], "written anew each way");
+});
+
+test("an article put before the word is said as well: it can be wrong", () => {
+  const { host } = show({ ...CARD, term: "el gato", seen: "gato", meanings: lines("Katze") });
+  assert.ok(undoLine(host).textContent.startsWith(de.cardBasedFrom("gato")));
+});
+
+test("a verb's card from a reading says the form met; the word typed over, the line goes", () => {
+  const { host, boxes } = show({ ...CARD, seen: "anduvo" });
+  const line = undoLine(host);
+  assert.ok(!line.hidden);
+  assert.strictEqual(line.querySelector(".text-link").textContent, "anduvo");
+  boxes[0].value = "caminar";
+  boxes[0].dispatchEvent(new window.Event("input"));
+  assert.ok(line.hidden);
+});
+
+test("a word as it was met, or a card corrected, says nothing about a base form", () => {
+  assert.ok(undoLine(show({ ...CARD, seen: "andar" }).host)?.hidden ?? true, "met as it stands");
+  assert.ok(undoLine(show({ ...CARD, seen: "Andar" }).host)?.hidden ?? true, "only its capital");
+  assert.ok(undoLine(show(CARD).host)?.hidden ?? true, "nothing met");
+});
+
+/* A blank card says which field is the word and which its meaning: with
+   only the note beside them named, a reader wrote the word into the note
+   (the test persona Lúcia, 2026-12-16). The words are the vocabulary's
+   own columns. */
+test("a blank card names its word and meaning fields as the vocabulary does", () => {
+  const blank = { term: "", termLanguage: "es", meanings: lines(""), meaningLanguage: "de", note: "", choices: ["es"], free: true };
+  const { host } = show(blank);
+  assert.strictEqual(host.querySelector(".card-noted > .card-box").placeholder, de.vocabularyWord);
+  assert.strictEqual(host.querySelector(".card-meaning").placeholder, de.vocabularyMeaning);
+  assert.strictEqual(host.querySelector(".card-aside").placeholder, de.cardAside, "the note keeps its own");
+  host.remove();
 });

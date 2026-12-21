@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
-import { MOST_CHARACTERS, WHOLE_SENTENCE_MAX, SENTENCE_MAX, beginningOf, selectionSpan, sentenceAfter, sentenceAround, sentenceSpan, sentencesOf } from "../../src/sentence.js";
+import { HANDED_MOST, MOST_CHARACTERS, WHOLE_SENTENCE_MAX, SENTENCE_MAX, beginningOf, selectionSpan, sentenceAfter, sentenceAround, sentenceSpan, sentencesOf } from "../../src/sentence.js";
 
 const cut = (text, word, at = text.indexOf(word)) => {
   const found = sentenceAround(text, word, at);
@@ -297,6 +297,17 @@ test("a longer text is cut at a sentence end, by shape and never inside a senten
   assert.ok(first.length <= MOST_CHARACTERS && first.length > MOST_CHARACTERS - sentence.length);
   assert.ok(first.endsWith("Kais."));
   assert.ok(text.startsWith(first));
+});
+
+/* The shell hands one character past HANDED_MOST of an address's text, so a
+   longer one is cut by the same shape and said. */
+test("a text from an address is cut at a sentence end past its own limit", () => {
+  const sentence = "Der Hafen lag still und die Möwen kreisten über den leeren Kais. ";
+  const handed = sentence.repeat(100).slice(0, HANDED_MOST + 1);
+  const { text: first, cut } = beginningOf(handed, HANDED_MOST);
+  assert.strictEqual(cut, true);
+  assert.ok(first.endsWith("Kais.") && first.length <= HANDED_MOST);
+  assert.strictEqual(beginningOf(handed.slice(0, HANDED_MOST), HANDED_MOST).cut, false);
 });
 
 test("a stop that shortens a word is no place to cut", () => {

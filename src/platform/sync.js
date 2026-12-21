@@ -32,6 +32,24 @@ const SLOW = 3000;
 /* How long this device's file may wait for iCloud before the settings say
    so: every file is held a moment after it was written. */
 const HELD_BACK = 10 * 60000;
+/* How many syncs in a row must end in a fault, or in a file of another
+   device not read, before the settings' list marks the syncing page: one
+   alone is mostly a moment offline, gone at the next minute. */
+const FAULT_RUNS = 2;
+const UNREAD_RUNS = 5;
+
+/* Whether the settings' list marks the syncing page: a fault or a warning
+   that has lasted — iCloud full and a newer version at once, a file held
+   back after its ten minutes, a fault from the second sync in a row, a
+   file not read from the fifth. `troubled` counts the syncs in a row that
+   ended in either. */
+export function syncNeedsAttention(state = {}) {
+  if (!state.at) return false;
+  const runs = state.troubled || 0;
+  if (!state.ok) return runs >= FAULT_RUNS;
+  if (state.warning === "unread") return runs >= UNREAD_RUNS;
+  return !!state.warning;
+}
 
 /* What went wrong, by kind, which the settings put into words: iCloud
    Drive off or no iCloud account; no folder chosen yet; the folder not
@@ -200,11 +218,14 @@ export async function syncOnce({ store, place = placeOf, schedule, now = Date.no
     if (JSON.stringify(found.settings) !== JSON.stringify(settings)) {
       const fresh = await app.load();
       let next = fresh;
-      for (const { of, into } of Object.values(SHARED)) {
-        if (JSON.stringify(of(found.settings)) !== JSON.stringify(of(settings))) next = into(next, of(found.settings));
+      for (const [group, { of, into }] of Object.entries(SHARED)) {
+        const was = JSON.stringify(of(settings));
+        /* Changed by the reader meanwhile: the next sync decides. */
+        if (JSON.stringify(of(found.settings)) === was || JSON.stringify(of(fresh)) !== was) continue;
+        next = into(next, of(found.settings));
+        next = { ...next, sync: { ...next.sync, stamps: { ...next.sync.stamps, [group]: found.settings.sync.stamps[group] } } };
       }
-      next = { ...next, sync: { ...next.sync, stamps: { ...next.sync.stamps, ...found.settings.sync.stamps } } };
-      shared = await app.save(next);
+      shared = await app.save(next, { merging: true });
       await app.told();
     }
     if (found.taken || needsWriting(found.mine, memory, shared)) {
@@ -226,12 +247,13 @@ export async function syncOnce({ store, place = placeOf, schedule, now = Date.no
     else if (waiting && now() - unsent >= HELD_BACK) warning = "unsent";
     else if (found.newer) warning = "newer";
     else if (found.unread || files.some((file) => file.unread)) warning = "unread";
-    const done = { ...own, at: now(), ok: true, others: found.others, ...(waiting ? { unsent } : {}), ...(warning ? { warning } : {}) };
+    const troubled = warning ? (state.troubled || 0) + 1 : undefined;
+    const done = { ...own, at: now(), ok: true, others: found.others, ...(waiting ? { unsent } : {}), ...(warning ? { warning, troubled } : {}) };
     await app.writeState(done);
     return done;
   } catch (error) {
     const { warning: _gone, ...before } = state;
-    const failed = { ...before, ...own, at: now(), ok: false, fault: error?.kind || "unknown", detail: error?.detail || String(error?.message || "").slice(0, 80) };
+    const failed = { ...before, ...own, at: now(), ok: false, fault: error?.kind || "unknown", detail: error?.detail || String(error?.message || "").slice(0, 80), troubled: (state.troubled || 0) + 1 };
     await app.writeState(failed);
     return failed;
   }

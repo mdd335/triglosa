@@ -9,7 +9,8 @@
    `icon` is the address of the app's icon, which the window hands in; `key`
    is the shortcut as its field shows it, empty where none is set;
    `permission` is whether macOS has granted the one for reading text out of
-   other programs; `hidden` is whether the reader asked not to see this at
+   other programs, `pane` the name System Settings gives it on this system
+   (see `accessibilityAccess`); `hidden` is whether the reader asked not to see this at
    every start; `example` the example's drawing, built by the window
    (example-view.js); `consent` whether the reader allowed the anonymous
    count, `asking` whether the question stands (in the first steps' own
@@ -67,7 +68,7 @@ function consentBox(text, { consent, asking, answered }, onConsent, onPrivacy, a
   return box;
 }
 
-export function welcomeView({ text, system, icon, key, permission, hidden, example = null, consent = null, asking = false, answered = false, atLogin = null },
+export function welcomeView({ text, system, icon, key, permission, pane = "override", hidden, example = null, consent = null, asking = false, answered = false, atLogin = null },
                             { onHide, onSettings, onClose, onReadme, onConsent = () => {}, onPrivacy = () => {} }) {
   const words = text.welcome;
   const at = (page) => (word) => link(word, () => onSettings(page));
@@ -102,7 +103,7 @@ export function welcomeView({ text, system, icon, key, permission, hidden, examp
     step(text.welcomeModel(at("model"))),
     step(start, words.start.title),
   );
-  if (copies) steps.append(step(words.permission.body(at("reading")), words.permission.title));
+  if (copies) steps.append(step(words.permission.body(at("reading"), text.permissionNames[pane]), words.permission.title));
 
   const consentNode = consentBox(text, { consent, asking, answered }, onConsent, onPrivacy, at("about"));
 

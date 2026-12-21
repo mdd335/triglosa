@@ -124,3 +124,25 @@ test("an open card is placed again when the window's room changes", async () => 
   await new Promise((done) => setTimeout(done, 100));
   assert.ok(!card.classList.contains("beside"), "below again, now that it fits");
 });
+
+test("Escape closes an open card and goes no further: the window it stands in stays", async () => {
+  const { closeOnKeys } = await import("../../src/ui/elements.js");
+  const holder = helpMark("Erklärung", "Text");
+  document.querySelector("#app").replaceChildren(holder);
+  let closed = 0;
+  closeOnKeys(document, () => closed++);
+  const mark = holder.querySelector(".learn-review-help-mark");
+  const escape = () => document.body.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  mark.click();
+  assert.strictEqual(mark.getAttribute("aria-expanded"), "true");
+  escape();
+  assert.strictEqual(mark.getAttribute("aria-expanded"), "false", "the card closed");
+  assert.strictEqual(closed, 0, "and the window stayed");
+  /* Shown under the pointer alike. */
+  holder.classList.add("hover-open");
+  escape();
+  assert.ok(!holder.classList.contains("hover-open"));
+  assert.strictEqual(closed, 0);
+  escape();
+  assert.strictEqual(closed, 1, "with no card, Escape is the window's again");
+});

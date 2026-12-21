@@ -485,12 +485,45 @@ export function senseIn(translation, meaning, reader) {
   return long.length ? nearest(translation, long) : null;
 }
 
+/* Where a meaning of a card stands in a translation, as senseIn finds it,
+   at a place that reaches into one of its stretches `ranges` (`{ start, end
+   }`): what a word became, so that a meaning standing twice is found where
+   the word went, and one of several words whole though the aligner cut it
+   apart. `{ start, end }` in the translation; null where none does. */
+function senseAmong(translation, ranges, meaning, reader) {
+  for (let from = 0; ranges.length && from < translation.length;) {
+    const found = senseIn(translation.slice(from), meaning, reader);
+    if (!found || found[1] <= found[0]) return null;
+    const at = { start: from + found[0], end: from + found[1] };
+    if (ranges.some((range) => range.start < at.end && range.end > at.start)) return at;
+    from = at.end;
+  }
+  return null;
+}
+
+/* Where a card's meaning stands in what its word became, as the word
+   aligner cut them: one rule for a word left out of a reading (gap.js)
+   and a word a story uses unasked (author 2026-12-21). `units` are the
+   aligner's, `learnedOf(unit)` and `becameOf(unit)` their ranges in the
+   language learned and in the translation, `at` the word's place in the
+   former. `{ around, meant }`: the units round the word, and the meaning
+   found in what they became (senseAmong), or null. */
+export function meantWhereItWent(units, at, { learnedOf, becameOf, translation, meaning, reader }) {
+  const around = units.filter((unit) => learnedOf(unit).some((range) => range.start < at.end && range.end > at.start));
+  return { around, meant: around.length ? senseAmong(translation, around.flatMap(becameOf), meaning, reader) : null };
+}
+
 /* A story's sentences with the words of the vocabulary they hold unasked
    added to them, found by the forms the list knows (as a reading finds
    them) and kept only where a meaning of the card stands in the
-   translation; `items` the story's, `spottable` spottableWords'. Each
-   word stands once in the story and never over another word's place.
-   `{ sentences, items }`, the items with the words found after them. */
+   translation; `items` the story's, `spottable` spottableWords'. Where a
+   sentence carries the word aligner's answer (`links`), the meaning is
+   looked for only in what the word became (author 2026-12-21: "con",
+   "mit, bei", was asked against a "bei" elsewhere in the sentence, while
+   "con qué frecuencia" became "wie häufig"); none where the aligner has no
+   unit there. Each word stands once in the story and never over another word's
+   place. `{ sentences, items }`, the items with the words found after
+   them. */
 export function withSpotted(sentences, items, spottable, { language, reader }) {
   /* A word the story placed is not looked for again; one it was given
      and used without saying so is, under its own number. */
@@ -506,12 +539,20 @@ export function withSpotted(sentences, items, spottable, { language, reader }) {
   const all = [...items];
   const marked = sentences.map((one) => {
     const words = [...one.words];
+    const units = one.links ? unitsFromLinks(one.sentence, one.translation, linksOf(one), [language, reader], null, { fill: true }) || [] : null;
+    const meantOf = (at, meaning) => {
+      if (!units) return senseIn(one.translation, meaning, reader);
+      const { meant } = meantWhereItWent(units, { start: at[0], end: at[1] }, {
+        learnedOf: (unit) => unit.parts || [unit], becameOf: (unit) => unit.to, translation: one.translation, meaning, reader,
+      });
+      return meant && [meant.start, meant.end];
+    };
     for (const form of knownIn(entries, one.sentence, "", language)) {
       const item = byForm.get(form);
       if (!item || taken.has(item.entry.word)) continue;
       const named = practiceWord(item.entry, reader);
       const at = placeOf(one.sentence, form, [named.word]);
-      const meant = senseIn(one.translation, named.meaning, reader);
+      const meant = at && meantOf(at, named.meaning);
       if (!at || !meant || words.some((other) => overlaps(other.at, at) || overlaps(other.meant, meant))) continue;
       taken.add(item.entry.word);
       const index = offered.has(item.entry.word) ? offered.get(item.entry.word) : all.length;
@@ -553,6 +594,10 @@ export function hintForm(form, code, word = "") {
   return words.length ? String(form).slice(words[first].start).trim() : String(form || "");
 }
 
+/* A sentence's links as the aligner answered them: the pairs alone, or
+   with the best word of each (platform/aligner.js). */
+const linksOf = (one) => (Array.isArray(one.links) ? one.links : one.links?.links || []);
+
 /* The story as one text a language, its sentences side by side, and where
    each begins: what the end of a round shows, and what the hover is worked
    out on. */
@@ -576,7 +621,6 @@ export function storyGlance(pairs, codes) {
   const target = storyText(pairs.map((one) => one.translation));
   const panels = [{ text: source.text, code: codes[0] }, { text: target.text, code: codes[1] }];
   if (!pairs.length || pairs.some((one) => !one.links)) return { panels, glance: null, links: null };
-  const linksOf = (one) => (Array.isArray(one.links) ? one.links : one.links?.links || []);
   const sentences = pairs.map((one, index) => {
     const pair = {
       start: source.starts[index],

@@ -27,4 +27,7 @@ export const onPhone = () => currentSystem() === "ios";
    imports this through its labels, so each one is marked before it draws. */
 if (globalThis.document?.documentElement) {
   globalThis.document.documentElement.dataset.system = currentSystem();
+  /* The iPhone's translation sheet (platform/env.js, inSheet), shown only
+     once its text has arrived (app.js, drawSheet): never the blank page. */
+  if (globalThis.TRIGLOSA_SHEET) Object.assign(globalThis.document.documentElement.dataset, { sheet: "", sheetWaiting: "" });
 }

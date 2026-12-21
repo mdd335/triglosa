@@ -1,28 +1,30 @@
-/* The example in the first steps: a reading made beforehand — the original,
+/* The first steps' example: a reading made beforehand — the original,
    the translation into the reader's own language and one more, the terms
    and the verb marked in all three, what each word became, and an entry for
    every word of the original. Nothing is asked of a model or of the device,
    so it stands at once, on a first start with nothing set up, on every
    system.
 
-   It is a snapshot (example-snapshot.js), taken from the reading window by
-   scripts/example-snapshot.mjs, and drawn here without it: a change to the
-   reading window leaves the example as it is (author 2026-11-13). Only the
-   stylesheet is shared, so it looks like the window around it.
-
-   What it does, all of it here: a word under the pointer gets the sign over
-   it saying what it became and its places lit; a word of the original
-   clicked brings its entry under the translations and its spots in them. On
-   a phone a tap does both at once with no sign, as in a reading (author
-   2026-12-09) — one word at a time, no sweep over several (author
+   Drawn by the reading window's own function each time (example-reading.js,
+   author 2026-12-13): it looks as a reading looks on this system, its
+   buttons where the window has them. What it does is its own, all of it
+   here, and none of the reading window's selection (author 2026-11-13): a
+   word under the pointer gets the sign over it saying what it became and
+   its places lit, the hover's own answer (glanceAnswer); a word of the
+   original clicked brings its entry under the translations and its spots
+   in them. On a phone a tap does both at once with no sign, as in a reading
+   (author 2026-12-09) — one word at a time, no sweep over several (author
    2026-11-13) — and the word is marked as a reading's finger marks it: the
    stronger grey over its group's fainter, no frame (author 2026-12-08).
    The sign always stands over the word. Its buttons are there to be seen;
-   none of them does anything. */
+   none of them does anything, but the phone's three dots open their menu. */
 
 import { element } from "./elements.js";
 import { onPhone } from "../system.js";
-import { EXAMPLE_SNAPSHOT } from "./example-snapshot.js";
+import { glanceAnswer } from "./glance-view.js";
+import { HOLD, lightStretch } from "./marking.js";
+
+import { drawExample, exampleState, pickedState } from "./example-reading.js";
 
 /* As in a reading: long enough that a pointer travelling across the text
    trails no signs, short enough to answer before the reader clicks; once a
@@ -32,18 +34,14 @@ const LEAVE = 90;
 /* How far a finger moves before a tap is a scroll. */
 const SLOP = 10;
 
-/* The snapshot for an interface language; English for one without. */
-export const snapshotFor = (reader) => EXAMPLE_SNAPSHOT[reader] || EXAMPLE_SNAPSHOT.en;
-
 export function exampleView(example, reader, { onResize = () => {} } = {}) {
-  const shot = snapshotFor(reader);
+  const unpicked = exampleState(example, reader);
+  let state = unpicked;
   const holder = element("div", "welcome-example");
   const sheet = element("div", "sheet welcome-example-sheet");
-  sheet.innerHTML = shot.sheet;
   const sign = element("div", "glance");
   sign.setAttribute("role", "tooltip");
   holder.append(sheet, sign);
-  const unpicked = [0, 1, 2].map((panel) => boxOf(panel).innerHTML);
   const phone = onPhone();
 
   function boxOf(panel) {
@@ -51,30 +49,20 @@ export function exampleView(example, reader, { onResize = () => {} } = {}) {
   }
   const keyOf = (word) => `${word.closest(".words").dataset.panel}:${word.dataset.from}`;
 
-  function frame() {
+  function draw() {
+    drawExample(sheet, state, example, reader);
     /* No system selection under a finger, the page still scrolling. */
     if (phone) for (const panel of [0, 1, 2]) boxOf(panel)?.classList.add("touch-words");
   }
-  frame();
+  draw();
 
-  /* A word of the original picked: its texts and its entry as the snapshot
-     holds them, the entry after the three texts. */
+  /* A word of the original picked: the reading drawn again with it, its
+     entry under the three texts and its spots in them. */
   function pick(word) {
-    const at = shot.picks[word.dataset.from];
-    if (at == null) return false;
-    const entry = shot.entries[at];
-    [0, 1, 2].forEach((panel) => {
-      const [front, back, middle] = entry.boxes[panel];
-      const was = unpicked[panel];
-      boxOf(panel).innerHTML = was.slice(0, front) + middle + was.slice(was.length - back);
-    });
-    sheet.querySelector(".pane.example-picked")?.remove();
-    const wrap = document.createElement("div");
-    wrap.innerHTML = entry.pane;
-    const pane = wrap.firstElementChild;
-    pane.classList.add("example-picked");
-    sheet.querySelectorAll(":scope > .pane")[2].after(pane);
-    frame();
+    const picked = pickedState(example, unpicked, { start: Number(word.dataset.from), end: Number(word.dataset.to) });
+    if (!picked) return false;
+    state = picked;
+    draw();
     onResize();
     return true;
   }
@@ -84,21 +72,10 @@ export function exampleView(example, reader, { onResize = () => {} } = {}) {
   }
 
   /* Words and the spaces between them, so that a group reads as one
-     stretch the way a marked term does — its ends rounded. */
-  function light(stretches) {
-    for (const panel of [0, 1, 2]) {
-      const ranges = stretches.filter(([at]) => at === panel);
-      if (!ranges.length) continue;
-      const pieces = [...boxOf(panel).querySelectorAll(".w, .g")];
-      const lit = pieces.map((piece) => ranges.some(([, start, end]) =>
-        Number(piece.dataset.from) >= start && Number(piece.dataset.to) <= end));
-      pieces.forEach((piece, i) => {
-        if (!lit[i]) return;
-        piece.classList.add("glance-lit");
-        piece.classList.toggle("glance-start", !lit[i - 1]);
-        piece.classList.toggle("glance-end", !lit[i + 1]);
-      });
-    }
+     stretch the way a marked term does — its ends rounded, as the hover
+     lights them. */
+  function light(panel, ranges) {
+    if (panel >= 0 && ranges.length) lightStretch([...boxOf(panel).querySelectorAll(".w, .g")], ranges, ["glance-lit", "glance-start", "glance-end"]);
   }
 
   /* The word a finger marked, as a reading marks one (selection.js). */
@@ -139,16 +116,17 @@ export function exampleView(example, reader, { onResize = () => {} } = {}) {
     sign.style.top = `${Math.round((own.top - outer.top) / scale - sign.offsetHeight)}px`;
   }
 
-  /* What the snapshot says about a word: its sign and its places. */
+  /* What the hover knows about a word: its sign and its places. */
   function answer(word) {
     hide();
-    const found = shot.hover[keyOf(word)];
+    const found = glanceAnswer(sheet, state, reader, Number(word.closest(".words").dataset.panel), word);
     if (!found) return false;
-    const [said, stretches] = found;
-    light(stretches);
+    light(0, found.source);
+    light(found.first, found.target);
+    light(found.other, found.extra);
     /* No sign under a finger, as in a reading (author 2026-12-09). */
-    if (!said || phone) return !!said || !!stretches.length;
-    sign.textContent = said;
+    if (!found.sign || phone) return !!found.sign || !!sheet.querySelector(".glance-lit");
+    sign.textContent = found.sign;
     sign.classList.add("shown");
     place(word);
     return true;
@@ -157,33 +135,51 @@ export function exampleView(example, reader, { onResize = () => {} } = {}) {
   const wordIn = (target) => target?.closest?.(".words[data-panel] .w") || null;
 
   if (phone) {
-    let down = null;
-    sheet.addEventListener("touchstart", (event) => {
-      const touch = event.touches?.[0];
-      down = event.touches?.length === 1 && touch ? { x: touch.clientX, y: touch.clientY, word: wordIn(event.target) } : null;
-    }, { passive: true });
-    sheet.addEventListener("touchmove", (event) => {
-      const touch = event.touches?.[0];
-      if (down && touch && Math.hypot(touch.clientX - down.x, touch.clientY - down.y) > SLOP) down = null;
-    }, { passive: true });
-    sheet.addEventListener("touchend", (event) => {
-      const tapped = down;
-      down = null;
-      if (!tapped) return;
-      if (!tapped.word) {
-        hide();
-        return;
-      }
-      /* A tap is the whole answer: no click after it. */
-      event.preventDefault();
-      const key = keyOf(tapped.word);
-      if (key.startsWith("0:")) pick(tapped.word);
+    /* A word tapped is answered when the finger lifts; one held, at once,
+       while it is still down, as in a reading (selection.js). Held, then
+       scrolled, the answer goes. */
+    const tap = (touched) => {
+      const key = keyOf(touched);
+      if (key.startsWith("0:")) pick(touched);
       const [panel, from] = key.split(":");
       const word = boxOf(panel).querySelector(`.w[data-from="${from}"]`);
       if (!word) return;
       answer(word);
       word.classList.add(...MARKED);
-    });
+    };
+    sheet.addEventListener("touchstart", (event) => {
+      const touch = event.touches?.[0];
+      if (event.touches?.length !== 1 || !touch) return;
+      const { clientX: x0, clientY: y0 } = touch;
+      const word = wordIn(event.target);
+      let moved = false;
+      let held = false;
+      const holding = word && setTimeout(() => { held = true; tap(word); }, HOLD);
+      /* The rest of the touch goes to the node it began on, even where the
+         answer to a hold drew the sheet anew and took it off the page. */
+      const target = event.target;
+      const move = (moving) => {
+        const now = moving.touches?.[0];
+        if (moved || !now || Math.hypot(now.clientX - x0, now.clientY - y0) <= SLOP) return;
+        moved = true;
+        clearTimeout(holding);
+        if (held) hide();
+      };
+      const done = (ended) => {
+        for (const [type, listener] of listeners) target.removeEventListener(type, listener);
+        clearTimeout(holding);
+        if (moved || ended.type === "touchcancel") return;
+        if (!word) {
+          hide();
+          return;
+        }
+        /* A tap is the whole answer: no click after it. */
+        ended.preventDefault();
+        if (!held) tap(word);
+      };
+      const listeners = [["touchmove", move], ["touchend", done], ["touchcancel", done]];
+      for (const [type, listener] of listeners) target.addEventListener(type, listener, { passive: false });
+    }, { passive: true });
     /* A tap anywhere else on the page lets the lights go. */
     document.addEventListener("touchstart", (event) => {
       if (!sheet.contains(event.target)) hide();
@@ -225,9 +221,13 @@ export function exampleView(example, reader, { onResize = () => {} } = {}) {
     });
   }
 
-  /* A press on a button says nothing, not even "copied". */
+  /* A press on a button says nothing, not even "copied" — but a phone's
+     three dots open their menu, so that what a row offers can be seen
+     (author 2026-12-13); an entry in it reaches its button here and does
+     nothing either. */
   sheet.addEventListener("click", (event) => {
-    if (!event.target.closest?.("button")) return;
+    const pressed = event.target.closest?.("button");
+    if (!pressed || pressed.classList.contains("row-menu-button")) return;
     event.preventDefault();
     event.stopPropagation();
   }, true);

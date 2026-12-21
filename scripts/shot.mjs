@@ -28,6 +28,12 @@
    draws it; "ios" also makes the browser a phone: its width, touch and no
    pointer to hover with.
 
+   TRIGLOSA_SHEET is a text: the page as the iPhone's translation sheet
+   opens it for that text (src-tauri/ios/Sheet), with "ios" for the system;
+   the sheet's commands are answered from the seeded settings and key, the
+   model through this browser's fetch. TRIGLOSA_SIZE then is the sheet's
+   size: 393,440 its half height, 393,792 its full one.
+
    TRIGLOSA_HOVER puts the pointer on the first element matching a CSS selector
    before the photograph is taken. It has to come from out here: a script in
    the page can dispatch a mouseover event but cannot make `:hover` true, and
@@ -53,6 +59,7 @@ const browser = spawn(CHROME, [
   "--headless",
   "--disable-gpu",
   "--hide-scrollbars",
+  "--mute-audio",
   "--disable-web-security",
   `--user-data-dir=${profile}`,
   "--remote-debugging-port=9222",
@@ -119,16 +126,43 @@ if (process.env.TRIGLOSA_SCHEME) {
     features: [{ name: "prefers-color-scheme", value: process.env.TRIGLOSA_SCHEME }],
   });
 }
-if (process.env.TRIGLOSA_SYSTEM) {
+/* Nothing is heard on the Mac: speech goes through the system's voices,
+   past --mute-audio, so it is answered silently. */
+await send("Page.addScriptToEvaluateOnNewDocument", {
+  source: `if (globalThis.speechSynthesis) speechSynthesis.speak = (u) => setTimeout(() => u.onend?.(new Event("end")), 300);`,
+});
+if (process.env.TRIGLOSA_SYSTEM && !process.env.TRIGLOSA_SHEET) {
   await send("Page.addScriptToEvaluateOnNewDocument", {
     source: `globalThis.TRIGLOSA_SYSTEM = ${JSON.stringify(process.env.TRIGLOSA_SYSTEM)};`,
+  });
+}
+if (process.env.TRIGLOSA_SHEET) {
+  await send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `globalThis.TRIGLOSA_SYSTEM = "ios";
+globalThis.TRIGLOSA_SHEET = {
+  address: ${JSON.stringify(`triglosa://read?text=${encodeURIComponent(process.env.TRIGLOSA_SHEET)}`)},
+  replaces: ${JSON.stringify(process.env.TRIGLOSA_REPLACES === "1")},
+  async invoke(command, args) {
+    if (command === "read_settings") return localStorage.getItem("triglosa.settings") || "";
+    if (command === "write_settings") return localStorage.setItem("triglosa.settings", args.contents);
+    if (command === "read_state") return localStorage.getItem("triglosa." + args.name) || "";
+    if (command === "write_state") return localStorage.setItem("triglosa." + args.name, args.contents);
+    if (command === "read_api_key") return localStorage.getItem("triglosa." + args.account) || "";
+    if (command === "model_request") {
+      const { url, method, headers, body } = args.request;
+      const answer = await fetch(url, { method, headers: Object.fromEntries(headers), body });
+      return { status: answer.status, statusText: answer.statusText, retryAfter: null, body: await answer.text() };
+    }
+    throw new Error(command + " is not answered here");
+  },
+};`,
   });
 }
 if (process.env.TRIGLOSA_SIZE) {
   const [width, height] = process.env.TRIGLOSA_SIZE.split(",").map(Number);
   await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
 }
-if (process.env.TRIGLOSA_SYSTEM === "ios") {
+if (process.env.TRIGLOSA_SYSTEM === "ios" || process.env.TRIGLOSA_SHEET) {
   /* A phone 393 × 852 unless TRIGLOSA_SIZE names another. */
   const [width, height] = (process.env.TRIGLOSA_SIZE || "393,852").split(",").map(Number);
   await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 3, mobile: true });
@@ -213,7 +247,9 @@ if (process.env.TRIGLOSA_HOVER) {
   }
 }
 
-const shot = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
+/* A sheet is as tall as the phone shows it, never the page's height: its
+   rules for the half height hang on the window's. */
+const shot = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: !process.env.TRIGLOSA_SHEET });
 await writeFile(out, Buffer.from(shot.data, "base64"));
 console.log(`wrote ${out}`);
 

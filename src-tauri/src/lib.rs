@@ -47,5 +47,7 @@ pub use desktop::run;
 
 #[cfg(mobile)]
 mod mobile;
+#[cfg(target_os = "ios")]
+mod sheet;
 #[cfg(mobile)]
 pub use mobile::run;

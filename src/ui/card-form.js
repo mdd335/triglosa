@@ -15,7 +15,7 @@
 
 import { isSupported, languageLabel, withoutArticle, writingDirection } from "../languages/index.js";
 import { addChoice, languageList, popupChoice, targetChoice } from "./language-choice.js";
-import { button, element, nameButton, select } from "./elements.js";
+import { button, element, nameButton, select, sentence } from "./elements.js";
 import { EXAMPLES_MADE, EXAMPLES_WITH_SENTENCE, MAX_EXAMPLES, MAX_MEANINGS } from "../examples.js";
 import { bareMeanings, lineOf } from "../card.js";
 import { onPhone } from "../system.js";
@@ -100,7 +100,7 @@ const wordsIn = (value) => String(value || "").trim().split(/\s+/).filter(Boolea
 /* `languages` are the reader's, for the third language; `correct` finds a
    typo in a word or meaning the reader wrote (card-improver.js,
    spellerFor). */
-export function cardForm(card, parts, { text, reader, onLanguage, noteHint = "", suggest = null, mostLines = MOST_LINES, explainedAt = 0, findBase = null, fill = null, onFault = null, check = null, languages = [], correct = null, examplesOnArrow = false }) {
+export function cardForm(card, parts, { text, reader, onLanguage, noteHint = "", suggest = null, mostLines = MOST_LINES, explainedAt = 0, findBase = null, fill = null, onFault = null, check = null, languages = [], correct = null, examplesOnArrow = false, metAs = "" }) {
   const node = element("div", "card-form");
   const heard = new Set();
   const changed = () => { for (const handler of heard) handler(); };
@@ -219,7 +219,7 @@ export function cardForm(card, parts, { text, reader, onLanguage, noteHint = "",
 
   /* The word. */
   const term = section();
-  const termBox = boxOf(parts.term, { dir: termDirection(), word: true, arrow: true });
+  const termBox = boxOf(parts.term, { dir: termDirection(), placeholder: text.vocabularyWord, word: true, arrow: true });
   /* Beside the word and each meaning, a note of its own — a field, a
      region, a register — as the dictionary mode shows one in grey (author
      2026-11-17). */
@@ -249,16 +249,17 @@ export function cardForm(card, parts, { text, reader, onLanguage, noteHint = "",
      in this one's place (`quietBase`). */
   const hint = element("div", "card-base card-notice");
   const said = element("p", "card-notice-line");
-  const baseShown = element("strong", "card-base-value");
   const words = element("span", "card-notice-text");
+  /* The base form itself the link that puts it in (author 2026-12-13), as
+     a corrected word's line has the word. */
+  const take = element("button", "text-link card-base-take card-base-value");
+  take.type = "button";
   /* Where a card is kept under the base form, said in the line: taken,
      the word is that card's, and saving joins the two. */
   const keptThere = element("span", "card-base-kept", text.cardBaseKept);
-  keptThere.hidden = true;
-  words.append(element("span", "card-base-name", text.cardBase), ": ", baseShown, ". ", keptThere, " ");
-  const take = element("button", "text-link card-base-take", text.cardBaseTake);
-  take.type = "button";
-  words.append(take);
+  const keptApart = element("span", "", ". ");
+  keptThere.hidden = keptApart.hidden = true;
+  words.append(element("span", "card-base-name", text.cardBase), ": ", take, keptApart, keptThere);
   /* Why, floating over the line as the reviews' answers are explained. */
   /* Where taking it joins a kept card, the question mark also says what
      joining does. */
@@ -270,6 +271,42 @@ export function cardForm(card, parts, { text, reader, onLanguage, noteHint = "",
   hint.append(said);
   hint.hidden = true;
   if (findBase) term.wrap.append(hint);
+  /* The word put in its base form as the card opened, by the model or
+     Apple, said under it as a corrected word is in a reading (author
+     2026-12-13): the form it was met in a link that puts it back, an
+     article put before it too, which can be wrong as well. Put back, the
+     base form's line above offers it the other way. Gone once the word is
+     written otherwise, or the card is in another language than it was met
+     in. A card corrected was met nowhere here (`metAs` empty). */
+  const met = String(metAs || "").trim();
+  const metIn = card.termLanguage;
+  let madeTerm = "";
+  const based = element("div", "card-based card-notice");
+  const basedLine = element("p", "card-notice-line");
+  const basedWords = element("span", "card-notice-text");
+  const putBack = element("button", "text-link card-based-back", met);
+  putBack.type = "button";
+  const basedSaid = text.cardBasedFrom(met);
+  const metAt = basedSaid.indexOf(met);
+  if (metAt < 0) basedWords.append(basedSaid, " ", putBack);
+  else basedWords.append(basedSaid.slice(0, metAt), putBack, basedSaid.slice(metAt + met.length));
+  /* The same question mark as the base form's line above. */
+  const basedWhy = helpMark(text.cardBaseWhy, element("p", "card-base-about", text.cardBaseAbout));
+  basedWhy.classList.add("card-notice-why");
+  basedLine.append(icon("baseForm"), basedWords, basedWhy);
+  based.append(basedLine);
+  const sameWord = (one, other) => String(one || "").trim().toLowerCase() === String(other || "").trim().toLowerCase();
+  const drawBased = () => {
+    const changedFromMet = !!met && !!madeTerm && !sameWord(madeTerm, met);
+    const stillAsMade = termBox.value === madeTerm && card.termLanguage === metIn;
+    based.hidden = !(changedFromMet && stillAsMade);
+    /* Under the word once there is something to say, the base form's line
+       beside it. */
+    if (based.hidden || based.isConnected) return;
+    if (hint.isConnected) hint.after(based);
+    else term.wrap.append(based);
+  };
+  termBox.addEventListener("input", drawBased);
   let quiet = false;
   const bare = (word) => headwordOf(card.termLanguage, word);
   let base = String(parts.base || "").trim();
@@ -303,7 +340,7 @@ export function cardForm(card, parts, { text, reader, onLanguage, noteHint = "",
   };
   const drawBase = () => {
     hint.hidden = quiet || !findBase || !known() || !wantsBase();
-    baseShown.textContent = base;
+    take.textContent = base;
   };
   const askBase = () => {
     clearTimeout(timer);
@@ -402,8 +439,24 @@ export function cardForm(card, parts, { text, reader, onLanguage, noteHint = "",
     grow(termBox);
     drawBase();
     changed();
+    drawBased();
     const same = headwordsOf(card.termLanguage, before).some((one) => headwordsOf(card.termLanguage, base).includes(one));
     if (!same && !joins) writeMeaningsFrom(base, { sentence: sentenceBox.value.trim() });
+  });
+  /* Put back, the meanings are written anew for the form met, as taking
+     the base form writes them for it (author 2026-12-13); not where only an
+     article went. */
+  putBack.addEventListener("click", () => {
+    if (locked) return;
+    const same = headwordsOf(card.termLanguage, met).some((one) => headwordsOf(card.termLanguage, madeTerm).includes(one));
+    termBox.value = met;
+    base = madeTerm;
+    baseFor = bare(met);
+    grow(termBox);
+    drawBase();
+    drawBased();
+    changed();
+    if (!same) writeMeaningsFrom(met, { sentence: sentenceBox.value.trim() });
   });
 
   /* A list of fields that grows by a plus, and shrinks by a cross or by
@@ -518,7 +571,10 @@ export function cardForm(card, parts, { text, reader, onLanguage, noteHint = "",
     make: (value) => {
       const { text: said, note: aside } = lineOf(value);
       const row = element("div", "card-noted");
-      row.append(boxOf(said, { kind, word: true, arrow: kind === "card-meaning" }), asideOf(aside));
+      /* Named as the vocabulary's columns are, beside a note that is named
+         too (author 2026-12-17). */
+      const placeholder = kind === "card-meaning" ? text.vocabularyMeaning : "";
+      row.append(boxOf(said, { kind, placeholder, word: true, arrow: kind === "card-meaning" }), asideOf(aside));
       return row;
     },
     isEmpty: (item) => meaningPair(item).every((box) => !box.value.trim()),
@@ -761,7 +817,7 @@ export function cardForm(card, parts, { text, reader, onLanguage, noteHint = "",
   noteGone.classList.add("card-remove");
   noteItem.append(noteBox, noteGone);
   note.wrap.append(noteItem, status);
-  if (noteHint) note.wrap.append(element("p", "hint", noteHint));
+  if (noteHint) note.wrap.append(sentence("p", "hint", noteHint));
 
   /* The sentence the word was read in, where the card brought one; on any
      other card only its heading and a plus, for a sentence the reader adds
@@ -1398,6 +1454,8 @@ export function cardForm(card, parts, { text, reader, onLanguage, noteHint = "",
     hookBox.value = String(next.hook || "").trim();
     showHook();
     if (next.third?.language) showThird(next.third.language, { lines: next.third.meanings || [] });
+    madeTerm = termBox.value;
+    drawBased();
     termChanged();
     say("");
     drawAsk();
@@ -1506,7 +1564,7 @@ export function cardForm(card, parts, { text, reader, onLanguage, noteHint = "",
     notices: term.wrap,
     /* Whether a card is kept under the base form suggested. */
     baseKept: (on, about = text.cardJoinAbout) => {
-      keptThere.hidden = !on;
+      keptThere.hidden = keptApart.hidden = !on;
       joinAbout.hidden = !on;
       joinAbout.textContent = about;
     },
@@ -1542,7 +1600,7 @@ export function keptNotice(text, { edit = false, onOpen = null, onApart = null, 
   const words = element("span", "card-notice-text");
   const why = helpMark(text.cardJoinWhy, element("p", "card-base-about", edit ? text.editJoinAbout : text.cardJoinAbout));
   why.classList.add("card-notice-why");
-  line.append(icon("learn"), words, why);
+  line.append(icon("vocabulary"), words, why);
   node.append(line);
   node.hidden = true;
   const press = (label, act, className = "") => {

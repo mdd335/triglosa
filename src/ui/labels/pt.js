@@ -1,10 +1,9 @@
 import { why } from "./detail.js";
 
-/* The Portuguese interface. What each entry is for is said in en.js. No
-   variant is chosen: the wording keeps to what Brazil and Portugal share,
-   "você" with its third-person verbs, and takes the Brazilian form only
-   where the two cannot meet — the names of the system's own settings, which
-   are the ones macOS and Windows show in Brazilian Portuguese. */
+/* The Portuguese interface. What each entry is for is said in en.js.
+   Brazilian Portuguese (author 2026-12-21): its words, spelling and the
+   system's own names as macOS and iOS show them in Brazil; the reader is
+   addressed with você, Brazil's informal address. */
 export default {
   placeholder: "Digite um texto para traduzir",
   translate: "Traduzir",
@@ -15,7 +14,7 @@ export default {
   original: "Original",
   terms: "Termos",
   term: "Termo",
-  verbs: "Verbos",
+  verbs: "Formas verbais",
   marked: "Seleção",
   lookUpMarked: "Procurar a seleção",
   inSentence: "aqui",
@@ -59,6 +58,19 @@ export default {
   hideTerm: "Ocultar nos termos",
   showTerm: "Mostrar de novo nos termos",
   openInVocabulary: "Abrir no vocabulário",
+  /* The vocabulary button of a word with a card: a menu of where it stands
+     in the reviews, its answers where it can be answered there, and why not
+     where it cannot. */
+  wordInVocabulary: "No seu vocabulário",
+  /* Over the answers: what they say, and that they need not be given. */
+  readingAsk: "Opcional: você sabia o significado antes de lê-lo?",
+  /* Over the answers for a word left out of a reading, once shown. */
+  /* Where the word was looked up: only whether it was forgotten, answered
+     with the reviews' "not known". */
+  readingAskForgotMeaning: "Opcional: você tinha esquecido o significado?",
+  readingAskForgotWord: (language) => `Opcional: você tinha esquecido como se diz em ${language.toLowerCase()}?`,
+  /* A card of its own for a word found under another one's. */
+  cardAnother: "Criar novo flashcard",
   rowMenu: "Mais ações",
   learn: "Vocabulário",
   cardLearn: "Salvar no vocabulário",
@@ -75,7 +87,7 @@ export default {
   cardAskNote: "Deixar a IA escrever",
   cardNoteWriting: "A IA está escrevendo notas. Isso pode levar um momento …",
   cardNoteNone: "A IA não encontrou nada de especial a notar sobre esta palavra.",
-  cardNotePlain: (why) => `Estas notas foram escritas sem pensar (${why}), por isso podem conter erros. Escolha outro modelo de IA nos ajustes ou informe no GitHub.`,
+  cardNotePlain: (why) => `Estas notas foram escritas sem raciocinar (${why}), por isso podem conter erros. Escolha outro modelo de IA nos ajustes ou informe no GitHub.`,
   cardContext: "Do texto original",
   cardRemoveNote: "Remover as notas",
   cardAddContext: "Adicionar a frase do texto original",
@@ -91,7 +103,7 @@ export default {
   cardLearned: "Salva no seu vocabulário.",
   cardKnown: "Já está no seu vocabulário. As duas serão unidas.",
   cardBase: "Forma base sugerida",
-  cardBaseTake: "Usar",
+  cardBasedFrom: (met) => `Forma base formada a partir de ${met}`,
   cardBaseWhy: "Por que a forma base?",
   cardBaseAbout: "Salve a palavra na forma base sugerida, para que o Triglosa a reconheça corretamente nos textos daqui em diante e nenhuma palavra fique duas vezes no seu vocabulário. Para outras formas ou informações extras, você pode usar o campo Observação.",
   cardKnownAs: (w) => `Já está no seu vocabulário como ${w}.`,
@@ -116,12 +128,14 @@ export default {
     hide: (eye) => ["Oculte com ", eye, " numa tradução uma palavra que você já conhece"],
     blank: (name) => ["Clique em “", name, "” no topo"],
   },
-  vocabularyMenu: "Escolha uma das opções para criar um flashcard no menu do ícone de livro na barra de menus",
+  vocabularyMenu: "Escolha uma das opções para criar um flashcard no menu do ícone do Triglosa na barra de menus",
   learnAnswers: "Suas respostas",
   learnHelp: "Como funciona o aprendizado",
   learnHelpAbout: "O Triglosa pergunta as palavras que você está aprendendo em intervalos cada vez maiores: primeiro depois de pouco tempo, depois após dias, semanas e por fim meses, cada vez mais ou menos quando você esqueceria a palavra. Esse sistema se chama repetição espaçada. Assim, poucos minutos por dia bastam para aprender palavras a longo prazo.",
   learnHelpCounts: (fresh, due, settings) => [`“${fresh}” conta as palavras que você vê hoje pela primeira vez, “${due}” as que voltam hoje. Quantas são no máximo você pode definir nos `, settings("ajustes"), "."],
-  learnHelpDirection: "Uma palavra aparece num só sentido por dia, o outro no mínimo no dia seguinte.",
+  learnHelpDirection: "Uma palavra nova você aprende primeiro da língua que está aprendendo para a sua. O outro sentido entra quando você a souber duas vezes seguidas em dois dias diferentes. Uma palavra aparece num só sentido por dia.",
+  /* Under a word's way, while the way into the language learned waits for the other. */
+  wordWaitsForOther: (way) => `${way} entra quando você souber a palavra no outro sentido duas vezes seguidas em dois dias diferentes.`,
   learnHelpDays: "O gráfico “Dias de estudo” mostra em quais dos últimos 30 dias você estudou. Aberta: quanto mais forte a cor de um dia, mais respostas.",
   vocabularyHelp: "Como as palavras chegam ao vocabulário",
   vocabularyHelpLead: "Assim você adiciona palavras ao seu vocabulário:",
@@ -131,15 +145,18 @@ export default {
   vocabularyShortcut: (name, selects, settings, key) => [selects ? "Selecione um texto em qualquer programa" : "Copie um texto de qualquer programa", ...(key ? [" e pressione o atalho ", key, " (altere-o nos ", settings("ajustes"), ")"] : [" e pressione o atalho “", name, "” (defina-o nos ", settings("ajustes"), ")"])],
   vocabularyHelpWord: (learn, hide) => ["Na página de cada palavra você pode definir se a aprende ", learn, " e se ela fica oculta nas traduções ", hide, "."],
   learnAnswersLead: "Respondendo com sinceridade, o Triglosa sabe melhor quando perguntar uma palavra de novo.",
-  reviewWrongHint: "Errado, ou não lembrou, mesmo que por pouco.",
+  reviewWrongHint: "Errado, ou você não lembrou, mesmo que por pouco.",
   reviewHardHint: "Certo, mas só depois de pensar, ou você não tinha certeza e acertou no chute.",
   reviewRightHint: "Certo e com certeza.",
   trayLearning: "Aprender",
   trayDue: (count) => (!count ? "tudo aprendido" : count === 1 ? "1 pronta" : `${count} prontas`),
   learnDue: (count) => (count === 1 ? "1 palavra pronta" : `${count} palavras prontas`),
   foreignLanguage: "Idioma estrangeiro",
-  learnSpeak: "Pronunciar sempre as palavras na revisão",
-  learnSpeakSilent: "Não enquanto o iPhone estiver em silêncio.",
+  reviewSpeak: "Pronunciar automaticamente",
+  reviewSpeakStop: "Não pronunciar automaticamente",
+  reviewSpeakSilent: "Enquanto o iPhone estiver no silencioso, as palavras não são pronunciadas automaticamente.",
+  learnGaps: "Ocultar palavras que você aprende nas traduções",
+  learnGapsHint: "De vez em quando, uma das suas palavras, ou o seu significado, fica oculta numa tradução. Um clique a mostra e você pode responder como na revisão.",
   learnTrayCount: "Mostrar o número de palavras prontas na barra de menus",
   learnTrayCountHint: "Se o ícone estiver oculto na barra de menus, o número aparece no Dock.",
   reviewToday: "Aprender",
@@ -147,7 +164,7 @@ export default {
   vocabularyMine: "Meu vocabulário",
   reviewBack: "Voltar à revisão",
   practiceBack: "Voltar à história",
-  reviewNew: "Novos",
+  reviewNew: "Novas",
   reviewDueCount: "Revisar",
   reviewsOff: "Revisões desativadas",
   reviewsOffWhy: "Desativadas, porque nos ajustes “Revisões por dia” está em 0.",
@@ -157,13 +174,17 @@ export default {
   reviewStart: "Revisar",
   reviewEnd: "Terminar a revisão",
   reviewFirstTime: "Nova",
+  reviewNotThis: (words) => `Procura-se outra palavra que não ${words}, com um mesmo significado`,
+  reviewNotThisHelp: (sign) => ["Depois de ", sign, " aparece uma palavra do seu vocabulário que compartilha um significado com a procurada. Então não é ela, mas outra."],
+  /* A meaning covered on a card asked for the word, and the way to see it. */
+  reviewUnveil: "Revelar",
+  reviewVeiledHelp: (tap) => `Às vezes um significado fica coberto. Tente chegar à palavra sem ele, ou ${tap ? "toque" : "clique"} nele para revelá-lo.`,
   reviewSenses: (count) => `${count} significados`,
   reviewDone: "Tudo revisado por hoje.",
   /* Why cards wait on the last page of the reviews: `kind` "due" or
      "fresh" (author 2026-12-01). */
   reviewHeld: (kind, settings) => [`${kind === "due" ? "Ainda há palavras esperando revisão" : "Ainda há palavras novas esperando"}, mas o máximo de hoje foi atingido. Você pode mudá-lo nos `, settings("ajustes"), "."],
   reviewPracticeOn: (name) => `Você pode continuar aprendendo a qualquer momento com “${name}”.`,
-  learnSpeakWhere: (settings) => ["Nos ", settings("ajustes"), " você pode definir se as palavras são pronunciadas automaticamente na revisão."],
   reviewAskMeaning: "O que significa?",
   reviewShow: "Mostrar resposta",
   reviewWrong: "Não sabia",
@@ -174,6 +195,8 @@ export default {
   learnDirectionHint: "O que “Aprender” traz pré-selecionado ao criar um flashcard. Lá e no vocabulário você também pode mudar isso para cada palavra.",
   learnNewPerDay: "Palavras novas por dia",
   learnNewPerDayHint: "No máximo tantas palavras nunca revisadas entram em um dia.",
+  learnOwnFirst: "Palavras criadas por você antes das importadas",
+  learnOwnFirstHint: "As palavras importadas só entram quando não houver mais nenhuma esperando que você mesmo tenha criado no Triglosa.",
   learnPerLanguage: "Ajustes de aprendizagem por idioma",
   learnReviewsPerDay: "Revisões por dia",
   learnReviewsPerDayHint: "No máximo tantas revisões num dia. Palavras novas só entram enquanto este limite não for atingido. Com 0 nada é revisado; mesmo assim você pode praticar frases a qualquer momento.",
@@ -249,14 +272,14 @@ export default {
   practiceTypeHere: "Opcional: digite sua tradução",
   practiceHintLine: "Clique numa palavra sublinhada para ver a primeira letra.",
   practiceEnd: "Terminar a prática",
-  practiceHelpThinking: "O modelo de IA pensa enquanto escreve a história, por isso demora um pouco mais. Com modelos pequenos, a qualidade das histórias ainda pode variar. Nesse caso, pode ajudar não indicar um tema ou ponto de gramática para a história.",
-  practicePlain: (why) => `Esta história foi escrita sem pensar (${why}), por isso pode fazer menos sentido. Escolha outro modelo de IA nos ajustes ou informe no GitHub.`,
+  practiceHelpThinking: "O modelo de IA raciocina enquanto escreve a história, por isso demora um pouco mais. Com modelos pequenos, a qualidade das histórias ainda pode variar. Nesse caso, pode ajudar não indicar um tema ou ponto de gramática para a história.",
+  practicePlain: (why) => `Esta história foi escrita sem raciocinar (${why}), por isso pode fazer menos sentido. Escolha outro modelo de IA nos ajustes ou informe no GitHub.`,
   practicePlainWhy: { refused: "recusado", room: "sem espaço para pensar", time: "tempo esgotado" },
   practiceHelpHint: "Se você precisou da primeira letra ou só deduziu a palavra pela frase, escolha no máximo “Sabia com esforço”.",
   practiceYours: "Sua resposta",
   practiceFeedback: "Receber feedback sobre minha resposta",
   practiceFeedbackWorking: "Escrevendo o feedback. Isso pode levar um momento …",
-  practiceFeedbackPlain: (why) => `Este feedback foi escrito sem pensar (${why}), por isso pode conter erros. Escolha outro modelo de IA nos ajustes ou informe no GitHub.`,
+  practiceFeedbackPlain: (why) => `Este feedback foi escrito sem raciocinar (${why}), por isso pode conter erros. Escolha outro modelo de IA nos ajustes ou informe no GitHub.`,
   practiceSolution: "Solução",
   practiceTranslation: "Tradução",
   practiceWriting: "Escrevendo a história. Isso pode levar um momento …",
@@ -270,14 +293,14 @@ export default {
       more ? `${more === 1 ? "Mais 1 palavra está pronta" : `Mais ${more} palavras estão prontas`} hoje.` : "",
     ].filter(Boolean).join(" ");
     const one = unused + again + more === 1;
-    return `${said} ${one ? "Revise-a" : "Revise-as"}${another ? " noutra história ou" : ""} ${one ? "sozinha" : "uma a uma"}.`;
+    return `${said} ${one ? "Revise-a" : "Revise-as"}${another ? " em outra história ou" : ""} ${one ? "sozinha" : "uma a uma"}.`;
   },
   practiceStory: "Sua história",
   practiceNone: "Nenhuma frase adequada recebida. Tente de novo.",
   tryAgain: "Tentar de novo",
   practiceAsCards: "Revisar uma a uma",
   practiceSentenceOf: (n, total) => `Frase ${n} de ${total}`,
-  practiceNoModel: "Conecte um modelo de IA nos ajustes para praticar frases.",
+  practiceNoModel: (settings) => ["Conecte um modelo de IA nos ", settings("ajustes"), " para praticar frases."],
   practiceNoneReady: "Hoje nenhuma palavra está pronta. As frases são formadas com palavras do seu vocabulário, na medida em que houver alguma adequada.",
   practiceReadyFor: (count) => `As palavras prontas dão para umas ${count === 1 ? "uma frase" : `${count} frases`}. As outras frases são formadas com outras palavras do seu vocabulário, na medida em que houver alguma adequada.`,
   vocabularyNone: "Nenhuma palavra encontrada.",
@@ -289,6 +312,8 @@ export default {
   vocabularyWaiting: "Nunca perguntadas",
   vocabularyForgotten: "Muitas vezes não sabidas",
   vocabularyNotLearning: "Não estou aprendendo",
+  vocabularyCreated: "Criadas por você",
+  vocabularyImported: "Importadas",
   vocabularyHiddenInTerms: "Ocultas nos termos",
   vocabularyHidden: "Ocultas",
   vocabularyExport: "Exportar vocabulário",
@@ -332,15 +357,31 @@ export default {
   vocabularyExportLanguage: "Exportar este idioma",
   vocabularyExportLanguageHint: (name) => `Salva suas palavras em ${name} como arquivo na pasta Downloads, incluindo seu progresso.`,
   vocabularyImport: "Adicionar ao vocabulário",
-  vocabularyImportHint: "Adiciona as palavras de um arquivo que o Triglosa exportou ou que um chatbot de IA escreveu com o prompt abaixo. Antes de salvar algo, você vê o que ele acrescenta. Nada é apagado: as palavras e o progresso que você já tem continuam.",
+  vocabularyImportHint: "Adiciona as palavras de um arquivo que o Triglosa exportou ou que um chatbot de IA escreveu com os prompts abaixo. Antes de salvar algo, você vê o que ele acrescenta. Nada é apagado: as palavras e o progresso que você já tem continuam.",
   importChoose: "Escolher arquivo …",
-  importAdded: (n) => (n === 1 ? "1 palavra nova:" : `${n} palavras novas:`),
+  importLearned: (n, ready) => `${n === 1 ? "1 palavra" : `${n} palavras`} com histórico de aprendizagem${ready ? (n === 1 ? ", pronta hoje" : `, ${ready} delas prontas hoje`) : ""}:`,
+  importFresh: (n) => (n === 1 ? "1 palavra nunca estudada:" : `${n} palavras nunca estudadas:`),
+  importKept: (n) => (n === 1 ? "1 palavra em “Não estou aprendendo”, fica fora das revisões:" : `${n} palavras em “Não estou aprendendo”, ficam fora das revisões:`),
+  importSaid: (n) => (n === 1 ? "1 palavra importada." : `${n} palavras importadas.`),
   importJoined: (n) => (n === 1 ? "1 palavra já está lá e recebe as respostas do arquivo:" : `${n} palavras já estão lá e recebem as respostas do arquivo:`),
-  importSame: (n) => (n === 1 ? "1 palavra já está assim no vocabulário." : `${n} palavras já estão assim no vocabulário.`),
+  importSame: (n) => (n === 1 ? "1 palavra já existe e fica como você a tem." : `${n} palavras já existem e ficam como você as tem.`),
+  importExisting: (n) => (n === 1 ? "Você já tem 1 palavra:" : `Você já tem ${n} palavras:`),
+  importExistingChoice: "Já no seu vocabulário",
+  importExistingMine: "Manter a minha versão",
+  importExistingFile: "Usar a versão do arquivo",
+  importExistingSkip: "Não importar",
+  importExistingWays: [
+    "Manter a minha versão: os significados, as notas e os exemplos ficam como você os tem.",
+    "Usar a versão do arquivo: os significados, as notas e os exemplos vêm do arquivo. O que o arquivo não contém fica como está.",
+    "Não importar: estas palavras ficam exatamente como estão.",
+  ],
+  importExistingAnswers: (n) => (n ? `${n === 1 ? "1 destas palavras traz" : `${n} destas palavras trazem`} histórico de aprendizagem do arquivo. Com as duas primeiras opções ele se junta ao seu; o seu fica sempre.` : "O arquivo não traz histórico de aprendizagem para estas palavras. O seu fica sempre."),
+  importPackHeld: (name) => `Este nome já existe: as palavras novas se juntam à importação “${name}”.`,
   importSkipped: (n) => (n === 1 ? "1 entrada fica de fora: falta o idioma ou a palavra, ou o Triglosa não conhece o idioma." : `${n} entradas ficam de fora: falta o idioma ou a palavra, ou o Triglosa não conhece o idioma.`),
+  importTwice: (n) => (n === 1 ? "1 palavra aparece mais de uma vez no arquivo e é juntada numa só, com todas as respostas e significados." : `${n} palavras aparecem mais de uma vez no arquivo e cada uma é juntada numa só, com todas as respostas e significados.`),
   importMore: (words, n) => `${words} e mais ${n}`,
   importNothing: "Nada de novo neste arquivo.",
-  importUnreadable: "Este arquivo não é um vocabulário. Escolha um arquivo que o Triglosa exportou ou escrito com o prompt.",
+  importUnreadable: "Este arquivo não é um vocabulário. Escolha um arquivo que o Triglosa exportou ou que um chatbot de IA escreveu com os prompts abaixo.",
   importTake: "Importar",
   importTaken: "Importado",
   exportFailed: "Não foi possível salvar o arquivo. Verifique se a pasta Downloads aceita gravação.",
@@ -357,7 +398,17 @@ export default {
   wordRemove: "Remover do vocabulário",
   wordRemoved: (word) => `“${word}” removida.`,
   undo: "Desfazer",
-  wordAdded: (date) => `Adicionada em ${date}`,
+  wordCreated: (date) => `Criada em ${date}`,
+  wordImported: (date) => `Importada em ${date}`,
+  wordImportedFrom: (date, name, link) => [`Importada em ${date} de `, link(`“${name}”`)],
+  vocabularyPacks: "Importações",
+  packRemove: "Remover esta importação",
+  packRemoved: (n, name, language) => `${n === 1 ? "1 palavra" : `${n} palavras`} de “${name}” removida${n === 1 ? "" : "s"} (${language}).`,
+  importPack: "Nome da importação",
+  importPackHint: "Com este nome você pode filtrar o seu vocabulário pelas palavras novas e removê-las juntas mais tarde.",
+  packMake: "Pedir palavras novas",
+  packMakeHint: "Um chatbot de IA de sua confiança pode reunir palavras sobre um tema, no seu nível. Copie o prompt, mude nele o idioma, o nível, o tema e o número de palavras, e passe-o ao chatbot de IA. Adicione o arquivo que ele escrever acima com “Adicionar ao vocabulário”.\nAtenção: um chatbot de IA pode errar. Escolha um chatbot de IA capaz, acompanhe com atenção e revise as palavras antes de aprendê-las. As palavras de uma mesma importação podem ser removidas juntas no seu vocabulário.",
+  packCopy: "Copiar prompt para palavras novas",
   cardCreate: "Criar flashcard",
   cardLanguage: "Idioma do flashcard",
   sourceLanguage: "Mudar o idioma",
@@ -378,7 +429,7 @@ export default {
   cardRemoveHook: "Remover o truque para lembrar",
   cardToAnki: "Salvar no Anki",
   cardAnkiSetup: "Escolher baralho do Anki",
-  cardNoteUnmapped: "Nenhum campo atribuído — estas linhas não vão para o Anki.",
+  cardNoteUnmapped: (settings) => ["Nenhum campo atribuído — estas linhas não vão para o Anki. Atribua um campo a elas nos ", settings("ajustes"), " em «Campos do Anki»."],
   ankiSaved: (deck) => (deck ? `O flashcard está no baralho “${deck}”.` : "O flashcard está no baralho."),
   cardClosing: "A janela será fechada.",
   ankiDuplicate: "Este flashcard já está no baralho — o Anki compara o primeiro campo do tipo de nota.",
@@ -402,9 +453,9 @@ export default {
       return "O Anki não conhece este tipo de nota" + said + ". Escolha-o de novo nos ajustes.";
     }
     if (kind === "misplaced") {
-      return `O flashcard está no baralho “${lies}” do Anki em vez de “${deck}”. Atualize o complemento AnkiConnect no Anki.`;
+      return `O cartão está no baralho “${lies}” do Anki em vez de “${deck}”. Atualize o complemento AnkiConnect no Anki.`;
     }
-    return "O Anki não adicionou o flashcard" + said + ". Tente de novo.";
+    return "O Anki não adicionou o cartão" + said + ". Tente de novo.";
   },
   detecting: "Reconhecendo o idioma…",
   onlyBeginning: "O texto é muito longo, então só o começo foi lido.",
@@ -427,40 +478,49 @@ export default {
   linking: "ligando…",
   noTerms: "nenhum termo difícil encontrado",
   noTerm: "nenhum termo difícil encontrado",
-  noVerbs: "nenhum verbo difícil encontrado",
+  noVerbs: "nenhuma forma verbal difícil encontrada",
+  /* A section with nothing at or near the reader's level in the language. */
+  noneAbove: (level) => `nada acima do ${level} encontrado`,
   /* Said where Apple translated, before what a model adds there. */
   byApple: "Traduzido pela Apple (neste dispositivo).",
   unreachableByApple: "Sem conexão com o modelo de IA, a Apple traduziu. Verifique a conexão à internet e os ajustes.",
-  lockedHow:
-    "Conecte um modelo de IA nos ajustes para traduções mais precisas, termos destacados e explicações de cada palavra.",
-  lockedHowShort:
-    "Conecte um modelo de IA nos ajustes para traduções mais precisas, outros significados e explicações.",
+  localUnreachableByApple: "Sem conexão com o modelo de IA local, a Apple traduziu. Abra o programa em que ele roda e verifique os ajustes.",
+  lockedHow: (settings) =>
+    ["Conecte um modelo de IA nos ", settings("ajustes"), " para traduções mais precisas, termos destacados e explicações de cada palavra."],
+  lockedHowShort: (settings) =>
+    ["Conecte um modelo de IA nos ", settings("ajustes"), " para traduções mais precisas, outros significados e explicações."],
   noAnswer: "Nenhuma resposta recebida.",
   faults: {
-    unreachable:
-      "Sem conexão com o modelo de IA. Verifique a conexão à internet e os ajustes.",
+    unreachable: (f) => f.local
+      ? "Sem conexão com o modelo de IA local. Abra o programa em que ele roda e verifique os ajustes."
+      : "Sem conexão com o modelo de IA. Verifique a conexão com a internet e os ajustes.",
     insecure:
       "O endereço do servidor não é criptografado (http). Use https ou um endereço da sua própria rede nos ajustes.",
     timeout: "O modelo de IA demorou demais. Tente de novo.",
     key: (f) =>
-      `A chave de API foi recusada${why(f)}. Verifique-a nos ajustes.`,
+      `A chave de API está faltando ou foi recusada${why(f)}. Verifique-a nos ajustes.`,
     notFound: (f) =>
-      `Endereço ou modelo não encontrado${why(f)}. Verifique os dois nos ajustes `
-      + "– muitas vezes falta “/v1” no fim do endereço.",
+      `Endereço ou modelo não encontrado${why(f)}. Verifique os dois nos ajustes`
+      + (f.versioned ? "." : " – muitas vezes falta “/v1” no fim do endereço."),
+    policy: (f) =>
+      `Este modelo de IA não está disponível com os seus ajustes de privacidade no provedor${why(f)}. Escolha outro modelo nos ajustes ou altere os ajustes de privacidade no provedor.`,
     refused: (f) =>
-      `O modelo de IA recusou o pedido${why(f)}. Verifique o nome do modelo nos ajustes.`,
+      `O modelo de IA recusou o pedido${why(f)}. Verifique os ajustes.`,
     credit: (f) =>
       `O saldo no provedor do modelo de IA acabou${why(f)}. Recarregue-o no provedor.`,
     busy: (f) =>
       `O modelo de IA está sobrecarregado neste momento${why(f)}. Tente de novo mais tarde.`,
     server: (f) =>
-      `Falha no fornecedor do modelo de IA${why(f)}. Tente de novo daqui a pouco.`,
+      `Falha no provedor do modelo de IA${why(f)}. Tente de novo daqui a pouco.`,
     status: (f) =>
       `Resposta inesperada do modelo de IA${why(f)}. Verifique os ajustes.`,
     empty: "O modelo de IA enviou uma resposta vazia. Tente de novo.",
     thinking: (f) =>
-      `${f.model || "Este modelo de IA"} pensa antes de cada resposta e por isso fica lento demais${why(f)}. `
-      + "Escolha outro modelo nos ajustes.",
+      f.open
+        ? `${f.model || "Este modelo de IA"} gastou todo o espaço da resposta raciocinando${why(f)}. `
+          + "Escolha outro modelo nos ajustes."
+        : `${f.model || "Este modelo de IA"} raciocina antes de cada resposta${why(f)}. `
+          + "Escolha outro modelo nos ajustes ou a opção “O modelo decide” em “Raciocínio”.",
     noModel:
       "Nenhum modelo está carregado no servidor local. Carregue um ou indique o nome de um modelo nos ajustes.",
     unnamedModel:
@@ -485,7 +545,7 @@ export default {
     `A tradução da Apple não consegue traduzir ${from} → ${to}. Configure um modelo de IA nos ajustes.`,
 
   groupLanguages: "Idiomas",
-  groupSections: "Termos e verbos",
+  groupSections: "Termos e formas verbais",
   groupModel: "Modelo de IA",
   groupTranslation: "Traduções",
   groupWindow: "Aparência",
@@ -494,6 +554,7 @@ export default {
   groupReadingEntry: "Texto de outros apps",
   groupCards: "Anki",
   ankiLead: "O Anki é um app de flashcards muito usado, com seu próprio sistema de revisão. Aqui você pode configurar o Triglosa para salvar os novos flashcards diretamente no Anki.",
+  ankiImport: (link) => ["Você encontra informações sobre a importação de cartões do Anki nos ajustes, em ", link("Vocabulário"), "."],
   /* Syncing the reader's devices (platform/sync.js): the page, what is
      shared and what not, and what keeps it quick. */
   groupSync: "Sincronização",
@@ -509,7 +570,7 @@ export default {
   syncTips: [
     "Ative o iCloud Drive no Mac e em um iPhone: em Ajustes do Sistema › seu nome › iCloud › iCloud Drive. Em um iPhone, o Triglosa também precisa estar ativado ali.",
     "Permita que o iCloud Drive use dados celulares em um iPhone (Ajustes › Celular › iCloud Drive).",
-    "Cuide para que o armazenamento do iCloud não fique cheio.",
+    "Verifique se o armazenamento do iCloud não está cheio.",
   ],
   syncTimes: "No Mac, o Triglosa sincroniza a cada minuto enquanto está aberto, também em segundo plano. Em um iPhone, sincroniza ao abrir o app, a cada minuto enquanto ele está aberto e quando você sai dele.",
   syncFolderTips: [
@@ -533,6 +594,7 @@ export default {
   syncFolderChoose: "Escolher pasta…",
   syncFolderNone: "Nenhuma pasta escolhida ainda.",
   syncStatus: "Status",
+  syncAttention: "Problema ao sincronizar",
   syncPending: "Sincronizando em instantes…",
   syncNow: "Sincronizar agora",
   syncNowDone: "Sincronizado",
@@ -557,7 +619,7 @@ export default {
   syncWarnings: {
     quota: "Seu armazenamento do iCloud está cheio. Libere espaço em Ajustes do Sistema › seu nome › iCloud.",
     newer: "Outro dispositivo usa uma versão mais recente do Triglosa. Atualize o Triglosa neste dispositivo.",
-    unread: "Ainda não foi possível ler um ficheiro de outro dispositivo. Tente de novo mais tarde.",
+    unread: "Ainda não foi possível ler um arquivo de outro dispositivo. Tente de novo mais tarde.",
     unsent: "Este Mac ainda não enviou as últimas alterações para o iCloud. Deixe o Triglosa aberto e verifique em Ajustes do Sistema › seu nome › iCloud se o iCloud Drive está ativado.",
   },
   groupAbout: "Sobre o Triglosa",
@@ -629,7 +691,7 @@ export default {
     `O primeiro campo do tipo de nota (“${name}”) também recebe a palavra em ${language.toLocaleLowerCase("pt")}. O Anki não aceita notas com o primeiro campo vazio.`,
 
   languagesIntro: (three) => [three ? "O Triglosa traduz cada texto em um destes três idiomas para os outros dois. Textos em qualquer outro idioma são traduzidos para a sua língua materna e o seu segundo idioma." : "O Triglosa traduz cada texto em um destes dois idiomas para o outro. Textos em qualquer outro idioma são traduzidos para os dois.", "Na janela de tradução você pode mudar por um tempo o idioma de uma tradução ou adicionar uma terceira. Isso vale até você fechar o Triglosa."],
-  languagesLevel: "Os níveis que você define decidem quais termos e verbos são explicados em cada idioma e quão simples são as explicações, as frases de exemplo e as histórias: na janela de tradução, nos flashcards e ao praticar frases.",
+  languagesLevel: "Os níveis que você define decidem quais termos e formas verbais são explicados em cada idioma e quão simples são as explicações, as frases de exemplo e as histórias: na janela de tradução, nos flashcards e ao praticar frases.",
   moreLanguagesHeading: "Outros idiomas que você aprende",
   firstLanguage: "Língua materna",
   firstLanguageHint: "Também o idioma do app.",
@@ -642,7 +704,8 @@ export default {
   languagesTuned: "Otimizados",
   languagesOther: "Não otimizados",
   otherLanguageHint:
-    "O Triglosa não está otimizado para este idioma: os erros são mais frequentes e não há a seção “Verbos”, correção automática nem formas básicas automáticas. Quanto mais capaz o modelo de IA, melhor o resultado.",
+    "O Triglosa não está otimizado para este idioma: os erros são mais frequentes e não há a seção “Formas verbais”, correção automática nem formas básicas automáticas. Quanto mais capaz o modelo de IA, melhor o resultado.",
+  levelOf: (language) => `Nível de ${language}`,
   levelNames: {
     A1: "Iniciante",
     A2: "Básico",
@@ -662,10 +725,10 @@ export default {
     foreign: "para todos os idiomas estrangeiros",
     all: "para todos os idiomas",
   },
-  showVerbsHint: "Forma básica, pessoa e tempo de até três formas verbais avançadas do texto.",
-  showTermsHint: "Explicações de até três palavras ou expressões avançadas do texto.",
+  showVerbsHint: "Forma básica, pessoa e tempo de até três formas verbais do texto que são difíceis para o seu nível. Não no nível C2.",
+  showTermsHint: "Explicações de até três palavras ou expressões do texto que são difíceis para o seu nível.",
   showTerms: "Mostrar termos",
-  showVerbs: "Mostrar verbos",
+  showVerbs: "Mostrar formas verbais",
   underline: "Sublinhado colorido no texto",
   searchEngine: "Buscador",
   searchHint: "Para pesquisar na web termos e palavras selecionadas.",
@@ -673,44 +736,33 @@ export default {
   glance: "Tradução sobre a palavra",
   glanceHint: "Mostra sobre as palavras em outros idiomas a que elas correspondem no seu idioma enquanto o mouse estiver sobre elas.",
   modelIntro:
-    "Sem um modelo de IA, só está disponível a tradução da Apple neste dispositivo, se o pacote de idioma estiver baixado. Um modelo de IA traz traduções mais precisas, termos, verbos, explicações e outras funções. O Triglosa não traz nenhum próprio.",
+    "Sem um modelo de IA, só está disponível a tradução da Apple neste dispositivo, se o pacote de idioma estiver baixado. Um modelo de IA traz traduções mais precisas, explicações, formas verbais, flashcards já preenchidos e outras funções. O Triglosa não traz nenhum próprio.",
   modelQuestion: "De onde deve vir o modelo de IA?",
-  modelWays: "Uma opção que funciona bem é o provedor consolidado OpenRouter. Como alternativa, você pode inserir qualquer provedor ou servidor.",
+  modelWays: "Uma opção que funciona bem é o provedor de nuvem consolidado OpenRouter. Como alternativa, você pode inserir qualquer provedor ou servidor.",
   setupOnline: "OpenRouter",
-  setupOnlineLine: "Um provedor independente com muitos modelos, em que você carrega crédito. O modelo recomendado é preciso e rápido.",
+  setupOnlineLine: "Um provedor independente com muitos modelos, em que você carrega crédito. O modelo recomendado é preciso, rápido e barato: dependendo do uso, US$ 5 de crédito duram cerca de um ano.",
   setupOwn: "Qualquer provedor",
   setupRecommended: (name, filled) => `Modelo recomendado: ${name}${filled ? ", já preenchido" : ""}`,
-  setupOnlineSteps: (site, key, privacy) => [
+  setupOnlineSteps: (site, credits, key, privacy) => [
     ["Crie uma conta em ", site("openrouter.ai"), "."],
-    ["Adicione crédito: US$ 5 costumam bastar para muitos meses de uso."],
+    ["Adicione ", credits("crédito"), "."],
     ["Crie uma ", key("chave de API"), " e cole abaixo."],
     ["Opcional: ative “Zero Data Retention” nas ", privacy("configurações de privacidade"), "; assim o OpenRouter só envia seus textos a provedores que não os armazenam."],
   ],
-  setupOnlineFree: (name) => `Sem crédito, também funciona uma versão gratuita do ${name} oferecida pelo Google. Mas ela só dá para poucas traduções por dia, e o Google pode armazenar seus textos e usá-los para treinamento. Serve apenas para experimentar e não funciona com o Zero Data Retention ativado.`,
-  setupOnlineFreeTake: "Preencher o modelo gratuito",
   setupOnlinePaidTake: "Preencher o modelo recomendado",
-  setupKinds: "O Triglosa funciona com modelos de IA de provedores na nuvem e com modelos locais no seu computador. Um modelo na nuvem é mais rápido e preciso e costuma custar alguns centavos por mês. Um local é gratuito e nenhum texto sai do seu computador, mas precisa de memória suficiente. Escolha um modelo em que o raciocínio possa ser desativado. Um que sempre raciocina geralmente não funciona.",
+  setupKinds: "O Triglosa funciona com modelos de IA de provedores na nuvem e com modelos locais no seu computador. Um modelo na nuvem costuma ser mais rápido e preciso. Um local é gratuito e nenhum texto sai do seu computador, mas precisa de memória suficiente. O ideal é um modelo em que o raciocínio possa ser desativado. Para um que raciocina sempre, escolha “O modelo decide” em “Raciocínio”.",
   setupMore: (guide) => ["Mais informações sobre a escolha do provedor e uma comparação de modelos no ", guide("README"), "."],
-  setupChatbot: "Se você travar, pode copiar o prompt a seguir e enviá-lo a um chatbot de IA de sua confiança.",
+  setupChatbot: "Dica: se você tiver dúvidas, pode copiar este prompt e enviá-lo a um chatbot de IA de sua confiança. Ele informa ao chatbot qual sistema e qual versão do Triglosa você usa e pede que ele guie você passo a passo pela configuração.",
   setupPromptCopy: "Copiar prompt para um chatbot de IA",
   /* What the chatbot is told: only what holds for every reader of this
      system, never what is set — a reader asking may have clicked about. */
-  setupPrompt: ({ app, system, computer, servers, url, n }) => `Estou configurando o ${app} no ${system} e preciso de ajuda para conectar um modelo de IA. Primeiro me pergunte em que ponto estou e onde travei ou o que não ficou claro. Depois me ajude passo a passo e responda em português. Quando precisar saber o que eu vejo na tela, sugira que eu descreva ou te mande uma captura de tela.
+  setupPrompt: ({ app, system, computer, url, n }) => `Estou configurando o ${app} no ${system} e preciso de ajuda para conectar um modelo de IA. Me ajude passo a passo e responda em português. Quando precisar saber o que eu vejo na tela, sugira que eu descreva ou envie uma captura de tela. Se souber que eu já tenho uma conta em um provedor adequado, me diga se e como posso usá-la.
 
-Sobre o app: o Triglosa é um app gratuito e de código aberto para quem aprende idiomas. Ele mostra um texto ao lado das traduções e explica palavras. Para isso, usa um modelo de IA por qualquer interface compatível com a OpenAI (chat completions), na nuvem ou local. Ele não vem com nenhum modelo.
+Para isso, leia o guia inteiro: ${url}
 
-${computer ? `Nuvem ou local: se eu ainda não souber qual caminho combina comigo, me explique rapidamente a diferença. Na nuvem, meus textos vão para o provedor; é preciso e rápido e costuma custar alguns centavos por mês. Um modelo local roda no meu próprio computador, não custa nada e nenhum texto sai desse computador; em troca, é menos preciso e muitas vezes mais lento. O computador precisa de 16 GB de memória ou mais, 24 GB é melhor; no Windows ajuda uma placa de vídeo com memória própria. O guia recomenda o Gemma 4 E4B no LM Studio, que não roda em Macs com chip Intel. Se você souber o suficiente sobre o meu computador, me diga se um modelo local poderia rodar bem nele; se não, me pergunte o que precisa saber.
-
-` : ""}O modelo é configurado nos ajustes do Triglosa, na página “${n.page}”. Há dois caminhos:
-- “${n.online}”: criar uma conta em openrouter.ai, adicionar crédito, criar uma chave de API em openrouter.ai/settings/keys e colar no campo “${n.apiKey}”. O endereço é fixo e o modelo recomendado já vem preenchido.
-- “${n.own}”: qualquer outro provedor${computer ? ", inclusive um modelo local" : ""}. No campo “${n.endpoint}” vai o endereço base, geralmente terminando em /v1 (sem /chat/completions); em “${n.model}”, o nome do modelo exatamente como o provedor escreve; em “${n.apiKey}”, a chave${computer ? ", que um modelo local geralmente não precisa" : ""}. Botões abaixo do campo preenchem os endereços de ${new Intl.ListFormat("pt").format(servers)}.${computer ? ` http sem criptografia só funciona neste computador ou na rede local.` : ""}
-O botão “${n.test}” mostra se o modelo responde.
-
-Bom saber: o Triglosa precisa de um modelo que responda sem raciocinar por muito tempo. O app desativa o raciocínio onde o provedor permite e recusa um modelo que só responde raciocinando. O guia do app (em inglês): ${url}
-
-Nunca me peça minha chave de API.`,
+O essencial, caso você não consiga abri-lo: o Triglosa precisa de um modelo de IA por meio de uma API compatível com a OpenAI, na nuvem${computer ? " ou local" : ""}, de preferência um que consiga responder sem raciocinar. Para um modelo que raciocina sempre, existe a opção “${n.open}” em “${n.thinking}”. O modelo é configurado nos ajustes, na página “${n.page}”: em “${n.online}” só falta a “${n.apiKey}”; em “${n.own}” são necessários “${n.endpoint}”, “${n.model}” e “${n.apiKey}”. “${n.test}” mostra se funciona.`,
   setupGuide: "Instruções",
-  setupHelp: "Ajuda para configurar",
+  setupHelp: "Ajuda para escolher e configurar",
   endpoint: "Endereço do servidor",
   endpointHints: {
     own: "A URL base do provedor ou do servidor local, geralmente terminada em /v1.",
@@ -719,7 +771,7 @@ Nunca me peça minha chave de API.`,
   model: "Modelo",
   modelHints: {
     named: "O nome do modelo, exatamente como o provedor o escreve.",
-    online: "Qualquer modelo que o OpenRouter oferece.",
+    online: "De preferência um modelo do OpenRouter em que o raciocínio possa ser desativado.",
     own: "Se o campo ficar vazio, o app usa o primeiro modelo que o servidor oferecer.",
   },
   apiKey: "Chave de API",
@@ -731,9 +783,18 @@ Nunca me peça minha chave de API.`,
   forgetKey: "Esquecer",
   keySaveFailed: (detail) =>
     `A chave de API não foi guardada${detail ? ` (${detail})` : ""}. Tente de novo.`,
+  thinking: "Raciocínio",
+  thinkingModes: { fast: "Rápido", thorough: "Aprofundado", model: "O modelo decide" },
+  thinkingHints: {
+    fast: "O modelo de IA só raciocina em poucas tarefas: histórias para praticar, feedback sobre as suas respostas, explicações mais detalhadas, e notas e outros significados para os flashcards. Para todo o resto, o Triglosa indica que ele não raciocine.",
+    thorough: "O modelo de IA raciocina também sobre as formas verbais e quando você traduz uma a três palavras (modo dicionário). Essas respostas são mais precisas, mas demoram mais e custam mais.",
+    model: "O Triglosa não dá ao modelo de IA indicações sobre o raciocínio. Útil quando o raciocínio de um modelo não pode ser desativado, quando as indicações do Triglosa causam problemas com um modelo ou quando você quer deixar a decisão com o modelo.",
+  },
+  thinkingCosts: "As respostas podem demorar muito mais e custar muito mais.",
+  thinkingLocal: "Com modelos locais, normalmente não compensa.",
   testConnection: "Testar conexão",
   testing: "Testando…",
-  testOk: (name, thinks) => `Responde, com “${name}”.` + (thinks ? " Ele pensa antes de responder, por isso as respostas demoram mais e custam mais." : ""),
+  testOk: (name, thinks, here, open) => `Responde, com “${name}”.` + (here ? " Funciona neste computador e nenhum texto sai dele." : "") + (!thinks ? "" : open ? " Ele raciocina antes de responder, por isso as respostas demoram mais e custam mais." : " Ele raciocina sempre, por isso respostas podem faltar ou vir cortadas. Escolha “O modelo decide” em “Raciocínio” ou use outro modelo."),
 
   translator: "Tradução por",
   translatorModes: { model: "Modelo de IA", device: "Apple (neste dispositivo)" },
@@ -755,6 +816,7 @@ Nunca me peça minha chave de API.`,
      together in labels.js (`creditLine`): `by` answers the word in front of
      a name and the name. */
   /* The reading window's question mark (reading-help.js). */
+  readingHelpGap: "Uma das suas palavras, ou o seu significado, está oculta para que você possa se lembrar dela. Depois clique para revelá-la e responda como na revisão.",
   readingHelp: {
     label: "Sobre esta tradução",
     whoTitle: "Fontes desta tradução",
@@ -768,6 +830,8 @@ Nunca me peça minha chave de API.`,
     pickedTranslated: (word) => `“${word}” traduzido`,
     hiddenTitle: "Ocultas pelo seu vocabulário",
     hidden: (terms) => `Estas palavras estão ocultas no seu vocabulário, por isso não aparecem em “${terms}”:`,
+    gapTitle: "Palavra oculta",
+    gapTip: "Se você só a deduziu pela frase, escolha no máximo “Sabia com esforço”.",
   },
   credits: {
     verbs: { based: "forma base encontrada", translated: "traduzido", explained: "explicado", assigned: "associado", detected: "idioma detectado", words: "palavras associadas", recognized: "texto reconhecido" },
@@ -780,16 +844,23 @@ Nunca me peça minha chave de API.`,
   unfoldPanel: "Expandir",
   more: "Explicar em mais detalhe",
   moreWorking: "Explicando em mais detalhe. Isso pode levar um momento …",
-  morePlain: (why) => `Esta explicação foi escrita sem pensar (${why}), por isso pode conter erros. Escolha outro modelo de IA nos ajustes ou informe no GitHub.`,
+  morePlain: (why) => `Esta explicação foi escrita sem raciocinar (${why}), por isso pode conter erros. Escolha outro modelo de IA nos ajustes ou informe no GitHub.`,
   addExample: "Adicionar exemplo",
   exampleWorking: "Escrevendo um exemplo…",
   wordForgotten: "Muitas vezes não sabida",
   wordNotLearning: "Não estou aprendendo",
   wordStopLearning: "Parar de aprender",
   wordLearn: "Aprender",
-  wordForgottenLine: (n) => `Você não soube esta palavra ${n} vezes.`,
+  wordForgottenLine: (n, way) => `Você não soube esta palavra ${n} vezes${way ? `, principalmente em ${way}` : ""}.`,
   forgottenHookHint: "Em “Editar palavra” você pode dar a ela um truque para lembrar.",
-  forgottenIdeas: "O que costuma ajudar: um truque seu para lembrar, uma frase do seu dia a dia, dizer a palavra em voz alta, aprender um só significado.",
+  /* What helps a word often not known, by the way it is mostly not known. */
+  forgottenIdeasRecognize: "O que costuma ajudar: um truque que leve do som da palavra ao seu significado, ler a palavra nas frases de exemplo, aprender um só significado.",
+  forgottenIdeasProduce: "O que costuma ajudar: um truque que leve do significado ao som da palavra, dizê-la em voz alta ou escrevê-la, escrevê-la você mesmo em frases ao praticar frases.",
+  /* Where a model is set up: examples it writes, beside the memory hook or alone. */
+  forgottenHookExamplesHint: "Em “Editar palavra” você pode dar a ela um truque para lembrar e pedir ao modelo de IA mais frases de exemplo.",
+  forgottenExamplesHint: "Em “Editar palavra” você pode pedir ao modelo de IA mais frases de exemplo.",
+  /* Another word of the vocabulary written all but alike, under the answer. */
+  wordNotToConfuse: (word, meaning) => ["Não confundir com ", word, meaning ? ` · ${meaning}` : ""],
   forgottenDismiss: "Remover o aviso",
   hookLine: (cue, picture) => `“${cue}” – ${picture}`,
   devicePairs: "A tradução da Apple neste dispositivo",
@@ -823,6 +894,8 @@ Nunca me peça minha chave de API.`,
   startAtLoginFailed: "Não foi possível alterar «Abrir ao iniciar sessão». Tente de novo.",
   scheme: "Claro ou escuro",
   schemes: { system: "como o sistema", light: "claro", dark: "escuro" },
+  iconLook: "Ícone do app",
+  iconLooks: { "dark-cool": "escuro, frio", "dark-warm": "escuro, quente", "light-cool": "claro, frio", "light-warm": "claro, quente" },
   phoneAreas: { translation: "Tradução", vocabulary: "Vocabulário", learning: "Aprender", settings: "Ajustes" },
   appIcons: { menubar: "na barra de menus", dock: "no Dock", both: "na barra de menus e no Dock" },
   shortcutsLead:
@@ -863,15 +936,21 @@ Nunca me peça minha chave de API.`,
   directSelectionLead:
     "Os atalhos usam o texto selecionado sem que você o copie antes, e as traduções podem ser inseridas diretamente em outros programas.",
   permissionHave: "A permissão está concedida no macOS.",
-  permissionTrust:
-    "Opcional: com a permissão do macOS “Controle do Dispositivo e Acesso a Dados” (em Privacidade e Segurança, “Acessibilidade” até o macOS 26), o Triglosa pode ler diretamente o texto selecionado e inserir traduções diretamente em outros programas.",
+  permissionSome:
+    "A permissão está concedida para alguns apps: neles, o Triglosa lê diretamente o texto selecionado. Para inserir, o Triglosa precisa de “Controlar Todo o Mac e Todos os Apps”.",
+  /* The permission's name in System Settings, by the system (`pane`). */
+  permissionNames: { accessibility: "Acessibilidade", device: "Controle do Dispositivo e Acesso a Dados", override: "Ignorar Proteção do Sistema e dos Apps" },
+  permissionTrust: (name) =>
+    `Opcional: com a permissão do macOS “${name}” (em Privacidade e Segurança), o Triglosa pode ler diretamente o texto selecionado e inserir traduções diretamente em outros programas.`,
   permissionTrustUse:
     "O Triglosa só usa a permissão para essas funções e só se você as ativar. O Triglosa é de código aberto, então você pode verificar isso:",
   permissionCode: "ver o código",
   permissionAsk: "Permitir…",
   permissionOpen: "Abrir os Ajustes do Sistema",
-  permissionPending:
-    "O macOS adicionou o Triglosa à lista. Ative o Triglosa na lista — esta janela percebe sozinha.",
+  permissionPending: (pane) =>
+    pane === "override"
+      ? "Clique no sinal de mais, escolha o Triglosa em “Solicitações recentes” e ative “Controlar Todo o Mac e Todos os Apps” — esta janela percebe sozinha. O macOS lista tudo o que a permissão permite; o Triglosa usa apenas a leitura e a inserção. Se você permitir apenas alguns apps, o Triglosa lê o texto selecionado só neles e não insere nada."
+      : "O macOS adicionou o Triglosa à lista. Ative o Triglosa na lista — esta janela percebe sozinha.",
   copyFirst: (key) => `Dica: copie um texto em qualquer programa (⌘C) e pressione ${key}.`,
   captureFailed: "Não foi possível ler a seleção. Copie o texto e cole-o aqui.",
 
@@ -916,7 +995,7 @@ Nunca me peça minha chave de API.`,
   /* Under a new translation's field on a computer, where a phone has its
      camera, photos and clipboard. */
   screenNoAnswer: "O reconhecimento de texto não respondeu. Tente de novo.",
-  screenAbsent: "O reconhecimento de texto falta nesta instalação. Reinstale o Triglosa.",
+  screenAbsent: "O reconhecimento de texto está faltando nesta instalação. Reinstale o Triglosa.",
   screenPermission: "O Triglosa não pode gravar a tela. Permita isso nos Ajustes do Sistema, em “Gravação de Tela e Áudio do Sistema”.",
   screenFailed: "A captura de tela não funcionou. Tente de novo.",
   /* On a phone: a text from the camera, the photo library or the
@@ -958,11 +1037,14 @@ Nunca me peça minha chave de API.`,
   historyForward: "Próxima tradução",
   newReading: "Nova tradução",
   closeWindow: "Fechar janela",
+  openInApp: "Abrir no Triglosa",
+  openInAppShort: "Abrir no Triglosa",
+  sheetExpand: "Mostrar mais",
   pinWindow: "Manter na frente",
   unpinWindow: "Deixar de manter na frente",
   welcomeFind:
-    "O Triglosa funciona em segundo plano. Você encontra o símbolo dele, um livro, no canto superior direito, na barra de menus.",
-  welcomeModel: (settings) => ["Um modelo de IA traduz com mais precisão e explica termos, verbos e cada palavra em que você clica, de acordo com o seu nível. Conecte um nos ", settings("ajustes"), ". Sem ele, a Apple traduz neste Mac."],
+    "O Triglosa funciona em segundo plano. Encontre o ícone do Triglosa no canto superior direito, na barra de menus.",
+  welcomeModel: (settings) => ["Um modelo de IA traduz com mais precisão e explica termos, formas verbais e cada palavra em que você clica, de acordo com o seu nível. Conecte um nos ", settings("ajustes"), ". Sem ele, a Apple traduz neste Mac."],
   statsSetting: "Estatísticas de uso anônimas",
   statsHint: "Envia no máximo uma vez por dia que o Triglosa foi usado: a versão, o sistema, se o seu modelo de IA roda localmente ou online ou se nenhum está configurado, e se é um dos predefinidos, mas nunca qual. Se algo der errado, só o tipo de erro. Nunca os seus textos nem nada que identifique você.",
   /* Why the count is worth a yes, thanked at its end, as the rating's sentence is. */
@@ -984,15 +1066,15 @@ Nunca me peça minha chave de API.`,
         { text: "casco antiguo", spot: "casco antiguo", meaning: "centro histórico", note: "A parte histórica de uma cidade.", in: ["centro histórico", "old town"] },
       ],
       verbs: [
-        { form: "salimos", infinitive: "salir", tense: "Indefinido", meaning: "sair", person: "1ª pessoa do plural", in: ["saímos", "went out"] },
+        { form: "salimos", infinitive: "salir", tense: "Pretérito indefinido", meaning: "sair", person: "1ª pessoa do plural", in: ["saímos", "went out"] },
       ],
       /* What a word of the original says when it is picked. */
       picks: [
         { text: "Aunque", meaning: "embora", note: "Introduz um contraste que não muda o que vem depois.", wordClass: { kind: "conjunction" }, synonyms: ["si bien", "aun cuando"], in: ["Embora", "Although"] },
-        { text: "llovía", infinitive: "llover", meaning: "chover", note: "Aqui junto com “a cántaros”: chovia muito forte.", person: "3ª pessoa do singular", tense: "Imperfecto", in: ["chovesse", "raining"] },
+        { text: "llovía", infinitive: "llover", meaning: "chover", note: "Aqui junto com “a cántaros”: chovia muito forte.", person: "3ª pessoa do singular", tense: "Pretérito imperfecto", in: ["chovesse", "raining"] },
         { text: "a", at: 14, meaning: "a", note: "Forma com “cántaros” a expressão “a cántaros”: chover muito forte.", wordClass: { kind: "preposition" }, in: ["a", ""] },
         { text: "cántaros", meaning: "cântaros", note: "Grandes jarros de barro. A expressão “a cántaros” quer dizer chover muito forte.", wordClass: { kind: "noun", number: "plural", gender: "masculine" }, in: ["cântaros", "cats and dogs"] },
-        { text: "salimos", infinitive: "salir", meaning: "sair", note: "Deixar um lugar, aqui para ir passear.", person: "1ª pessoa do plural", tense: "Indefinido", synonyms: ["irse", "marcharse"], in: ["saímos", "went out"] },
+        { text: "salimos", infinitive: "salir", meaning: "sair", note: "Deixar um lugar, aqui para ir passear.", person: "1ª pessoa do plural", tense: "Pretérito indefinido", synonyms: ["irse", "marcharse"], in: ["saímos", "went out"] },
         { text: "a", meaning: "a", note: "Depois de um verbo de movimento, indica o que se vai fazer.", wordClass: { kind: "preposition" }, in: ["para", "for"] },
         { text: "pasear", infinitive: "pasear", meaning: "passear", note: "Andar a pé, sem pressa e por prazer.", synonyms: ["caminar", "andar"], in: ["passear", "walk"] },
         { text: "por", meaning: "por", note: "Indica o espaço por onde alguém se desloca.", wordClass: { kind: "preposition" }, synonyms: ["a través de"], in: ["pelo", "in"] },
@@ -1009,11 +1091,11 @@ Nunca me peça minha chave de API.`,
       change: (settings) => ["Você pode mudar o atalho nos ", settings("ajustes"), "."],
       noKey: "o seu atalho",
       set: (settings) => ["Você o define nos ", settings("ajustes"), "."],
-      cards: "Salve como cartões as palavras que você quer aprender e pratique-as no vocabulário.",
+      cards: "Salve como flashcards as palavras que você quer aprender e pratique-as no vocabulário.",
     },
     permission: {
       title: "Opcional: ler o texto diretamente.",
-      body: (settings) => ["Com a permissão do macOS “Controle do Dispositivo e Acesso a Dados” (“Acessibilidade” até o macOS 26), o Triglosa lê o texto selecionado sem copiar e insere traduções em outros apps. Você a concede nos ", settings("ajustes"), "."],
+      body: (settings, name) => [`Com a permissão do macOS “${name}”, o Triglosa lê o texto selecionado sem copiar e insere traduções em outros apps. Você a concede nos `, settings("ajustes"), "."],
     },
     stats: {
       question: "O Triglosa pode contar de forma anônima?",
@@ -1041,11 +1123,11 @@ export const windows = {
   onlyKnownLanguages: "Nenhum modelo de IA configurado. Configure um nos ajustes.",
   pairMissing: () => "Nenhum modelo de IA configurado. Configure um nos ajustes.",
   modelIntro:
-    "O Triglosa traduz e explica com um modelo de IA: traduções, termos, verbos, explicações e outras funções. Ele não traz nenhum próprio.",
-  lockedHow:
-    "Conecte um modelo de IA nos ajustes para traduções, termos destacados e explicações de cada palavra.",
-  lockedHowShort:
-    "Conecte um modelo de IA nos ajustes para traduções, significados e explicações.",
+    "O Triglosa traduz e explica com um modelo de IA: traduções, termos, formas verbais, explicações, flashcards já preenchidos e outras funções. Ele não traz nenhum próprio.",
+  lockedHow: (settings) =>
+    ["Conecte um modelo de IA nos ", settings("ajustes"), " para traduções, termos destacados e explicações de cada palavra."],
+  lockedHowShort: (settings) =>
+    ["Conecte um modelo de IA nos ", settings("ajustes"), " para traduções, significados e explicações."],
   apiKeyHints: {
     online: "Sua chave de API do OpenRouter. Fica guardada no Gerenciador de Credenciais do Windows, não no arquivo de ajustes do Triglosa.",
     own: "Fica guardada no Gerenciador de Credenciais do Windows, não no arquivo de ajustes do Triglosa. Um modelo local normalmente não precisa de uma.",
@@ -1063,8 +1145,8 @@ export const windows = {
   enterKey: "Ctrl+Enter",
   undoKey: "Ctrl+Z",
   welcomeFind:
-    "O Triglosa funciona em segundo plano. Você encontra o símbolo dele, um livro, no canto inferior direito, ao lado do relógio, clicando na pequena seta (^). Para que ele fique sempre visível, mantenha-o pressionado com o mouse e arraste-o para baixo, à direita da seta. Um clique no símbolo abre a janela, um clique com o botão direito abre o menu.",
-  welcomeModel: (settings) => ["O Triglosa traduz com um modelo de IA, que também explica termos, verbos e cada palavra em que você clica, de acordo com o seu nível. Conecte um nos ", settings("ajustes"), "."],
+    "O Triglosa funciona em segundo plano. Encontre o ícone do Triglosa no canto inferior direito, ao lado do relógio, clicando na pequena seta (^). Para que ele fique sempre visível, segure-o com o mouse e arraste-o para baixo, à direita da seta. Um clique no ícone abre a janela, um clique com o botão direito abre o menu.",
+  welcomeModel: (settings) => ["O Triglosa traduz com um modelo de IA, que também explica termos, formas verbais e cada palavra em que você clica, de acordo com o seu nível. Conecte um nos ", settings("ajustes"), "."],
   syncIntro: "O Triglosa pode manter iguais seus idiomas, seu vocabulário e seu progresso em vários computadores. Isso funciona por uma pasta de sua escolha que você mesmo sincroniza, por exemplo com o Dropbox. Entre Windows e iPhone, isso ainda não é possível.",
   syncPlaceHints: {
     icloud: "",
@@ -1081,24 +1163,27 @@ export const windows = {
 };
 
 export const phone = {
+  readingHelpGap: "Uma das suas palavras, ou o seu significado, está oculta para que você possa se lembrar dela. Depois toque para revelá-la e responda como na revisão.",
   vocabularyWays: {
     read: (card) => ["Toque em ", card, " em uma tradução"],
-    share: "Selecione um texto em qualquer app, toque em “Compartilhar” e escolha “Criar cartão com o Triglosa”",
+    share: "Selecione um texto em qualquer app, toque em “Compartilhar” e escolha “Criar flashcard com o Triglosa”",
     hide: (eye) => ["Oculte com ", eye, " numa tradução uma palavra que você já conhece"],
     blank: (plus) => ["Toque em ", plus, " embaixo, ou toque e mantenha pressionado para criar um flashcard da área de transferência"],
-    control: "Adicione os controles para criar cartões à Central de Controle ou à Tela Bloqueada e toque neles ali",
+    control: "Adicione os controles para criar flashcards à Central de Controle ou à Tela Bloqueada e toque neles ali",
   },
   readingHelpUse: "Como usar a tradução",
   readingHelpLanguages: (settings, globe) => ["O Triglosa reconhece o idioma automaticamente e traduz para os idiomas que você escolheu nos ", settings("ajustes"), ". Você pode mudar temporariamente o idioma de uma tradução ou adicionar um terceiro com ", globe, ". Isso vale até você fechar o Triglosa."],
-  readingHelpPick: (pick) => ["Toque numa palavra para que ela seja explicada. Deslize o dedo sobre várias palavras e depois toque em ", pick, ", embaixo, para procurá-las juntas."],
-  readingHelpKeep: (card, vocabulary) => ["Toque em ", card, " para criar um flashcard de uma palavra. Se ela já estiver no seu vocabulário, ", vocabulary, " a mostra lá."],
+  readingHelpPick: (pick) => ["Toque numa palavra para que ela seja explicada. Mantenha o dedo numa palavra ou deslize-o sobre várias e depois toque em ", pick, ", embaixo, para procurá-las."],
+  readingHelpKeep: (card, vocabulary) => ["Toque em ", card, " para criar um flashcard de uma palavra. Se ela já estiver no seu vocabulário, com ", vocabulary, " você pode dizer se a sabia ou abri-la lá."],
   readingHelpHold: (plus) => ["Toque em ", plus, " embaixo para começar uma nova tradução. Toque e mantenha pressionado para traduzir na hora o conteúdo da área de transferência."],
-  setupKinds: "O Triglosa funciona com modelos de IA de provedores na nuvem e com modelos locais num computador da mesma rede. Um modelo na nuvem é o mais simples e costuma custar alguns centavos por mês. Escolha um modelo em que o raciocínio possa ser desativado. Um que sempre raciocina geralmente não funciona.",
+  setupKinds: "O Triglosa funciona com modelos de IA de provedores na nuvem e com modelos locais em um computador da mesma rede. Um modelo na nuvem é o mais simples. O ideal é um modelo em que o raciocínio possa ser desativado. Para um que raciocina sempre, escolha “O modelo decide” em “Raciocínio”.",
   dictionaryManage: "Gerenciar dicionários",
   dictionaryManageHint: "",
   /* Before a text goes to an AI model, once for each address (App Review
      5.1.2(i)): asked in a sheet at the first reading, changed in the
      settings. */
+  translateDefaultSetting: "Traduzir em qualquer app",
+  translateDefaultHint: "Para que “Traduzir” num texto selecionado em qualquer app abra o Triglosa, ajuste “App de Tradução Padrão” para Triglosa no Triglosa, nos ajustes do iPhone.",
   pasteSetting: "Colar sem perguntar",
   pasteHint: "Se o iOS perguntar sempre que você colar, ajuste “Colar de Outros Apps” para “Permitir” no Triglosa, nos ajustes do iPhone.",
   pasteLater: "Depois",
@@ -1124,9 +1209,9 @@ export const phone = {
     share: "Selecione um texto em qualquer app, toque em “Compartilhar” e escolha o Triglosa. Em “Mostrar Mais” você pode adicionar as ações do Triglosa aos favoritos.",
     /* The Control Center's controls, in iOS's own word, which the reader adds there. */
     control: "Adicione os controles do Triglosa à Central de Controle ou à Tela Bloqueada para abri-lo de qualquer lugar.",
-    model: (settings) => ["Um modelo de IA traduz com mais precisão e explica termos, verbos e cada palavra que você toca, de acordo com o seu nível. Conecte um nos ", settings("ajustes"), ". Sem ele, a Apple traduz neste iPhone."],
+    model: (settings) => ["Um modelo de IA traduz com mais precisão e explica termos, formas verbais e cada palavra que você toca, de acordo com o seu nível. Conecte um nos ", settings("ajustes"), ". Sem ele, a Apple traduz neste iPhone."],
     /* What comes once it is set up; how a translation starts stands under it. */
-    begin: "Comece uma tradução como descrito abaixo. Salve como cartões as palavras que você quer aprender e pratique-as em “Aprender”.",
+    begin: (card, vocabulary, learning) => ["Comece uma tradução como descrito abaixo. Salve com ", card, " como flashcards no seu vocabulário ", vocabulary, " as palavras que você quer aprender e pratique-as em “Aprender” ", learning, "."],
   },
   /* The phone runs no model of its own: one way is prepared there. */
   ankiNeeds: (_code) => "Para isso, você precisa do app AnkiMobile.",
@@ -1144,7 +1229,10 @@ export const phone = {
   /* The vocabulary's reminders: the dot on the bar's cap, the number on
      the app's symbol, a daily note (Reminders.swift). */
   /* Moving words in and out is on the computers (author 2026-12-01). */
-  vocabularyExchangeElsewhere: (link) => ["Baixe o ", link("Triglosa para Mac"), " para exportar seu vocabulário ou idiomas específicos dele, ou para importar palavras para o vocabulário."],
+  vocabularyExportHintPhone: "Salva todo o seu vocabulário como arquivo, incluindo o seu progresso. No menu Compartilhar você escolhe onde, por exemplo “Salvar em Arquivos”.",
+  vocabularyExportLanguageHintPhone: (name) => `Salva as suas palavras em ${name} como arquivo, incluindo o seu progresso. No menu Compartilhar você escolhe onde, por exemplo “Salvar em Arquivos”.`,
+  vocabularyExportedPhone: "Exportado.",
+  exportFailedPhone: "Não foi possível criar o arquivo. Tente novamente.",
   practiceHintLine: "Toque numa palavra sublinhada para ver a primeira letra.",
   learnBadge: "Mostrar o número de palavras prontas no ícone do app",
   learnRemind: "Lembrar-me todos os dias de aprender",
@@ -1156,7 +1244,7 @@ export const phone = {
   syncTips: [
     "Ative o iCloud Drive e deixe o Triglosa ativado ali: em Ajustes › seu nome › iCloud › iCloud Drive. No Mac, o iCloud Drive fica em Ajustes do Sistema › seu nome › iCloud.",
     "Permita que o iCloud Drive use dados celulares (Ajustes › Celular › iCloud Drive).",
-    "Cuide para que o armazenamento do iCloud não fique cheio.",
+    "Verifique se o armazenamento do iCloud não está cheio.",
   ],
   syncTimes: "O Triglosa sincroniza ao abrir o app, a cada minuto enquanto ele está aberto e quando você sai dele. Com o app fechado, não sincroniza.",
   syncFaults: {
@@ -1170,7 +1258,7 @@ export const phone = {
   syncWarnings: {
     quota: "Seu armazenamento do iCloud está cheio. Libere espaço em Ajustes › seu nome › iCloud.",
     newer: "Outro dispositivo usa uma versão mais recente do Triglosa. Atualize o Triglosa neste dispositivo.",
-    unread: "Ainda não foi possível ler um ficheiro de outro dispositivo. Tente de novo mais tarde.",
+    unread: "Ainda não foi possível ler um arquivo de outro dispositivo. Tente de novo mais tarde.",
     unsent: "Este iPhone ainda não enviou as últimas alterações para o iCloud. Deixe o Triglosa aberto e verifique em Ajustes › seu nome › iCloud se o iCloud Drive está ativado.",
   },
 };

@@ -33,6 +33,17 @@ test("accented letters hold a word together, a hyphen splits it", () => {
   assert.deepStrictEqual(words("¿Cuánto?"), ["Cuánto"]);
 });
 
+test("an invisible mark inside a word holds it together, a zero-width space parts it", () => {
+  const words = (t) => toTokens(t).filter((p) => p.isWord).map((p) => p.text);
+  /* A model wrote "adviento" with a soft hyphen in it: drawn as one word,
+     it was picked as "ento". */
+  assert.deepStrictEqual(words("advi\u00ADento"), ["advi\u00ADento"]);
+  assert.deepStrictEqual(words("می\u200Cخواهم"), ["می\u200Cخواهم"]);
+  assert.deepStrictEqual(words("a\u2060b \uFEFFc"), ["a\u2060b", "c"]);
+  assert.deepStrictEqual(words("ab\u00AD cd"), ["ab", "cd"]);
+  assert.deepStrictEqual(words("ab\u200Bcd"), ["ab", "cd"]);
+});
+
 test("a match has to sit on word boundaries", () => {
   const t = "hicimos un ensayo clínico en el ensayo.";
   assert.strictEqual(wordIndexOf(t, "ensayo"), 11);

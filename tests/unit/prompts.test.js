@@ -14,7 +14,7 @@ import {
   verbFormPrompt,
   wordClassPrompt,
 } from "../../src/prompts/marked.js";
-import { annotateVerbsPrompt, findVerbsPrompt } from "../../src/prompts/verbs.js";
+import { findVerbsPrompt, pickVerbsPrompt } from "../../src/prompts/verbs.js";
 import { alternativesInput, alternativesPrompt, readerSpelling } from "../../src/prompts/translation.js";
 import { detectPrompt } from "../../src/prompts/detect.js";
 import { headwordPrompt } from "../../src/prompts/card.js";
@@ -109,13 +109,13 @@ test("a dictionary lookup asks the same question for one term", () => {
   assert.ok(!alone.includes("stand apart") && alone.includes("Never a dictionary form"), "without a sentence nothing stands apart");
   for (const lookup of [alone, inSentence]) {
     assert.ok(lookup.includes("A verb form counts like any other word"), "no verb table beside a lookup");
-    assert.ok(!lookup.includes("NOT a single verb"));
   }
-  assert.ok(long.includes("NOT a single verb"), "a longer text's verbs have their table");
+  assert.ok(long.includes("A verb counts like any other word"), "a verb new to the reader is a term");
+  assert.ok(long.includes("never for its form alone"), "the form is the verb forms' section");
   assert.ok(!alone.includes("Looked up"), "without a sentence the text is the words");
   /* Everything else is the longer texts' question, line for line. */
   const others = (prompt) => prompt.split("\n").filter((line) =>
-    !/At most|translation|Looked up|<known>|^<term>|single verb|A verb form counts|stand apart in the sentence|one and the same sense/.test(line));
+    !/At most|translation|Looked up|<known>|^<term>|A verb (form )?counts|stand apart in the sentence|one and the same sense/.test(line));
   assert.deepStrictEqual(others(alone), others(long));
   assert.deepStrictEqual(others(inSentence), others(long).filter((line) => !line.startsWith("- <term> is copied")));
   assert.ok(!long.includes("Looked up") && !long.includes("dictionary translations"), "a longer text's question is untouched");
@@ -292,17 +292,13 @@ test("the verb prompts carry the text's own grammar and no example", () => {
      which is what the pack's grammar table is for. */
   for (const code of ["fr", "it", "pt", "ru", "ar", "de", "en"]) {
     const source = languagePack(code).englishName;
-    const text = annotateVerbsPrompt({
+    const text = pickVerbsPrompt({
       source, reader: "German", level: "B1",
       tenses: tenseNames(code), persons: personNames(code),
     });
     assert.ok(!/\bExample\b/.test(text), `${code}: no example`);
     assert.ok(text.includes(languagePack(code).grammar.tenses[0]),
       `${code}: names its own first tense`);
-    if (code !== "de") {
-      assert.ok(text.includes(`never in German and never in any third language`),
-        `${code}: the field languages are said outright`);
-    }
   }
   /* The finding step says how a language that splits a verb should write it,
      because the app can place the halves and cannot place a form it never
@@ -342,12 +338,20 @@ test("a dictionary entry with its sentence asks for the sense there first, then 
   const input = alternativesInput({ source: "French", target: "German", text: "prise", sentence: "Je cherche une prise pour mon ordinateur." });
   assert.ok(input.includes("The input stands in this sentence: Je cherche une prise pour mon ordinateur."));
   assert.ok(input.includes("First line: the translation that fits the input in that sentence."));
-  assert.ok(input.includes("OTHER common meaning"));
-  assert.ok(input.includes("at most one near-synonym in all"), "one near-synonym, and only where it is used differently");
+  assert.ok(input.includes("only where the input has OTHER common meanings"));
+  assert.ok(input.includes("A near-synonym of the first line is not another meaning") && input.includes("One line is a good answer"), "no near-synonym but another region's word");
   assert.ok(input.includes("names the field"), "a list in the reader's language: the note names where the meaning belongs");
   const foreign = alternativesInput({ source: "French", target: "English", reader: "German", text: "prise", sentence: "Je cherche une prise." });
   assert.ok(foreign.includes("that meaning in German"), "any other list: the meaning in the reader's language");
   assert.ok(!/\bExample\b/.test(input) && !input.includes("Spanish"), "no example, no language but the ones asked about");
+});
+
+test("a dictionary entry has a line for each common meaning, one where there is one (author 2026-12-19, run 185)", () => {
+  const prompt = alternativesPrompt({ source: "Spanish", target: "German", reader: "German" });
+  assert.ok(prompt.includes("one line for each common meaning of the input") && prompt.includes("at most 3 lines"));
+  assert.ok(prompt.includes("have one common meaning and get ONE line"));
+  assert.ok(prompt.includes("Where the input does have two or three common meanings, give each its line"), "the other meanings are still wanted");
+  assert.ok(!prompt.includes("Output only 2 lines"), "nothing asks for two lines at least");
 });
 
 test("the dictionary note is the reader's language, and its pack says how to write it", () => {

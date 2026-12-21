@@ -6,7 +6,7 @@
    (author 2026-12-03). Shown under the pointer, it stays while the pointer
    goes over into it, until the pointer leaves it (author 2026-12-03). */
 
-import { element } from "./elements.js";
+import { element, sentence } from "./elements.js";
 import { icon } from "./icons.js";
 import { onPhone } from "../system.js";
 
@@ -23,9 +23,7 @@ export function inlineIcon(name, inBar = false) {
 }
 
 export function helpText(parts) {
-  const node = element("p", "help-text");
-  node.append(...[].concat(parts));
-  return node;
+  return sentence("p", "help-text", parts);
 }
 
 /* A part of a card, under its title where it has one. */
@@ -207,5 +205,17 @@ function closedOutside(page) {
     for (const mark of page.querySelectorAll('.learn-review-help-mark[aria-expanded="true"]')) {
       if (!mark.parentElement.contains(event.target)) mark.setAttribute("aria-expanded", "false");
     }
+  }, true);
+  /* Escape closes a card standing open, and only that: the window's own
+     Escape, which would close the window, waits for the next press. */
+  page.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    const open = [...page.querySelectorAll('.learn-review-help-mark[aria-expanded="true"]')];
+    const hovered = [...page.querySelectorAll(".learn-review-help.hover-open")];
+    if (!open.length && !hovered.length) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    for (const mark of open) mark.setAttribute("aria-expanded", "false");
+    for (const holder of hovered) holder.classList.remove("hover-open");
   }, true);
 }

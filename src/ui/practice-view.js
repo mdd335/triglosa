@@ -16,16 +16,18 @@
 
 import { languageLabel, withoutArticle, writingDirection } from "../languages/index.js";
 import { cardId, daysToNext, leftToday, queueOf } from "../review.js";
+import { sharingAMeaning } from "../memory.js";
 import { PRACTICE_SENTENCES, PRACTICE_SENTENCES_LEAST, PRACTICE_SENTENCES_MOST, feedbackMarks, hintForm, hintOf, markedParts, storyGlance, storyLength, storyText, yoursMarked } from "../practice.js";
 import { spokenWord } from "../card.js";
-import { backButton, button, buttonRow, element, nameButton, numberInput, pane, rowButton, voiceButton } from "./elements.js";
-import { answerBar, answersHelp, inDays, keyed, listName, meaningCell, peeking, todayCounts, topLine } from "./learn-view.js";
+import { backButton, button, buttonRow, element, nameButton, numberInput, pane, rowButton, sentence, voiceButton } from "./elements.js";
+import { answerBar, answersHelp, heldLine, inDays, keyed, listName, namedWord, notThisChips, peeking, todayCounts, topLine } from "./learn-view.js";
 import { MARKED, foldButton, pickedArea, pickedHeight } from "./reading-view.js";
 import { onPhone } from "../system.js";
 import { plainWhy } from "./labels.js";
 import { watchSelection } from "./selection.js";
 import { drawWords } from "./marking.js";
 import { rangesAcross } from "../match/links.js";
+import { settingsLink } from "./settings-link.js";
 
 /* A line's practised words as a panel's marks (marking.js), counted on
    from `from`, each in its answer's colour where one is given. No shade of
@@ -170,6 +172,11 @@ const said = (line, language, { text, tools, reader }) => voiceButton(text.speak
 const listOf = (view) => ({ ...view, practice: false, review: false, word: "" });
 const pageOf = (view) => ({ ...view, practice: true, review: false, word: "" });
 
+/* Written, for each practised word, the other words sharing a meaning
+   with it (sharingAMeaning); understood, none. */
+const sharedMeanings = (task, { memory, reader }) => (task.words || []).map((one, index) =>
+  (task.way === "recognize" || !memory || !task.items?.[index] ? [] : sharingAMeaning(memory, task.items[index].entry, reader)));
+
 /* The way out, what can be taken back, and where the story stands. */
 function topBar(view, context) {
   const { text, tools } = context;
@@ -190,7 +197,8 @@ function topBar(view, context) {
   if (task?.story?.tasks?.length > 1) {
     right.append(element("span", "learn-review-left", text.practiceSentenceOf(task.story.tasks.indexOf(task) + 1, task.story.tasks.length)));
   }
-  if (!context.done) right.append(answersHelp(text, true));
+  /* The sign's line in the question mark only while the sentence shows it. */
+  if (!context.done) right.append(answersHelp(text, true, { sharing: !!task && !task.shown && sharedMeanings(task, context).some((one) => one.length) }));
   if (right.children.length) top.append(right);
   return top;
 }
@@ -221,6 +229,10 @@ function startPage(view, { memory, text, reader, rulesOf, now, tools }) {
   const cards = element("section", "learn-way");
   cards.append(element("h3", "learn-way-name", text.reviewStart),
     element("p", "learn-way-lead", off ? text.reviewsOffWhy : left ? text.reviewLead : text.reviewDone));
+  /* Done only because a day's share holds the rest: said, with the way to
+     it, as the reviews' own end says it. */
+  const held = !off && !left ? heldLine(queue.held, text) : null;
+  if (held) cards.append(held);
   const review = rowButton(text.reviewStart, "review", () =>
     tools.show({ ...view, practice: false, word: "", editing: false, review: true, shown: false, more: false, last: "", card: "" }));
   review.disabled = !left;
@@ -232,7 +244,7 @@ function startPage(view, { memory, text, reader, rulesOf, now, tools }) {
   const model = !!tools.canPractice?.();
   const story = element("section", "learn-way");
   story.append(element("h3", "learn-way-name", text.practiceStart),
-    element("p", "learn-way-lead", model ? text.practiceLead : tools.modelDeclined?.() ? text.modelDeclined : text.practiceNoModel));
+    sentence("p", "learn-way-lead", model ? text.practiceLead : tools.modelDeclined?.() ? text.modelDeclined : text.practiceNoModel(settingsLink(text, "model"))));
   /* The wish as a field with its hint under it, whole at any width. */
   const wish = element("input", "practice-wish");
   wish.type = "text";
@@ -355,16 +367,9 @@ function wordAnswers(item, word, task, index, { text, tools, reader }) {
   const row = element("div", "practice-word");
   row.dataset.grade = String(task.grades[index] || 0);
   const head = element("div", "practice-word-head");
-  const named = element("span", "practice-word-named");
-  const own = element("span", "practice-word-word", item.entry.word);
-  own.dir = writingDirection(item.entry.language);
-  named.append(own);
-  if (word.meaning) {
-    /* Every meaning, with commas, beside the word or on lines under it,
-       in the vocabulary's own cell. */
-    const senses = word.meaning.split(";").map((one) => one.trim()).filter(Boolean);
-    named.append(meaningCell(senses, "practice-word-meaning", "practice-word-senses"));
-  }
+  /* Every meaning, with commas, beside the word or on lines under it. */
+  const named = namedWord(item.entry.word, item.entry.language,
+                          String(word.meaning || "").split(";").map((one) => one.trim()).filter(Boolean));
   const ways = element("span", "learn-actions practice-word-tools");
   const voice = voiceButton(text.speak, spokenWord(item.entry.word), item.entry.language, tools, reader);
   if (voice) ways.append(voice);
@@ -473,22 +478,39 @@ function taskPage(view, context, task) {
        the order of its words: the sentence stays as it is (author
        2026-11-17). */
     const given = task.words.map((one, index) => index).filter((index) => task.hints[index] > 0);
-    if (given.length) {
-      /* Each the word marked, then the start of what is to be written:
-         "pueblo → D…". Once one stands, the line saying how is not needed. */
-      const row = element("p", "practice-hints");
-      for (const index of given) {
-        const at = shownSide.places[index];
+    /* Written, the other words sharing a meaning with a practised one,
+       after the sign for "not this one", as the reviews name them (author
+       2026-12-14). */
+    const sharing = sharedMeanings(task, context);
+    const markedWord = (index) => {
+      const at = shownSide.places[index];
+      const marked = element("span", "practice-hint-word", at ? shownSide.line.slice(at[0], at[1]) : task.words[index].word);
+      marked.lang = shownSide.language;
+      return marked;
+    };
+    /* Each the word marked, then the start of what is to be written:
+       "pueblo → D…"; or the words it is not: "Zuhause ≠ la casa". Once a
+       start stands, the line saying how is not needed. */
+    const chips = [];
+    task.words.forEach((one, index) => {
+      if (given.includes(index)) {
         const chip = element("span", "practice-hint");
-        const marked = element("span", "practice-hint-word", at ? shownSide.line.slice(at[0], at[1]) : task.words[index].word);
-        marked.lang = shownSide.language;
         const start = element("span", "practice-hint-start", hintOf(forms[index], task.hints[index]));
         start.lang = to;
-        chip.append(marked, " → ", start);
-        row.append(chip);
+        chip.append(markedWord(index), " → ", start);
+        chips.push(chip);
       }
+      if (sharing[index].length) {
+        chips.push(...notThisChips(text, "practice-hint practice-hint-other", sharing[index],
+          { before: () => [markedWord(index)], othersClass: "practice-hint-start", lang: to }));
+      }
+    });
+    if (!given.length && task.words.length) card.append(element("p", "practice-help practice-hint-line", text.practiceHintLine));
+    if (chips.length) {
+      const row = element("p", "practice-hints");
+      row.append(...chips);
       card.append(row);
-    } else if (task.words.length) card.append(element("p", "practice-help practice-hint-line", text.practiceHintLine));
+    }
     const typed = element("textarea", "practice-input");
     typed.rows = 2;
     typed.lang = to;

@@ -27,8 +27,15 @@ import { signingIdentity, teamOf } from "./signing.mjs";
 import { writeSymbols } from "./ios-symbols.mjs";
 import { onnxRuntimeFor } from "./onnxruntime-ios.mjs";
 
+/* The icon's looks besides the app's own, by the name each has in the
+   asset catalogue (Translation.swift names them too). */
+const ALTERNATE_ICONS = { "dark-warm": "AppIcon-DarkWarm", "light-warm": "AppIcon-LightWarm", "light-cool": "AppIcon-LightCool" };
+
 /* The share menu's list under the apps. */
 const ACTION = "com.apple.ui-services";
+/* The App Group the app shares with the sheet: the settings, the word
+   memory and the key (src-tauri/src/mobile.rs, GROUP). */
+const GROUP = "group.de.mdd335.triglosa";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const xcode = process.env.XCODE_DEVELOPER_DIR || "/Applications/Xcode.app/Contents/Developer";
 const store = process.argv.includes("--store");
@@ -126,6 +133,17 @@ if (!existsSync(join(root, "src-tauri/gen/apple"))) run("npx", ["tauri", "ios", 
 const icons = join(root, "src-tauri/icons/ios");
 const iconSet = join(root, "src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset");
 for (const name of readdirSync(icons)) copyFileSync(join(icons, name), join(iconSet, name));
+/* The icons the reader can choose instead (`iconLook`, Translation.swift):
+   alternate icons of one size each, named in the app's build settings below. */
+for (const [look, name] of Object.entries(ALTERNATE_ICONS)) {
+  const set = join(root, `src-tauri/gen/apple/Assets.xcassets/${name}.appiconset`);
+  mkdirSync(set, { recursive: true });
+  copyFileSync(join(root, `src-tauri/icons/looks/${look}/ios-source.png`), join(set, `${name}.png`));
+  writeFileSync(join(set, "Contents.json"), `${JSON.stringify({
+    images: [{ filename: `${name}.png`, idiom: "universal", platform: "ios", size: "1024x1024" }],
+    info: { author: "xcode", version: 1 },
+  }, null, 2)}\n`);
+}
 /* The app's own Swift — Apple's translation, which a phone's app has to
    carry inside itself — is kept under src-tauri/ios and belongs to the app's
    target. The project is written anew from its description when a file is
@@ -252,6 +270,67 @@ function controlsTarget(version, build) {
   ].join("\n");
 }
 
+/* The translation sheet (src-tauri/ios/Sheet): Triglosa as the iPhone's
+   translation app, an ExtensionKit extension showing the app's own page
+   (dist/, built before Xcode runs) and answering it with the app's own
+   Rust, which it links as the app does and builds with the same step, and
+   Apple's translation with the app's own Swift (TranslationCore.swift). */
+function sheetTarget(version, build) {
+  return [
+    "  triglosa_Sheet:",
+    "    type: extensionkit-extension",
+    "    platform: iOS",
+    "    deploymentTarget: \"18.4\"",
+    "    sources:",
+    "      - path: Sheet",
+    "      - path: Sources/triglosa/TranslationCore.swift",
+    "      - path: ../../../dist",
+    "        type: folder",
+    "        buildPhase: resources",
+    "    entitlements:",
+    "      path: Sheet/Sheet.entitlements",
+    "      properties:",
+    "        com.apple.developer.translation-app: true",
+    `        com.apple.security.application-groups: [${GROUP}]`,
+    "    info:",
+    "      path: Sheet/Info.plist",
+    "      properties:",
+    "        CFBundleDisplayName: Triglosa",
+    `        CFBundleShortVersionString: "${version}"`,
+    `        CFBundleVersion: "${build}"`,
+    "        EXAppExtensionAttributes:",
+    "          EXExtensionPointIdentifier: com.apple.public.translation-ui-provider",
+    "        com.apple.developer.translation-ui-provider.network-access: true",
+    "    dependencies:",
+    "      - framework: libapp.a",
+    "        embed: false",
+    ...["libc++.tbd", "CoreML.framework", "Security.framework", "UIKit.framework", "WebKit.framework",
+      "CoreGraphics.framework", "Metal.framework", "MetalKit.framework", "QuartzCore.framework"]
+      .map((sdk) => `      - sdk: ${sdk}`),
+    "    preBuildScripts:",
+    "      - script: npm run -- tauri ios xcode-script -v --platform ${PLATFORM_DISPLAY_NAME:?} --sdk-root ${SDKROOT:?} --framework-search-paths \"${FRAMEWORK_SEARCH_PATHS:?}\" --header-search-paths \"${HEADER_SEARCH_PATHS:?}\" --gcc-preprocessor-definitions \"${GCC_PREPROCESSOR_DEFINITIONS:-}\" --configuration ${CONFIGURATION:?} ${FORCE_COLOR} ${ARCHS:?}",
+    "        name: Build Rust Code",
+    /* The app's step names the library as its output; two steps naming
+       the same file is refused, and the sheet's is built first. */
+    "        basedOnDependencyAnalysis: false",
+    "    settings:",
+    "      groups: [app]",
+    "      base:",
+    "        PRODUCT_NAME: TriglosaSheet",
+    "        PRODUCT_BUNDLE_IDENTIFIER: de.mdd335.triglosa.sheet",
+    "        SWIFT_VERSION: \"5.0\"",
+    "        SWIFT_OBJC_BRIDGING_HEADER: Sheet/Sheet.h",
+    "        SKIP_INSTALL: true",
+    "        CODE_SIGN_STYLE: Automatic",
+    `        DEVELOPMENT_TEAM: ${signing}`,
+    "        ENABLE_BITCODE: false",
+    "        ARCHS: [arm64]",
+    "        LIBRARY_SEARCH_PATHS[arch=arm64]: $(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift",
+    "        EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64",
+    "",
+  ].join("\n");
+}
+
 /* A target's description put in, or put right where it differs, and the
    app's dependency on it. */
 function withTarget(yml, name, target) {
@@ -273,7 +352,7 @@ function withTarget(yml, name, target) {
 function shareExtension() {
   const apple = join(root, "src-tauri/gen/apple");
   let changed = copyTree(join(root, "src-tauri/ios/Share"), join(apple, "Share"));
-  for (const folder of ["ShareCard", "ShareRead", "Controls"]) {
+  for (const folder of ["ShareCard", "ShareRead", "Controls", "Sheet"]) {
     if (copyTree(join(root, "src-tauri/ios", folder), join(apple, folder))) changed = true;
   }
   /* The controls' symbols and the share actions' icons (ios-symbols.mjs). */
@@ -301,6 +380,7 @@ function shareExtension() {
     point: ACTION,
   }));
   yml = withTarget(yml, "triglosa_Controls", controlsTarget(version, buildNumber));
+  yml = withTarget(yml, "triglosa_Sheet", sheetTarget(version, buildNumber));
   /* The controls' intents run in the app, whose own copy of them has its
      metadata extracted only where the app links AppIntents by name. */
   const app = yml.match(/\n {2}triglosa_iOS:\n(?: {4}.*\n|\n)*/)?.[0] || "";
@@ -323,6 +403,10 @@ function shareExtension() {
   if (!/\n {8}TARGETED_DEVICE_FAMILY:/.test(yml)) {
     yml = yml.replace(/(\n {2}triglosa_iOS:\n[\s\S]*?\n {4}settings:\n {6}base:\n)/, '$1        TARGETED_DEVICE_FAMILY: "1"\n');
   }
+  /* The icon's other looks, alternate ones the app may switch to. */
+  const alternates = `        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "${Object.values(ALTERNATE_ICONS).join(" ")}"\n`;
+  yml = yml.replace(/\n {8}ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: .*\n/, "\n");
+  yml = yml.replace(/(\n {2}triglosa_iOS:\n[\s\S]*?\n {4}settings:\n {6}base:\n)/, `$1${alternates}`);
   /* The app's own folder in iCloud Drive, where the devices sync
      (ios/Sync.swift): written into the app's entitlements, which XcodeGen
      makes from these lines. */
@@ -333,6 +417,19 @@ function shareExtension() {
       "        com.apple.developer.icloud-services: [CloudDocuments]",
       "        com.apple.developer.ubiquity-container-identifiers: [iCloud.de.mdd335.triglosa]",
     ].join("\n")}\n`);
+  }
+  /* The translation app's right and the shared folder, in the app's
+     entitlements; and the network for the sheet, which iOS reads from the
+     app's Info.plist, not from the sheet's: without it every request the
+     sheet makes fails as if offline. */
+  for (const line of ["        com.apple.developer.translation-app: true", `        com.apple.security.application-groups: [${GROUP}]`]) {
+    const target = yml.match(/\n {2}triglosa_iOS:\n(?: {4}.*\n|\n)*/)?.[0] || "";
+    if (!target.includes(`${line}\n`)) {
+      yml = yml.replace(/(\n {4}entitlements:\n {6}path: triglosa_iOS\/triglosa_iOS\.entitlements\n {6}properties:\n)/, `$1${line}\n`);
+    }
+  }
+  if (!yml.includes("        com.apple.developer.translation-ui-provider.network-access: true\n        LSRequiresIPhoneOS")) {
+    yml = yml.replace(/(\n {6}path: triglosa_iOS\/Info\.plist\n {6}properties:\n)/, "$1        com.apple.developer.translation-ui-provider.network-access: true\n");
   }
   /* Upright only (author 2026-11-19): the page is drawn for a phone held
      upright, and turned it would lose half its height to the bar. */

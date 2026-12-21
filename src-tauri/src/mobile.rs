@@ -83,6 +83,67 @@ extern "C" {
     fn method_setImplementation(method: *mut c_void, imp: *const c_void) -> *const c_void;
 }
 
+/* The App Group the app shares with its translation sheet
+(src-tauri/ios/Sheet): the settings, the word memory and the key. */
+pub const GROUP: &str = "group.de.mdd335.triglosa";
+
+/* The App Group's folder; none where the app was signed without it. */
+pub fn shared_folder() -> Option<std::path::PathBuf> {
+    static FOUND: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    FOUND
+        .get_or_init(|| unsafe {
+            let send = objc_msgSend as *const ();
+            let object: extern "C" fn(*mut c_void, *const c_void) -> *mut c_void =
+                std::mem::transmute(send);
+            let with: extern "C" fn(*mut c_void, *const c_void, *mut c_void) -> *mut c_void =
+                std::mem::transmute(send);
+            let from_text: extern "C" fn(*mut c_void, *const c_void, *const c_char) -> *mut c_void =
+                std::mem::transmute(send);
+            let characters: extern "C" fn(*mut c_void, *const c_void) -> *const c_char =
+                std::mem::transmute(send);
+            let group = std::ffi::CString::new(GROUP).ok()?;
+            let pool = objc_autoreleasePoolPush();
+            let found = (|| {
+                let manager = object(
+                    objc_getClass(c"NSFileManager".as_ptr()),
+                    sel_registerName(c"defaultManager".as_ptr()),
+                );
+                let name = from_text(
+                    objc_getClass(c"NSString".as_ptr()),
+                    sel_registerName(c"stringWithUTF8String:".as_ptr()),
+                    group.as_ptr(),
+                );
+                if manager.is_null() || name.is_null() {
+                    return None;
+                }
+                let url = with(
+                    manager,
+                    sel_registerName(
+                        c"containerURLForSecurityApplicationGroupIdentifier:".as_ptr(),
+                    ),
+                    name,
+                );
+                if url.is_null() {
+                    return None;
+                }
+                let path = object(url, sel_registerName(c"path".as_ptr()));
+                if path.is_null() {
+                    return None;
+                }
+                let bytes = characters(path, sel_registerName(c"UTF8String".as_ptr()));
+                if bytes.is_null() {
+                    return None;
+                }
+                Some(std::path::PathBuf::from(
+                    CStr::from_ptr(bytes).to_string_lossy().into_owned(),
+                ))
+            })();
+            objc_autoreleasePoolPop(pool);
+            found
+        })
+        .clone()
+}
+
 /* What was copied last, as text; empty where it is something else or the
 reader refused. Asked on the paste button only: iOS asks the reader whether
 the app may, until they allow it for good in the system's settings. */

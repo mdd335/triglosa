@@ -13,10 +13,10 @@ import { onSynced, syncState } from "../platform/sync.js";
 import { loadApiKey, saveApiKey } from "../platform/keychain.js";
 import { onSettingsChanged, settingsChanged } from "../platform/windows.js";
 import { labels } from "./labels.js";
-import { backToList, onPageList, openPage, settingsView } from "./settings-view.js";
-import { backButton, drawnWhenNotWriting, element } from "./elements.js";
+import { backToList, onPageList, openPage, settingsView, showSynced } from "./settings-view.js";
+import { backButton, drawnAfterPress, drawnWhenNotWriting, element, keepingField } from "./elements.js";
 import { createMemoryStore } from "../platform/memory.js";
-import { cardLanguagesIn, meaningLanguagesIn, withMeaningLanguages } from "../memory.js";
+import { cardLanguagesIn, importedLanguagesIn, meaningLanguagesIn, withMeaningLanguages } from "../memory.js";
 import { changedOnto } from "../settings.js";
 
 let open = null;
@@ -45,7 +45,8 @@ export async function openSettingsSheet(page = "") {
      hint. */
   const memoryStore = createMemoryStore();
   let kept = await memoryStore.load();
-  const cardLanguages = cardLanguagesIn(kept);
+  let cardLanguages = cardLanguagesIn(kept);
+  let importedLanguages = importedLanguagesIn(kept);
 
   const sheet = document.createElement("div");
   sheet.className = "settings-sheet";
@@ -90,6 +91,10 @@ export async function openSettingsSheet(page = "") {
     top.replaceChildren(back);
   }
 
+  /* What the page changed itself, after a press under way, as in the
+     settings window. */
+  const drawOwn = drawnAfterPress(body, () => draw());
+
   function draw() {
     /* What the page is drawn from; what it changes is laid onto the
        settings as they stand when it does (a sync may have come in
@@ -98,7 +103,7 @@ export async function openSettingsSheet(page = "") {
     const text = labels(settings.languages[0]);
     const at = body.scrollTop;
     wayBack(text);
-    body.replaceChildren(settingsView({ settings, apiKey, cardLanguages, cardsWritten: meaningLanguagesIn(kept, settings.languages[0]), synced }, {
+    const view = settingsView({ settings, apiKey, cardLanguages, importedLanguages, cardsWritten: meaningLanguagesIn(kept, settings.languages[0]), synced }, {
       onPlace: moved,
       onChange: async (next) => {
         /* A card over the reading may have remembered its language since. */
@@ -111,15 +116,16 @@ export async function openSettingsSheet(page = "") {
         settings = await saveSettings({ ...laid, cards: { ...laid.cards, language: stored.cards.language } });
         /* Another way to the model has a key of its own. */
         apiKey = await loadApiKey(settings);
-        draw();
+        drawOwn();
         settingsChanged();
       },
       onKeyChange: async (next) => {
         apiKey = await saveApiKey(next, settings);
-        draw();
+        drawOwn();
         settingsChanged();
       },
-    }));
+    });
+    keepingField(body, () => body.replaceChildren(view));
     body.scrollTop = at;
   }
 
@@ -134,6 +140,21 @@ export async function openSettingsSheet(page = "") {
   const drawFromOutside = drawnWhenNotWriting(body, draw);
   const stopSynced = await onSynced((state) => {
     synced = state;
+    if (!showSynced(state)) drawFromOutside();
+  });
+  /* The vocabulary changed — an import on this sheet's own page, a sync —
+     drawn anew where it changes what the sheet shows, as the settings
+     window does: a language's rules, the switch for imported words, a
+     language's export. */
+  const stopMemory = await memoryStore.onChanged((next) => {
+    const fresh = cardLanguagesIn(next);
+    const imported = importedLanguagesIn(next);
+    const written = (list) => JSON.stringify(meaningLanguagesIn(list, settings.languages[0]));
+    const same = fresh.join() === cardLanguages.join() && imported.join() === importedLanguages.join() && written(next) === written(kept);
+    kept = next;
+    if (same) return;
+    cardLanguages = fresh;
+    importedLanguages = imported;
     drawFromOutside();
   });
   const stop = await onSettingsChanged(async () => {
@@ -165,6 +186,7 @@ export async function openSettingsSheet(page = "") {
     turnTo = null;
     stop();
     stopSynced();
+    stopMemory();
     settingsChanged();
   };
 

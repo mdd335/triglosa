@@ -190,9 +190,12 @@ export function writingDirection(code) {
    list of fifty languages sorted by name asks it hundreds of times. One it
    cannot make is not kept, and throws again where it is asked for. */
 const nameTables = new Map();
+/* The interface's Portuguese is Brazil's (author 2026-12-21): "tcheco",
+   "polonês", "holandês", as its own words are. */
+const NAMES_LOCALE = { pt: "pt-BR" };
 
 function namesIn(language) {
-  if (!nameTables.has(language)) nameTables.set(language, new Intl.DisplayNames([language], { type: "language" }));
+  if (!nameTables.has(language)) nameTables.set(language, new Intl.DisplayNames([NAMES_LOCALE[language] || language], { type: "language" }));
   return nameTables.get(language);
 }
 

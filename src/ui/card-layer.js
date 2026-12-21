@@ -8,7 +8,7 @@
 import { loadSettings, saveSettings } from "../platform/store.js";
 import { createAnkiMobile } from "../platform/anki-mobile.js";
 import { createSpeech } from "../platform/speech.js";
-import { soundFor } from "../platform/env.js";
+import { inSheet, openUrl, settingsAddress, soundFor } from "../platform/env.js";
 import { onSettingsChanged, settingsChanged } from "../platform/windows.js";
 import { ankiConfigured, ankiTarget, learnRules, readerLanguages, withAnkiTarget } from "../settings.js";
 import { createMemoryStore } from "../platform/memory.js";
@@ -137,6 +137,8 @@ export async function openCardLayer(first, { fromCopied = null, openKept = null,
         await saveSettings(next);
         await settingsChanged();
       }
+      /* The translation sheet has no settings: the app opens at them. */
+      if (inSheet()) return openUrl(settingsAddress("cards"));
       (await import("./settings-sheet.js")).openSettingsSheet("cards").then(() => showArea("settings"));
     },
     add: async (edited) => {

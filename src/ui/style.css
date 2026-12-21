@@ -26,6 +26,21 @@
   --control-line: #c9c9d0;
   --lift: rgba(0, 0, 0, 0.06);
   --lift-strong: rgba(0, 0, 0, 0.11);
+  /* What is left out — a word of a reading, a line, a meaning asked
+     (gap.js, review.js): its words blurred where they stand, the shadow
+     laid twice so that the blur stays dense and the shape of the word
+     does not show through (author 2026-12-17). */
+  --gap-blur-ink: color-mix(in srgb, var(--ink) 72%, transparent);
+  --gap-blur: 0 0 7px var(--gap-blur-ink), 0 0 7px var(--gap-blur-ink);
+  /* Where the reviews' symbol lies over it, the blur paler, nearer the
+     field's own colour, so that the symbol stands clear (author
+     2026-12-17). */
+  --gap-blur-under: 0 0 7px var(--gap-blur-under-ink), 0 0 7px var(--gap-blur-under-ink);
+  --gap-blur-under-ink: color-mix(in srgb, var(--ink) 30%, transparent);
+  /* A meaning covered in the reviews: the paler blur, its radius grown with
+     the larger letters (7px on the reading's 13px), so that it looks the
+     same (author 2026-12-20). */
+  --gap-blur-review: 0 0 0.54em var(--gap-blur-under-ink), 0 0 0.54em var(--gap-blur-under-ink);
   /* On a phone, what a finger marked and the ground of the group it
      belongs to, set apart (author 2026-11-12). The mark is opaque: laid
      over its group's ground where it reaches into a space, it keeps its
@@ -69,6 +84,10 @@
   /* Not known in a true red, not the reading's pinker mark (author
      2026-12-03: too pink in the light scheme); the dark one keeps it. */
   --grade-1: oklch(0.57 0.19 27);
+  /* What went wrong — a failed button, a line saying so, the warning
+     triangle — in the red of not known (author 2026-12-14), never the
+     reading's pinker mark. */
+  --fault: var(--grade-1);
   --grade-2: var(--vmark0);
   --grade-3: var(--wmark0);
 
@@ -180,11 +199,11 @@ select:not(:disabled), summary { cursor: pointer; }
    more air above it than the box under it has, or it reads as belonging to
    the section it follows. */
 .sheet {
-  /* A stacking context of its own, under the line above it: a panel's
-     buttons are lifted inside the sheet, and without this they were lifted
-     over the title line's labels too. */
+  /* No stacking context of its own: a button's label under the pointer
+     stands over a word's menu (author 2026-12-15), which hangs over the
+     sheet from outside it. The title line is lifted over the sheet's
+     buttons instead. */
   position: relative;
-  z-index: 0;
   flex: 1;
   overflow-y: auto;
   padding: 0 12px 12px;
@@ -208,9 +227,9 @@ select:not(:disabled), summary { cursor: pointer; }
   /* Above the sheet, not only before it. The label a symbol button shows on
      hover hangs below the button, which puts it over the first panel — and
      the panel has a ground of its own and was painting straight over it.
-     Nothing else in this window overlaps anything, so one step is enough. */
+     Over the sheet's buttons too, which are lifted a few steps in it. */
   position: relative;
-  z-index: 1;
+  z-index: 5;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -831,12 +850,20 @@ select:not(:disabled), summary { cursor: pointer; }
 }
 
 /* A group of buttons whose label is showing stands over the groups after it,
-   which are lifted to the same step and would otherwise paint over the label. */
-.actions:has(.icon:focus-visible),
-.row-actions:has(.icon:focus-visible) { z-index: 4; }
+   which are lifted to the same step and would otherwise paint over the
+   label — and over a word's menu (`.row-menu`), the title line too. */
+:is(.actions, .row-actions, .topline):has(.icon:focus-visible),
+.icon:focus-visible { z-index: 42; }
 @media (hover: hover) {
-  .actions:has(.icon:hover),
-  .row-actions:has(.icon:hover) { z-index: 4; }
+  :is(.actions, .row-actions, .topline):has(.icon:hover),
+  .icon:hover { z-index: 42; }
+}
+/* So does the title line while the reading's help card shows — under
+   "Original" for a pointer resting on it, or behind the question mark
+   (reading-help.js). */
+.topline:has(.window-help .learn-review-help-mark[aria-expanded="true"], .window-help.hover-open) { z-index: 42; }
+@media (hover: hover) {
+  .topline:has(.heading > .name:hover) { z-index: 42; }
 }
 
 /* Just shown, the page still believes the pointer is where it was when the
@@ -871,11 +898,11 @@ select:not(:disabled), summary { cursor: pointer; }
 }
 
 /* What went wrong is the one thing worth reading without being asked for. */
-.icon.failed { color: var(--vmark2); }
+.icon.failed { color: var(--fault); }
 .icon.failed .pill-label {
   opacity: 1;
   transition-delay: 0s;
-  background: var(--vmark2);
+  background: var(--fault);
   color: var(--ground);
 }
 
@@ -1058,6 +1085,65 @@ select:not(:disabled), summary { cursor: pointer; }
      click looks nothing up. */
   .words .w.glance-lit:hover:not(.glance-start.glance-end) { background-image: linear-gradient(var(--lift-strong) 0 0); }
   .learn-window .words .w.glance-lit:hover:not(.practice-pickable .w) { background-image: none; }
+}
+
+/* A word left out of a reading's second translation (gap.js): its words
+   stay where they stand, blurred, with no ground of their own (author
+   2026-12-17, from a workshop of five), so that the hover's ground and a
+   term's line show over and under it as over any word; the reviews' symbol
+   in its middle. The pointer on a word of it lights up that word's
+   counterparts, as on any word; a click lets the blur clear as the words
+   come through, and they then read as any (author 2026-12-15). The words'
+   own colour taken away, the blur is the shadow they cast. */
+.mark.gap-word { position: relative; cursor: pointer; }
+#app .words .gap-word :is(.w, .g) { transition: color 0.2s ease-out, text-shadow 0.2s ease-out; }
+#app .words .gap-shut :is(.w, .g) {
+  color: transparent;
+  text-shadow: var(--gap-blur-under);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.gap-symbol {
+  position: absolute;
+  inset: 0 0 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-soft);
+  text-shadow: none;
+  pointer-events: none;
+  transition: opacity 0.18s ease-out;
+}
+.gap-word:not(.gap-shut) .gap-symbol, .gap-field:not(.gap-shut) .gap-symbol { opacity: 0; }
+.gap-symbol svg { width: 15px; height: 15px; }
+/* A dictionary line left out, a plain line's panel, or a term's row that
+   would give the word away: its words blurred alike, its buttons not shown;
+   a line's note stays, the hint to what is asked (author 2026-12-16). The
+   symbol stands in the middle of the line's words, not of its field
+   (`gap-words`), the words not moved for it (author 2026-12-17). */
+.gap-field { position: relative; cursor: pointer; }
+.gap-field :is(.row-actions, .actions) { transition: opacity 0.18s ease-out; }
+.gap-field :is(.row-head > :not(.grammar), .row-main > :not(.row-head), .box.words),
+.gap-field :is(.row-head > :not(.grammar), .row-main > :not(.row-head), .box.words) * {
+  transition: color 0.2s ease-out, text-shadow 0.2s ease-out;
+}
+#app .gap-field.gap-shut :is(.row-head > :not(.grammar), .row-main > :not(.row-head), .box.words),
+#app .gap-field.gap-shut :is(.row-head > :not(.grammar), .row-main > :not(.row-head), .box.words) * {
+  color: transparent;
+  text-shadow: var(--gap-blur);
+  user-select: none;
+  -webkit-user-select: none;
+}
+#app .gap-field.gap-shut :is(.row-head > .gap-words, .box.words) :is(.w, .g) { text-shadow: var(--gap-blur-under); }
+#app .gap-field.gap-shut :is(.row-actions, .actions) { opacity: 0; pointer-events: none; }
+.gap-words { position: relative; }
+.gap-words > .gap-symbol { inset: 2px 0 0; }
+#app .gap-field.gap-shut :is(.row-head > :not(.grammar), .box.words) .gap-symbol,
+#app .gap-field.gap-shut :is(.row-head > :not(.grammar), .box.words) .gap-symbol * { color: var(--ink-soft); text-shadow: none; }
+.mark.gap-word:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; border-radius: 3px; }
+.gap-field:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) {
+  #app .words .gap-word :is(.w, .g), .gap-symbol, .gap-field *, .learn-veiled-words, .learn-veiled-words * { transition: none; }
 }
 
 /* What it became, over the word. The same dark chip a button's label is,
@@ -1390,7 +1476,7 @@ button.neighbour:active:not(:disabled) { background: var(--lift-strong); }
    a section of its own. Only where there is a note above it to read on from —
    a verb row has none, and the paragraph then stands at the row's own
    distance like everything else. */
-.explanation.more-fault { color: var(--vmark2); }
+.explanation.more-fault { color: var(--fault); }
 .explanation + .explanation.more { margin-top: 3px; }
 .explanation.more.muted { color: var(--ink-faint); font-style: italic; }
 .explanation.more.more-plain { color: var(--ink-faint); font-size: 12.5px; }
@@ -1425,7 +1511,7 @@ button.neighbour:active:not(:disabled) { background: var(--lift-strong); }
 .example .sentence { color: var(--ink); }
 .example .rendering { color: var(--ink-soft); font-style: italic; margin-left: 5px; }
 .example.muted { color: var(--ink-faint); font-style: italic; }
-.example.example-fault { color: var(--vmark2); }
+.example.example-fault { color: var(--fault); }
 
 /* ---- settings ---- */
 
@@ -1661,6 +1747,9 @@ button.neighbour:active:not(:disabled) { background: var(--lift-strong); }
    under its line. */
 .settings .sync-list { margin-bottom: 0; padding-left: 18px; line-height: 1.5; }
 .settings .sync-list li { margin: 1px 0; }
+/* What each way does with the words a reader has (vocabulary-exchange.js). */
+.settings .import-ways { margin: 4px 0 0; padding-left: 18px; line-height: 1.5; }
+.settings .import-ways li { margin: 1px 0; }
 .settings .sync-fold .hint { margin-top: 8px; }
 /* A link inside a sentence: the sentence's own type, the accent colour, a
    line under it only under the pointer. */
@@ -1710,12 +1799,17 @@ button.text-link:active:not(:disabled) {
 /* The known addresses: one row, a name never broken, the row wrapping only
    where the window is too narrow for it. */
 .address-fills { flex-wrap: wrap; }
+.field > :is(.hint.standalone:has(+ .address-fills), .setup-recommended) { margin-top: 10px; }
 .address-fills button { white-space: nowrap; }
 /* One button in the settings: the same height, type and ink wherever it
-   stands, beside a field or alone on a line. */
-.settings button { padding: 6px 12px; font-size: 12px; color: var(--ink); }
-/* Air between the sentence and the button under it. */
-.settings .diagnostics { margin-top: 6px; }
+   stands, beside a field or alone on a line; a link in a sentence keeps
+   the sentence's own. */
+.settings button:where(:not(.text-link)) { padding: 6px 12px; font-size: 12px; color: var(--ink); }
+/* Air between the sentence and the button under it, the version's as the
+   diagnostics'; the update check's answer takes no room while it says
+   nothing, so the hint stands as close under the button. */
+.settings :is(.diagnostics, .about-version > .with-presets, .field > .hint.standalone + :is(button, .button-row)) { margin-top: 6px; }
+.settings .about-version > .hint:empty { display: none; }
 /* The README's sentence under the first steps' button, as far from it as the
    diagnostics' button from the sentence above it. */
 .settings .about-help .about-links { margin-top: 6px; }
@@ -1758,6 +1852,12 @@ button.text-link:active:not(:disabled) {
   pointer-events: none;
 }
 .setup-choice b { font-size: 13px; font-weight: 600; }
+/* The app icon's looks: each picture alone, a little air around it, all
+   four in one row however narrow (author 2026-12-19): a picture shrinks
+   with its share rather than wrap or run out of the box. */
+.icon-looks { flex-wrap: nowrap; }
+.settings .icon-looks .setup-choice { min-width: 0; padding: 10px 6px; }
+.icon-looks img { width: 100%; max-width: 52px; height: auto; aspect-ratio: 1; display: block; }
 /* The help prompt's button right under the sentence offering it. */
 .setup-prompt { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .setup-prompt p { margin: 0; }
@@ -1797,8 +1897,6 @@ button.text-link:active:not(:disabled) {
 :is(.setup-steps, .setup-help)[open] summary::before { transform: rotate(45deg) translate(-2px, -1px); }
 :is(.setup-steps, .setup-help) p { margin-bottom: 0; }
 :is(.setup-steps, .setup-help) ol { margin-bottom: 0; padding-left: 18px; line-height: 1.6; }
-.setup-free { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.setup-free p { margin: 0; }
 .setup-below { display: flex; flex-direction: column; gap: 8px; }
 .setup-below:empty { display: none; }
 
@@ -2078,7 +2176,18 @@ button.text-link:active:not(:disabled) {
 }
 .card-notice-line > svg { width: 12px; height: 12px; flex: 0 0 auto; color: var(--brand); stroke-width: 1.8; }
 .card-notice-text { flex: 1; min-width: 0; }
-.card-base-value { font-weight: 600; color: var(--ink); }
+/* A link in a line under a word, the card's or a looked-up word's, is
+   always underlined (author 2026-12-13): a phone has no pointer to show it
+   by, and a ground behind it would fight the line's own. */
+.card-notice .text-link, .spelled .text-link {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  text-decoration-color: color-mix(in srgb, var(--brand) 55%, transparent);
+}
+@media (hover: hover) {
+  .card-notice .text-link:hover, .spelled .text-link:hover { text-decoration-color: var(--brand); }
+}
 .card-notice .learn-review-help { position: relative; flex: none; align-self: flex-start; }
 .card-notice .learn-review-help-mark {
   width: 18px;
@@ -2115,7 +2224,7 @@ button.text-link:active:not(:disabled) {
 .card-status:empty { display: none; }
 /* The colour a failure already has in this window, rather than a second red
    invented for one line. */
-.card-status.failed, .field .hint.failed { color: var(--vmark2); }
+.card-status.failed, .field .hint.failed { color: var(--fault); }
 .field .hint.failed:empty { display: none; }
 
 /* Anki's own rows sit inside a box of their own — they come and go with the
@@ -2139,6 +2248,8 @@ button.text-link:active:not(:disabled) {
 /* A row of buttons in the settings is as wide as its buttons, not the
    page, each as wide as the widest; stacked, they stand one under the
    other. */
+/* Brought into view as the check begins, with room for the answer's lines. */
+.settings-page .test-said { scroll-margin-bottom: 72px; }
 .settings-page .button-row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: max-content; max-width: 100%; align-self: flex-start; }
 .settings-page .button-row.stacked { grid-auto-flow: row; }
 /* Its fields stand among the page's own, spaced as they are. */
@@ -2590,6 +2701,10 @@ body.drop-target::after {
 :root[data-system="ios"] [data-area-sheet] { z-index: 16; bottom: var(--areas); }
 :root[data-system="ios"] [data-area-sheet][hidden] { display: none; }
 :root[data-system="ios"] .learn-sheet.learn-sheet-over { z-index: 20; }
+/* A card stands over its area's own page whichever was built first: at a
+   cold start the vocabulary is built only once a card from outside asks
+   for its area, after the card. */
+:root[data-system="ios"] .card-layer { z-index: 19; }
 /* Every other sheet ends above the bar as well: it is always there. */
 :root[data-system="ios"] .settings-sheet { bottom: var(--areas); }
 :root[data-system="ios"].keyboard .settings-sheet { bottom: calc(var(--keyboard) / var(--zoom)); }
@@ -2697,6 +2812,10 @@ body.drop-target::after {
   color: var(--ink);
   --help-from: translateY(-4px);
   animation: help-card-in 0.14s;
+  /* A menu is chosen from, not read: no text to select in it. */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 .row-menu.upward { --help-from: translateY(4px); }
 /* Drawn again under an answer arriving: standing, not coming in. */
@@ -2711,6 +2830,22 @@ body.drop-target::after {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+/* A word's menu in a reading: the word and its meanings as a practised
+   word shows them (.practice-word-named), on one line, the meanings that
+   do not fit counted; why it cannot be answered under them, greyed. */
+.word-menu-title { padding-bottom: 4px; white-space: normal; font-size: 13px; color: var(--ink); }
+.practice-word-named.word-menu-named { flex-wrap: nowrap; padding-top: 0; }
+.word-menu-named .practice-word-word { min-width: 0; max-width: 70%; overflow: hidden; text-overflow: ellipsis; }
+.word-menu-named .practice-word-meaning { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.word-menu-named .practice-word-senses { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.word-menu-named .learn-meaning-more { flex: none; }
+.word-menu-status { margin-top: 2px; font-size: 12px; color: var(--ink-soft); white-space: pre-line; }
+/* Wide enough for the three answers side by side in every language. */
+.row-menu:has(.word-menu-answers) { width: min(330px, calc(100vw - 16px)); max-width: none; }
+/* Its answers, set apart under a hairline: the question, then the
+   reviews' buttons side by side. */
+.word-menu-answers { margin: 6px 4px 2px; padding: 8px 6px 4px; border-top: 1px solid color-mix(in srgb, var(--ink) 14%, transparent); }
+.word-menu-ask { padding: 0 0 8px; font-size: 12px; line-height: 1.35; color: var(--ink-soft); }
 .row-menu-item {
   display: flex;
   align-items: center;
@@ -2727,12 +2862,26 @@ body.drop-target::after {
   font: inherit;
   font-size: 14px;
   text-align: left;
+  /* The ground pressed is the menu's own: the system's grey flash would
+     come before an answer's colour. */
+  -webkit-tap-highlight-color: transparent;
 }
 /* The symbols in their grey, as a word's buttons have them. */
 .row-menu-item svg { flex: none; width: 17px; height: 17px; color: var(--ink-soft); }
 .row-menu-item:active:not(:disabled) { background: var(--group-solid); }
 .row-menu-item:disabled { color: var(--ink-faint); opacity: 1; }
 .row-menu-item:disabled svg { color: var(--ink-faint); }
+/* The reviews' answers in a reading's menu: the one given on the ground of
+   its answer's colour, its symbol in that colour, as the reviews mark
+   their answers. */
+.row-menu-item[data-icon="close"] { --answer: var(--grade-1); }
+.row-menu-item[data-icon="unsure"] { --answer: var(--grade-2); }
+.row-menu-item[data-icon="done"] { --answer: var(--grade-3); }
+.row-menu-item[aria-pressed="true"],
+.row-menu-item[aria-pressed].pressing,
+.row-menu-item[aria-pressed]:active:not(:disabled) { background: color-mix(in srgb, var(--answer) 16%, transparent); }
+.row-menu-item[aria-pressed="true"] svg,
+.row-menu-item[aria-pressed].pressing svg { color: var(--answer); }
 
 /* The fields of the settings a little larger than their labels; the
    system does not zoom into a field (index.html), whatever its size. */
@@ -3028,7 +3177,8 @@ body > .foot-note {
   position: fixed;
   left: 10px;
   right: 10px;
-  bottom: calc(var(--areas) * var(--zoom) + 10px);
+  /* No bar of areas on a computer: the window's own foot. */
+  bottom: calc(var(--areas, 0px) * var(--zoom, 1) + 10px);
   z-index: 31;
   margin: 0;
 }
@@ -3048,8 +3198,24 @@ body > .foot-note {
 :root:not([data-system="ios"]) .foot-note:not(:has(.row-button)) { padding: 11px 14px; }
 :root:not([data-system="ios"]) .foot-note .row-button { height: 38px; border-radius: 10px; font-size: 14px; }
 :root:not([data-system="ios"]) .foot-note:has(.row-button) > span { padding: 8px 0; }
+/* On a computer one laid over the window lies as a word taken off does
+   (.learn-removed): centred at the foot, no wider than its card. Centred
+   by its margins, as the animation below moves it by its transform. */
+:root:not([data-system="ios"]) body > .foot-note {
+  left: 0;
+  right: 0;
+  bottom: 12px;
+  width: min(380px, calc(100% - 20px));
+  margin: 0 auto;
+}
 /* One that passes by itself (`sayAtFoot`). */
 .foot-note.passing { animation: foot-note 4.5s ease both; }
+/* One that stays until the reader moves on only comes in. */
+.foot-note.passing.staying { animation: foot-note-in 0.25s ease both; }
+@keyframes foot-note-in {
+  0% { opacity: 0; transform: translateY(8px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
 @keyframes foot-note {
   0% { opacity: 0; transform: translateY(8px); }
   5%, 90% { opacity: 1; transform: translateY(0); }
@@ -3403,7 +3569,7 @@ button.growth-axis:active { background: none; color: var(--ink-soft); }
    parts the two. */
 .learn-heading { margin: 0 0 8px; font-size: 14px; font-weight: 650; color: var(--ink); }
 .learn-section + .learn-heading { margin-top: 24px; }
-.learn-heading.learn-days-title { margin: 28px 4px 8px; }
+.learn-heading.learn-days-title { margin: 28px 0 8px; }
 .learn-today-language { font-weight: 600; }
 /* The counts in one grey: what is ready the dot alone says (author
    2026-11-25), as the phone's bar says it. */
@@ -3619,7 +3785,7 @@ button.growth-axis:active { background: none; color: var(--ink-soft); }
 .learn-setting > .hint { flex-basis: 100%; margin: -4px 0 0; font-size: 12px; line-height: 1.4; color: var(--ink-soft); }
 .card-direction { margin: 4px 0 0; }
 .welcome-sheet > .learn-setting { margin: 0; }
-.learn-setting > .hint.failed { color: var(--vmark2); }
+.learn-setting > .hint.failed { color: var(--fault); }
 .learn-setting > .hint.failed:empty { display: none; }
 /* A word's last answers, under how it is asked (answers-view.js): in the
    same grey box, its name as the box above names its own; a square an
@@ -3644,6 +3810,8 @@ button.growth-axis:active { background: none; color: var(--ink-soft); }
   max-width: 60%;
 }
 .learn-since { margin: 16px 0 0; font-size: 12.5px; color: var(--ink-faint); }
+.learn-since .text-link { font-size: inherit; }
+.learn-pack-remove { align-self: flex-start; margin-top: 14px; padding: 6px 12px; }
 .learn-editing .card-form { margin-top: 12px; }
 
 /* ---- the reviews (learn-view.js) ---- */
@@ -3689,6 +3857,23 @@ button.growth-axis:active { background: none; color: var(--ink-soft); }
 .learn-review-front { display: flex; align-items: center; align-content: flex-start; gap: 8px; min-height: 34px; }
 .learn-review-front .learn-headword { flex: 0 1 auto; font-size: 24px; }
 .learn-review-meanings p { font-size: 17px; }
+/* A meaning covered: its words blurred where they stand, as a word left
+   out of a reading is (author 2026-12-17), so that something is plainly
+   missing there; the pointer on it names the way to see it, as a button's
+   word does. */
+.learn-review-meanings p.learn-veiled { position: relative; cursor: pointer; }
+.learn-veiled-words {
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* The whole line covered, its note included, weighted past the note's own
+   grey; only a dictionary line in a reading keeps its note in sight. */
+.learn-veiled .learn-veiled-words, .learn-veiled .learn-veiled-words * { color: transparent; text-shadow: var(--gap-blur-review); }
+.learn-veiled .pill-label { left: 0; right: auto; }
+.learn-veiled:focus-visible .pill-label { opacity: 1; }
+@media (hover: hover) {
+  .learn-veiled:hover .pill-label { opacity: 1; }
+}
 .learn-review-back { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .learn-review-back > .learn-entry-head { margin: 0 0 6px; align-items: center; }
 .learn-review-back > .learn-entry-head .learn-headword { flex: 0 1 auto; }
@@ -3933,8 +4118,11 @@ button.growth-axis:active { background: none; color: var(--ink-soft); }
 .help-list li + li { margin-top: 3px; }
 /* In a question mark's card a symbol has the colour it has where it
    stands: a word's buttons grey, the bar's plus beside the area shown in
-   ink (author 2026-11-28). */
-.learn-review-help-card .inline-icon:not(.in-bar) { color: var(--ink-soft); }
+   ink (author 2026-11-28); so too in an empty vocabulary and in the
+   phone's first steps. */
+.learn-review-help-card .inline-icon:not(.in-bar),
+.learn-empty .inline-icon:not(.in-bar),
+.phone-welcome .inline-icon:not(.in-bar) { color: var(--ink-soft); }
 /* "Select" in a card's line as the pill at the foot has it: the accent,
    rounded, bold; smaller, so the line keeps its height. */
 .inline-pill {
@@ -3949,7 +4137,7 @@ button.growth-axis:active { background: none; color: var(--ink-soft); }
 }
 .help-meanings { display: flex; flex-direction: column; gap: 5px; }
 .help-meanings p { margin: 0; font-size: 12px; line-height: 1.4; color: var(--ink-soft); }
-.help-meanings strong { display: block; font-weight: 600; color: var(--ink); }
+.help-meanings strong { display: flex; align-items: center; gap: 7px; font-weight: 600; color: var(--ink); }
 /* A heading with its question mark at the line's right end. */
 .learn-heading-row { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
 .learn-heading-row .learn-heading { margin: 0; flex: 1; min-width: 0; }
@@ -4435,5 +4623,128 @@ input.count { outline: none; }
 /* That the card is new, and how many meanings the answer holds, under
    what is asked. */
 .learn-review-front > .learn-review-senses-line { flex: 1 1 100%; margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
-.learn-review-front :is(.learn-review-senses, .learn-review-new) { display: inline-block; font-size: 13px; line-height: 20px; }
+.learn-review-front :is(.learn-review-senses, .learn-review-new, .learn-review-other) { display: inline-block; font-size: 13px; line-height: 20px; }
+/* The other words sharing a meaning, after the sign for "not this one" —
+   in the reviews and under a sentence to write alike. */
+:is(.learn-review-front .learn-review-other, .practice-hint-other) { display: inline-flex; align-items: center; gap: 4px; }
+:is(.learn-review-other, .practice-hint-other) svg { width: 12px; height: 12px; flex: none; }
+/* A long word wraps inside its own hint. */
+:is(.learn-review-other, .practice-hint-other) { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+/* The sign in the question mark's text as the card shows it. */
+.learn-review-help-card .inline-icon.inline-sign { color: var(--ink-faint); vertical-align: -1px; }
+.inline-icon.inline-sign svg { width: 12px; height: 12px; }
 
+
+/* The iPhone's translation sheet (src-tauri/ios/Sheet): the reading alone —
+   no areas' bar, no chevrons through kept translations, no plus, no
+   question mark, no cross: the system draws the sheet's own over it, with
+   the app's name. With no buttons left in it the line of the first section's
+   heading has nothing to keep in sight: it is as tall as the heading and
+   scrolls away with the text. Under the reading the way into the app, as
+   wide as the boxes, or beside the way up to the full height below it. */
+:root[data-sheet] { --areas: 0px; }
+/* The sheet's ground is the system's own, one colour with the band above
+   that holds its name and the strip below: the page lets it through, and
+   what is laid over the page (the top line, the lookup card's fade) takes
+   it, measured in the simulator; the fields stay a step lighter than it, as
+   on the app's own ground (author 2026-12-17). */
+:root[data-sheet] body { background: transparent; }
+@media (prefers-color-scheme: dark) {
+  :root[data-sheet] { --ground: #242424; --field: #2e2e31; }
+}
+/* Until its text has arrived the sheet shows nothing (app.js, drawSheet):
+   the blank page, a flash of it, read as the wrong window. */
+:root[data-sheet-waiting] #app { visibility: hidden; }
+:root[data-sheet] .topline {
+  position: relative;
+  height: 24px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+:root[data-sheet] .topline .heading { top: 2px; }
+/* The system cuts the sheet's page off some way above the sheet's own
+   edge, and nothing reaches past it: the page fades out there, so the
+   text reads as running on under the edge rather than cut. Scrolled, it
+   fades out at the top as well, under the system's band, where the heading
+   line it scrolls away with has no line of its own. The strip at the right
+   edge, where the scroll bar runs, is left whole: a second layer. While
+   the lookup card stands at the foot it is its own fade (.touch-pick),
+   and the page's foot is left whole; its shadow is kept short, as the
+   page ends a few points under it and would cut it off in a line. A note
+   at the foot (a card filed) is drawn alike. */
+:root[data-sheet] #app {
+  --sheet-fade: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+  -webkit-mask: var(--sheet-fade) left / calc(100% - 8px) 100% no-repeat, linear-gradient(#000, #000) right / 8px 100% no-repeat;
+  mask: var(--sheet-fade) left / calc(100% - 8px) 100% no-repeat, linear-gradient(#000, #000) right / 8px 100% no-repeat;
+}
+:root[data-sheet] #app.more-above {
+  --sheet-fade: linear-gradient(to bottom, transparent, #000 24px, #000 calc(100% - 36px), transparent);
+}
+:root[data-sheet]:has(.touch-pick:not([hidden])) #app {
+  --sheet-fade: linear-gradient(#000, #000);
+}
+:root[data-sheet]:has(.touch-pick:not([hidden])) #app.more-above {
+  --sheet-fade: linear-gradient(to bottom, transparent, #000 24px);
+}
+:root[data-sheet] .touch-pick::before,
+:root[data-sheet] body > .foot-note::before { bottom: -60px; }
+:root[data-sheet] .touch-pick::after,
+:root[data-sheet] body > .foot-note::after { box-shadow: 0 -3px 12px rgba(0, 0, 0, 0.1), 0 0 0 0.5px var(--line); }
+/* The buttons wait for the language, and the line saying it is being
+   found waits a moment (app.js, say). */
+:root[data-sheet][data-detecting] #sheet-ways { display: none; }
+:root[data-sheet][data-detecting] #status { animation: sheet-wait 0s 0.5s both; }
+@keyframes sheet-wait { from { opacity: 0; } }
+:root[data-sheet] #app.more-above .topline { border-bottom-color: transparent; }
+:root[data-sheet] #back,
+:root[data-sheet] #forward,
+:root[data-sheet] #fresh,
+:root[data-sheet] .window-help { display: none; }
+:root[data-sheet] #sheet-ways {
+  flex: 0 0 auto;
+  margin: 16px 13px 26px;
+}
+:root[data-sheet] #sheet-ways .row-button {
+  min-height: 44px;
+  font-size: 13px;
+}
+:root[data-sheet] #sheet-expand { display: none; }
+:root[data-sheet] #sheet-ways .short { display: none; }
+/* At the sheet's half height, as it opens: the original cut to two lines,
+   one where it is longer than two (app.js, drawSheet), so both
+   translations show whole beneath it; the terms' and the verbs' rows left
+   for the full height — their marks stay in the text. A word looked up
+   keeps its one term: it is the entry. A tap on a word pulls the sheet up
+   (app.js, pick). */
+@media (max-height: 560px) {
+  /* A box clips its text at its padding, where a further line would show
+     through: the room under the text is a border of the field's own
+     colour, the box's line drawn under it as a shadow. The 2 px left as
+     padding hold the last line's underlines, which hang below its line. */
+  :root[data-sheet] .sheet > .pane:first-child .box {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    padding-bottom: 2px;
+    border-bottom: 8.6px solid var(--field);
+    box-shadow: 0 1px 0 var(--line), 0 2px 2px var(--lift);
+  }
+  :root[data-sheet] .sheet[data-long] > .pane:first-child .box { -webkit-line-clamp: 1; }
+  :root[data-sheet]:not([data-sheet-expanded]) #sheet-expand { display: flex; }
+  :root[data-sheet]:not([data-sheet-expanded]) #sheet-ways .short { display: inline; }
+  :root[data-sheet]:not([data-sheet-expanded]) #sheet-ways .full { display: none; }
+  /* A looked-up word's meanings: the first two, the rest at full height. */
+  :root[data-sheet] .box.entries > :nth-child(n+3 of .row) { display: none; }
+  :root[data-sheet] .sheet:not([data-short]) > [data-section="terms"],
+  :root[data-sheet] .sheet > [data-section="verbs"] { display: none; }
+}
+
+/* The warning triangle of syncing that keeps failing: after the page's name
+   in the settings' list, and before the line saying what is wrong, in that
+   line's colour. */
+.warning-mark { flex: none; width: 14px; height: 14px; color: var(--fault); }
+.settings-nav .settings-entry svg.warning-mark { width: 14px; height: 14px; margin-top: 1.5px; color: var(--fault); }
+:root[data-system="ios"] .settings-nav .settings-entry svg.warning-mark { width: 17px; height: 17px; margin: 0; color: var(--fault); }
+.field .hint .warning-mark { vertical-align: -1.5px; margin-right: 5px; }
+.field .hint:has(> .warning-mark) { padding-left: 19px; text-indent: -19px; }

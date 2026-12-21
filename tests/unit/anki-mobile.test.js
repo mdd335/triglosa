@@ -122,3 +122,27 @@ test("lists lost with a new install are fetched before a card goes out, so its f
   assert.deepStrictEqual(await createAnkiMobile(shell({ installed: false }).seams, memory(), noWait).add(card, unmapped),
     { kind: "absent", detail: "" });
 });
+
+test("from the translation sheet a note goes without a way back, and the reader returning claims nothing", async () => {
+  const card = { term: "andar", meaning: "gehen", note: "" };
+  const sent = shell({ back: "" });
+  const anki = createAnkiMobile(sent.seams, memory(INFO), noWait, { sheet: true });
+  assert.deepStrictEqual(await anki.add(card, CONFIG), { kind: "left", detail: "" });
+  assert.ok(!new URL(sent.opened[0]).searchParams.has("x-success"));
+  assert.strictEqual(new URL(sent.opened[0]).searchParams.get("fldFront"), "andar");
+});
+
+test("the sheet fetches no lists it could not read: a note type it does not know is unconfigured", async () => {
+  const card = { term: "andar", meaning: "gehen", note: "" };
+  const sent = shell({ back: "" });
+  assert.deepStrictEqual(await createAnkiMobile(sent.seams, memory(), noWait, { sheet: true }).add(card, CONFIG),
+    { kind: "unconfigured", detail: "" });
+  assert.strictEqual(sent.opened.length, 0);
+});
+
+test("lists kept where reading them takes a moment are waited for", async () => {
+  const later = { read: async () => INFO, write() {} };
+  const anki = createAnkiMobile(shell().seams, later, noWait);
+  assert.strictEqual(await anki.answering(), true);
+  assert.deepStrictEqual(await anki.decks(), ["Default", "Español::Verbos"]);
+});

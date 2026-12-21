@@ -10,9 +10,53 @@ use std::fs;
 use tauri::Manager;
 
 pub fn settings_file(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
-    let directory = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
-    Ok(directory.join("settings.json"))
+    Ok(folder(app)?.join("settings.json"))
+}
+
+/* The folder the settings and the page's own files live in. On the iPhone
+it is the one the app shares with its translation sheet (an App Group),
+which reads the same settings and word memory and writes the same answers;
+what lay in the app's own folder is copied over once, and stays where it
+was. Where the system gives no shared folder, the app's own. */
+fn folder(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    let own = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "ios")]
+    if let Some(shared) = crate::mobile::shared_folder() {
+        move_in(&own, &shared);
+        fs::create_dir_all(&shared).map_err(|e| e.to_string())?;
+        return Ok(shared);
+    }
+    fs::create_dir_all(&own).map_err(|e| e.to_string())?;
+    Ok(own)
+}
+
+/* Everything under `from` copied to `to`, the first time only: a mark left
+in `to` says it was done, so a reader's settings reset later are not
+brought back. A file already in `to` is never written over. A copy that
+fails leaves no mark, and is tried again at the next start. */
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+fn move_in(from: &std::path::Path, to: &std::path::Path) {
+    let mark = to.join(".moved-in");
+    if mark.exists() || fs::create_dir_all(to).is_err() {
+        return;
+    }
+    if !from.exists() || copy_missing(from, to).is_ok() {
+        let _ = fs::write(mark, "");
+    }
+}
+
+fn copy_missing(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            fs::create_dir_all(&target)?;
+            copy_missing(&entry.path(), &target)?;
+        } else if !target.exists() {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -22,9 +66,12 @@ pub fn read_settings(app: tauri::AppHandle) -> Result<String, String> {
 
 #[tauri::command]
 pub fn write_settings(app: tauri::AppHandle, contents: String) -> Result<(), String> {
-    let path = settings_file(&app)?;
-    keep_unreadable(&path);
-    write_whole(&path, &contents)
+    write_settings_at(&settings_file(&app)?, &contents)
+}
+
+pub fn write_settings_at(path: &std::path::Path, contents: &str) -> Result<(), String> {
+    keep_unreadable(path);
+    write_whole(path, contents)
 }
 
 /* A file of the app's as text, "" where there is none. A mark some editors
@@ -57,9 +104,12 @@ fn keep_unreadable(path: &std::path::Path) {
 
 /* A file of the app's own beside the settings, for what the page keeps that
 is not a setting: the anonymous count's days (src/stats.js), the word
-memory (src/memory.js) and what the last sync found (src/platform/sync.js).
+memory (src/memory.js), what the last sync found (src/platform/sync.js) and
+the reading the iPhone's translation sheet hands the app (src/ui/app.js)
+and AnkiMobile's decks and note types, which the sheet reads too
+(src/platform/anki-mobile.js).
 Only names listed here, so the page cannot write anywhere else. */
-const STATES: [&str; 3] = ["counted", "memory", "sync"];
+const STATES: [&str; 5] = ["counted", "memory", "sync", "handed", "anki-info"];
 
 /* The word memory is the one file here a reader cannot make again, so the
 state it was in at the start of each of the last days it changed is kept
@@ -68,12 +118,14 @@ const KEPT: [&str; 1] = ["memory"];
 const KEPT_DAYS: usize = 7;
 
 fn state_file(app: &tauri::AppHandle, name: &str) -> Result<std::path::PathBuf, String> {
+    state_in(&folder(app)?, name)
+}
+
+pub fn state_in(folder: &std::path::Path, name: &str) -> Result<std::path::PathBuf, String> {
     if !STATES.contains(&name) {
         return Err(format!("no state called {name}"));
     }
-    let directory = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
-    Ok(directory.join(format!("{name}.json")))
+    Ok(folder.join(format!("{name}.json")))
 }
 
 #[tauri::command]
@@ -83,15 +135,18 @@ pub fn read_state(app: tauri::AppHandle, name: String) -> Result<String, String>
 
 #[tauri::command]
 pub fn write_state(app: tauri::AppHandle, name: String, contents: String) -> Result<(), String> {
-    let path = state_file(&app, &name)?;
-    if KEPT.contains(&name.as_str()) {
+    write_state_at(&state_file(&app, &name)?, &name, &contents)
+}
+
+pub fn write_state_at(path: &std::path::Path, name: &str, contents: &str) -> Result<(), String> {
+    if KEPT.contains(&name) {
         let day = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_secs() / 86400);
-        keep_copy(&path, &name, day);
+        keep_copy(path, name, day);
     }
-    keep_unreadable(&path);
-    write_whole(&path, &contents)
+    keep_unreadable(path);
+    write_whole(path, contents)
 }
 
 /* A file for the reader to keep themselves — the vocabulary, whole or one
@@ -247,6 +302,50 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "two");
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn the_own_folder_is_copied_into_the_shared_one_once_and_stays() {
+        let own = scratch("own");
+        let shared = std::env::temp_dir().join(format!("triglosa-shared-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&shared);
+        fs::write(own.join("settings.json"), "mine").unwrap();
+        fs::create_dir_all(own.join("backups")).unwrap();
+        fs::write(own.join("backups/memory-000001.json"), "old").unwrap();
+        move_in(&own, &shared);
+        assert_eq!(
+            fs::read_to_string(shared.join("settings.json")).unwrap(),
+            "mine"
+        );
+        assert_eq!(
+            fs::read_to_string(shared.join("backups/memory-000001.json")).unwrap(),
+            "old"
+        );
+        assert_eq!(
+            fs::read_to_string(own.join("settings.json")).unwrap(),
+            "mine"
+        );
+        /* Done once: a reset afterwards is not undone. */
+        fs::remove_file(shared.join("settings.json")).unwrap();
+        move_in(&own, &shared);
+        assert!(!shared.join("settings.json").exists());
+        fs::remove_dir_all(own).unwrap();
+        fs::remove_dir_all(shared).unwrap();
+    }
+
+    #[test]
+    fn a_file_already_shared_is_never_written_over() {
+        let own = scratch("own-kept");
+        let shared = scratch("shared-kept");
+        fs::write(own.join("settings.json"), "old").unwrap();
+        fs::write(shared.join("settings.json"), "new").unwrap();
+        move_in(&own, &shared);
+        assert_eq!(
+            fs::read_to_string(shared.join("settings.json")).unwrap(),
+            "new"
+        );
+        fs::remove_dir_all(own).unwrap();
+        fs::remove_dir_all(shared).unwrap();
     }
 
     #[test]

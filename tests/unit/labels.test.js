@@ -68,3 +68,13 @@ test("an unencrypted address is said in every interface language, in the shape o
     assert.strictEqual(said.split(/(?<=\.)\s+/).length, 2, `${code}: two sentences`);
   }
 });
+
+test("the help names the iPhone's share entry as the share sheet shows it, in every interface language", async () => {
+  const { readFile } = await import("node:fs/promises");
+  for (const language of INTERFACE_LANGUAGES) {
+    const plist = await readFile(new URL(`../../src-tauri/ios/ShareCard/${language}.lproj/InfoPlist.strings`, import.meta.url), "utf8");
+    const entry = plist.match(/"CFBundleDisplayName" = "([^"]+)"/)[1];
+    const help = await readFile(new URL(`../../src/ui/labels/${language}.js`, import.meta.url), "utf8");
+    assert.ok(help.includes(entry), `${language}: the help does not name "${entry}"`);
+  }
+});

@@ -11,7 +11,7 @@
 
 import { loadSettings, saveSettings } from "../platform/store.js";
 import { learnRules, learnedLanguages, modelConsentFor, readerLanguages, usesPermission } from "../settings.js";
-import { openUrl, searchName, searchUrl, soundFor, wordAligner } from "../platform/env.js";
+import { insideApp, openUrl, searchName, searchUrl, soundFor, wordAligner } from "../platform/env.js";
 import { searchLink } from "../platform/search.js";
 import { createMemoryStore } from "../platform/memory.js";
 import { createSpeech } from "../platform/speech.js";
@@ -22,10 +22,10 @@ import { onPhone, onWindows } from "../system.js";
 import { storedCard, spokenWord } from "../card.js";
 import { cardAlreadyKept, cardNoun, entryWith, everyWordACard, hasCard, isHidden, keptCard, meaningLanguageOf, nounAsMet, onlyHidden, restored, withAnswerTakenBack, withHiding, withLearning, withMeaningLanguages, withWord, withoutWord, wordId } from "../memory.js";
 import { faultOf } from "../faults.js";
-import { createSchedule } from "../schedule.js";
-import { cardId, leftToday, queueOf, wrongAnswers } from "../review.js";
+import { createSchedule, dayOf } from "../schedule.js";
+import { cardId, forgotten, leftToday, queueOf, wrongAnswers } from "../review.js";
 import { faultText, labels, windowTitle } from "./labels.js";
-import { languagesOf, learnView, removedNoteKept, whenReaderMovesOn } from "./learn-view.js";
+import { languagesOf, learnView, packFilter, removedNoteKept, wordBack } from "./learn-view.js";
 import { practiceView } from "./practice-view.js";
 import { MARKED } from "./reading-view.js";
 import { roomForExample, withExamples } from "../examples.js";
@@ -34,7 +34,7 @@ import { roundStore } from "../platform/kept.js";
 import { answerMark, furtherWords, spottableWords } from "../practice.js";
 import { watchGlance } from "./glance-view.js";
 import { baseFinder, fillerFor, slipChecker, spellerFor, suggesterFor } from "./card-improver.js";
-import { drawnWhenNotWriting, labelsInside, watchBarEdges } from "./elements.js";
+import { drawnWhenNotWriting, labelsInside, watchBarEdges, whenReaderMovesOn } from "./elements.js";
 import { openHelpMarks, reopenHelpMarks } from "./help-mark.js";
 
 const REMOVED_SHOWN_MS = 4000;
@@ -49,12 +49,13 @@ export const LIST_ASKED = ":list";
 
 /* The view a word picked in a sentence opens: its page, the way back
    leading to the story it was picked in, or to the card of a review, as
-   the card's own button leads there. Picked in a word's page, the new page
-   takes that page's way back. */
+   the card's own button leads there. Picked in a word's page, the way back
+   leads to that word (`before`, the words come through, last at the end),
+   and from the first of them where its own leads (author 2026-12-17). */
 export const wordOpenedFrom = (view, word) => (view.review
-  ? { ...view, review: false, word, editing: false, fromReview: true }
-  : view.practice ? { ...view, practice: false, word, editing: false, fromPractice: true }
-    : { ...view, word, editing: false });
+  ? { ...view, review: false, word, editing: false, fromReview: true, before: [] }
+  : view.practice ? { ...view, practice: false, word, editing: false, fromPractice: true, before: [] }
+    : { ...view, word, editing: false, before: view.word && view.word !== word ? [...(view.before || []), view.word] : view.before || [] });
 
 /* `makeCard(title, card)` makes a card, `inWindow` says whether the page
    is a window's whole (and names it), `leave` puts away the sheet it is on
@@ -449,6 +450,15 @@ export async function learnPage({ root, makeCard, inWindow = true, leave = null,
     ...pageInput(shown, text), languages: learnedLanguages(settings), autoHide: settings.learn.autoHide, selects, cardKey,
   });
 
+  /* A learning setting changed on this page, laid onto the settings as
+     stored: what is only written down (the phone's area last shown) is not
+     told to this page. */
+  const keepLearning = async (changed) => {
+    const stored = await loadSettings();
+    settings = await saveSettings({ ...stored, learn: { ...stored.learn, ...changed } });
+    await settingsChanged().catch(() => {});
+  };
+
   const tools = {
     /* Out of the vocabulary, where it is a sheet over the reading; from the
        list too unless it is an area of its own. */
@@ -491,6 +501,18 @@ export async function learnPage({ root, makeCard, inWindow = true, leave = null,
     levelsAlong: schedule.levelsAlong,
     speak: speech.speak,
     canSpeak: speech.canSpeak,
+    /* Words said by themselves in the reviews, on or off: switched on, the
+       word in sight is said at once; off, what is being said stops. */
+    autoSpeak: {
+      on: () => settings.learn.speak,
+      set: (on) => {
+        settings = { ...settings, learn: { ...settings.learn, speak: on } };
+        if (on) said = "";
+        else speech.stop();
+        draw();
+        return keepLearning({ speak: on });
+      },
+    },
     open: openUrl,
     search: async (term) => openUrl(searchLink(await searchUrl(settings.search), term)),
     searchName: () => searchEngine,
@@ -544,16 +566,26 @@ export async function learnPage({ root, makeCard, inWindow = true, leave = null,
       view = { ...view, word: "", editing: false, removed: entry };
       return store.change((list) => withoutWord(list, entry.language, entry.word));
     },
-    restore: (entry) => {
-      view = { ...view, removed: null };
-      return store.change((list) => restored(list, entry));
+    /* A word pack's words taken off together, the way back in the one note. */
+    removePack: (language, pack) => {
+      const entries = Object.values(memory.words).filter((entry) => !entry.removed && entry.language === language && entry.pack === pack);
+      view = { ...view, filter: "all", word: "", editing: false, removed: { language, pack, entries } };
+      return store.change((list) => entries.reduce((next, entry) => withoutWord(next, entry.language, entry.word), list));
+    },
+    restore: (removed) => {
+      /* An import brought back lists its words again, where it was taken off. */
+      view = { ...view, removed: null, ...(removed.pack ? { filter: packFilter(removed.pack) } : {}) };
+      return store.change((list) => (removed.entries || [removed]).reduce((next, entry) => restored(next, entry), list));
     },
     learning: (entry, on) => store.change((list) => withLearning(list, {
       language: entry.language, word: entry.word, on, shown: !isHidden(entry, settings.learn.autoHide, learnRules(settings, entry.language).direction) })),
     /* The note that the word is often forgotten set aside: it comes back
-       after eight more misses. The card's memory hook stays. */
-    dismissForgotten: (entry) => store.change((list) => withWord(list, {
-      language: entry.language, word: entry.word, forgottenDismissed: wrongAnswers(entry),
+       after eight more misses. The words written alike named with it are
+       set aside for good. The card's memory hook stays. */
+    dismissForgotten: (entry, { alike = [] } = {}) => store.change((list) => withWord(list, {
+      language: entry.language, word: entry.word,
+      ...(forgotten(entry) ? { forgottenDismissed: wrongAnswers(entry) } : {}),
+      ...(alike.length ? { notConfused: [...new Set([...(entry.notConfused || []), ...alike])] } : {}),
       tip: undefined })),
     direction: (entry, direction) =>
       store.change((list) => withWord(list, { language: entry.language, word: entry.word, direction })),
@@ -642,11 +674,7 @@ export async function learnPage({ root, makeCard, inWindow = true, leave = null,
           /* The length kept for the next story, in the settings, as every
              window keeps what it changes there. */
           if (most !== settings.learn.practiceSentences) {
-            /* Laid onto the settings as stored: what is only written down
-               (the phone's area last shown) is not told to this page. */
-            const stored = await loadSettings();
-            settings = await saveSettings({ ...stored, learn: { ...stored.learn, practiceSentences: most } });
-            await settingsChanged().catch(() => {});
+            await keepLearning({ practiceSentences: most });
           }
           /* Left for the list or another page while it waited: no story. */
           if (!view.practice || view.language !== language || practice) return;
@@ -759,27 +787,37 @@ export async function learnPage({ root, makeCard, inWindow = true, leave = null,
     },
     /* An answer in the reviews: the card of that way worked on by it — a
        way never asked gets its card now — and the next one shown. Once: a
-       second click before the next card stands answers nothing. */
+       second click before the next card stands answers nothing. The next
+       card is drawn at once from the memory as this page holds it, the
+       answer in it, and the file written after: reading and writing it
+       whole took the phone half a second. */
     answer: (entry, way, grade, next) => {
       if (!view.review || !view.shown) return Promise.resolve();
       const before = view;
-      view = next;
-      said = "";
-      let written = true;
-      return store.change((list) => {
-        const now = Date.now();
+      const now = Date.now();
+      const answering = (list) => {
         const stored = list.words[wordId(entry.language, entry.word)];
-        if (!stored || stored.removed) {
-          written = false;
-          return list;
-        }
+        if (!stored || stored.removed) return null;
         const card = stored.cards?.[way] || schedule.fresh(cardId(stored, way), now);
         const answered = schedule.answered(card, grade, now);
-        /* What the answer can be taken back to: the card as it was, and the
-           card shown with its answer, as it stood. */
-        undo = { language: stored.language, word: stored.word, way, card: stored.cards?.[way] || null, answers: answered.log.length,
-                 view: { ...before, shown: true } };
-        return withWord(list, { language: stored.language, word: stored.word, cards: { ...stored.cards, [way]: answered }, now });
+        return {
+          list: withWord(list, { language: stored.language, word: stored.word, cards: { ...stored.cards, [way]: answered }, now }),
+          /* What the answer can be taken back to: the card as it was, and
+             the card shown with its answer, as it stood. */
+          undo: { language: stored.language, word: stored.word, way, card: stored.cards?.[way] || null, answers: answered.log.length,
+                  view: { ...before, shown: true } },
+        };
+      };
+      view = next;
+      said = "";
+      const here = answering(memory);
+      if (here) ({ list: memory, undo } = here);
+      draw();
+      let written = true;
+      return store.change((list) => {
+        const after = answering(list)?.list;
+        written = !!after;
+        return after || list;
       }).then((after) => {
         /* Nothing written — the word went in another window — is drawn too. */
         if (!written) draw();
@@ -927,7 +965,7 @@ export async function learnPage({ root, makeCard, inWindow = true, leave = null,
        and where the word is of its language, the way back leads to it. */
     const fromPractice = !!view.practice && !!practice && !leave && practice.round.language === entry.language;
     if (!fromPractice) park();
-    view = { ...view, language: entry.language, word: entry.word, editing: false, review: false, practice: false, fromReview: false, fromPractice, fromOutside: !!leave };
+    view = { ...view, language: entry.language, word: entry.word, editing: false, review: false, practice: false, fromReview: false, fromPractice, fromOutside: !!leave, before: [] };
     draw();
     root.scrollTop = 0;
   }
@@ -1038,9 +1076,8 @@ export async function learnPage({ root, makeCard, inWindow = true, leave = null,
       tools.show({ ...view, review: false, practice: true, shown: false, more: false, last: "", card: "" });
     }
     else if (view.editing) tools.show({ ...view, editing: false });
-    else if (view.fromPractice) tools.show({ ...view, word: "", fromPractice: false, practice: true });
-    else if (view.fromOutside && leave) leave();
-    else tools.show(view.fromReview ? { ...view, word: "", fromReview: false, review: true } : { ...view, word: "" });
+    else if (view.fromOutside && leave && !view.before?.length) leave();
+    else tools.show(wordBack(view));
   }, { capture: true, signal });
 
   /* The last answer taken back, with the key every program undoes with. */
@@ -1099,10 +1136,27 @@ export async function learnPage({ root, makeCard, inWindow = true, leave = null,
   }, { signal });
 
   /* A card being learned comes back in minutes: the reviews look again now
-     and then, so one whose minute has come is asked without a click. */
-  const looking = setInterval(() => {
-    if (view.review && !view.shown) draw();
-  }, 30000);
+     and then, so one whose minute has come is asked without a click. A new
+     learning day (four in the morning) changes every page's numbers: drawn
+     as the page looks again, and as it is shown again — a phone's app kept
+     overnight runs no timer while it is away. */
+  let drawnDay = dayOf(Date.now());
+  const lookAgain = () => {
+    const today = dayOf(Date.now());
+    if (today !== drawnDay) {
+      drawnDay = today;
+      drawFromOutside();
+    } else if (view.review && !view.shown) draw();
+  };
+  const looking = setInterval(lookAgain, 30000);
+  const shownAgain = () => { if (!root.ownerDocument.hidden) lookAgain(); };
+  root.ownerDocument.addEventListener("visibilitychange", shownAgain, { signal });
+  if (insideApp()) {
+    import("@tauri-apps/api/event").then(({ listen }) => listen("resumed", shownAgain)).then((stop) => {
+      if (signal.aborted) stop();
+      else stops.push(stop);
+    }, () => {});
+  }
 
   return {
     /* A word by its id, or the reviews: drawn from the memory as it now is. */

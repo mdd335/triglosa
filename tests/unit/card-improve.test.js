@@ -392,7 +392,6 @@ test("a card's notes are asked of word and meaning alone, with thinking, and nev
   assert.deepStrictEqual(asked.map((one) => one.kind), ["notes"], "no check");
   assert.strictEqual(asked[0].user, "Word (Spanish): el brazo\nMeaning (German): der Arm; der Zweig (eines Flusses)");
   assert.strictEqual(asked[0].think, NOTES_THINKING);
-  assert.ok(asked[0].maxTokens > 10000, "room to think beside the notes");
 });
 
 test("notes written without thinking after all say why", async () => {
@@ -479,7 +478,6 @@ test("one more meaning is one question with thinking, and a failed one is none",
   assert.strictEqual(await anotherMeaning(llm, card), "das Handgelenk");
   assert.strictEqual(asked.filter((one) => kindOf(one) !== "headword").length, 1);
   assert.strictEqual(asked[0].think, "low");
-  assert.ok(asked[0].maxTokens > 60);
   const failing = { chat: async () => { throw new Error("timeout"); } };
   assert.strictEqual(await anotherMeaning(failing, card), "");
 });

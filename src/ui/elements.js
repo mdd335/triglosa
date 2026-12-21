@@ -11,6 +11,14 @@ export function element(tag, className, text) {
   return node;
 }
 
+/* A sentence of a label's parts — strings, and nodes such as a link to the
+   settings (`settingsLink`). */
+export function sentence(tag, className, parts) {
+  const node = element(tag, className);
+  node.append(...[].concat(parts));
+  return node;
+}
+
 /* A fixed bar's hairline only while something scrolls behind it, on every
    bar alike: `top` gets the class `above` while something of `scroller`
    has gone up past its top edge, `foot` the class `below` while something
@@ -47,6 +55,8 @@ export function footBarLines(root = document) {
 
 function scrollerHolding(node) {
   for (let at = node; at && at !== document.body; at = at.parentElement) {
+    /* A field scrolls its own text, not the page it stands in. */
+    if (at.matches("textarea, input, select")) continue;
     const style = getComputedStyle(at);
     if (/auto|scroll/.test(style.overflowY)) return at;
     if (/fixed|sticky/.test(style.position)) return null;
@@ -136,12 +146,13 @@ export function pane({ title, status, body, rows, muted, plain, bare, name }) {
    adds at this place — a reading, or a word looked up (`short`) (author
    2026-11-05). `declined` where a model is set up and its reader did not
    let texts go to it (a phone): then the line says where to allow it. */
-export function lockedNote(text, { device = false, short = false, declined = false, said = false } = {}) {
+export function lockedNote(text, { device = false, short = false, declined = false, said = false, link = (word) => word } = {}) {
   /* `said`: a panel already carries the sentence about the refusal, and it
-     does not stand twice in view. Null where nothing is left to say. */
-  const how = declined ? (said ? "" : text.modelDeclined) : short ? text.lockedHowShort : text.lockedHow;
-  const words = [device ? text.byApple : "", how].filter(Boolean).join(" ");
-  return words ? element("p", "hint locked-note", words) : null;
+     does not stand twice in view. Null where nothing is left to say.
+     `link` makes the word for the settings a way there. */
+  const how = declined ? (said ? [] : [text.modelDeclined]) : (short ? text.lockedHowShort : text.lockedHow)(link);
+  const parts = device ? [text.byApple, ...(how.length ? [" ", ...how] : [])] : how;
+  return parts.length ? sentence("p", "hint locked-note", parts) : null;
 }
 
 /* A heading inside the settings, above the rows it belongs to. Nine rows in
@@ -153,13 +164,19 @@ export function group(title) {
 /* A settings row: label, control, and one line saying what the setting is
    for. Every setting is a decision pushed onto someone, so each one says why
    it is worth their attention. */
-export function field({ label, lead, hint, control, beside = true }) {
+const BOXES = "input, select, textarea";
+
+export function field({ label, intro, lead, hint, control, beside = true }) {
   const row = element("div", "field");
   const name = element("label", null, label);
   row.append(name);
   /* A switch stands beside its name, which names it and does not turn it:
      a click on the words is no click on the switch. */
   if (control.matches?.("input.toggle")) control.setAttribute("aria-label", label);
+  /* A field or a list is named for a screen reader by the words above it,
+     where it is the row's only one and has no name of its own. */
+  const boxes = control.matches?.(BOXES) ? [control] : [...(control.querySelectorAll?.(BOXES) || [])];
+  if (boxes.length === 1 && !boxes[0].hasAttribute("aria-label")) boxes[0].setAttribute("aria-label", label);
   /* A switch or a single list stands at the row's right end, where every
      other one stands; anything wider goes under the name. A list among
      others that stand under their names stays with them (`beside`). */
@@ -167,6 +184,9 @@ export function field({ label, lead, hint, control, beside = true }) {
   /* What the setting does, where it has to be read before the control is
      touched rather than after. */
   if (lead) row.append(element("p", "hint", lead));
+  /* What the field is for as a whole, more than the button under it: in
+     the window's ink, as the sentences above a button in About Triglosa. */
+  if (intro) row.append(element("p", "hint standalone", intro));
   row.append(control);
   if (hint) row.append(element("p", "hint", hint));
   return row;
@@ -254,12 +274,53 @@ export function footNote(words, { symbol = "", way = null, className = "" } = {}
   return note;
 }
 
+/* `stays`: the note waits, past its time, for the reader to move on
+   elsewhere — what a finished import says is missed in a glance away
+   (two personas, 2026-12-18). */
 export function sayAtFoot(words, options = {}, lasts = 4500) {
-  const note = footNote(words, options);
+  const { stays = false, ...shown } = options;
+  const note = footNote(words, shown);
   note.classList.add("passing");
   document.body.append(note);
-  setTimeout(() => note.remove(), lasts);
+  if (stays) {
+    note.classList.add("staying");
+    whenReaderMovesOn(document, { after: lasts, besides: ".foot-note", then: () => {
+      note.classList.add("going");
+      setTimeout(() => note.remove(), 200);
+    } });
+  }
+  else setTimeout(() => note.remove(), lasts);
   return note;
+}
+
+/* Calls `then` once `after` ms have passed and the reader has tapped,
+   scrolled or typed somewhere outside `besides` — whichever comes last: a
+   reader who looks away comes back to it still there. What the page does
+   itself (a scroll on a redraw) is no sign of anyone. Returns the way to
+   stop watching. */
+export function whenReaderMovesOn(document, { after, besides, then }) {
+  const FELT = ["pointerdown", "wheel", "keydown"];
+  let ripe = false;
+  let touched = false;
+  const stop = () => {
+    clearTimeout(timer);
+    for (const kind of FELT) document.removeEventListener(kind, felt, true);
+  };
+  const go = () => {
+    stop();
+    then();
+  };
+  const felt = (event) => {
+    if (event.target?.closest?.(besides)) return;
+    touched = true;
+    if (ripe) go();
+  };
+  const timer = setTimeout(() => {
+    ripe = true;
+    if (touched) go();
+  }, after);
+  for (const kind of FELT) document.addEventListener(kind, felt, true);
+  return stop;
 }
 
 export function textInput(value, placeholder) {
@@ -343,34 +404,46 @@ export function voiceButton(label, words, language, tools, reader = tools?.reade
    on a press a menu hung from it — drawn as the phone's own menus are
    (style.css), coming in as a question mark's card does (help-mark.js)
    and closed the same way: a press anywhere else takes it away and does
-   what it does there. `title` stands greyed at its top, then each entry,
+   what it does there. `title` stands greyed at its top (or is the node
+   drawn there), then each entry,
    its symbol before its word. `entries` is a list of
-   { label, symbol, act, busy, stays }; an entry `busy` is shown and cannot
-   be chosen, one that `stays` leaves the menu open — saying a word aloud,
-   often asked for twice in a row. The menu stands over the page, so the
-   page moving under it closes it. */
+   { label, symbol, act, busy, stays, chosen } or a node shown as it is;
+   an entry `busy` is shown and cannot be chosen, one
+   that `stays` leaves the menu open — saying a word aloud, often asked for
+   twice in a row; one `chosen` stands marked.
+   The menu stands over the page, so the page moving under it closes
+   it. `symbol` is the button's own (the dots unless given), `key` what
+   finds the menu again on the button drawn anew (its title unless given). */
 let openMenu = null;
 export function closeRowMenu() {
   openMenu?.shut();
   openMenu = null;
 }
 
-export function rowMenu(label, title, entries) {
-  const node = button(label, () => {
-    if (openMenu?.anchor === node) closeRowMenu();
-    else showRowMenu(node, title, entries);
-  }, "ellipsis");
+export function rowMenu(label, title, entries, { symbol = "ellipsis", key = title } = {}) {
+  let toggle = null;
+  const node = button(label, () => toggle(), symbol);
   node.classList.add("row-menu-button");
-  node.setAttribute("aria-haspopup", "menu");
-  node.setAttribute("aria-expanded", "false");
-  /* The reading drawn anew under an open menu — an answer arriving: the
-     menu stays, on the new button and with the new entries. */
-  if (openMenu?.title === title) {
+  toggle = menuOn(node, title, entries, key);
+  return node;
+}
+
+/* The same menu hung under anything that opens it — a word left out of a
+   reading (reading-view.js) — and the toggle that opens and closes it.
+   The reading drawn anew under an open menu — an answer arriving: the
+   menu stays, on the new anchor and with the new entries. */
+export function menuOn(anchor, title, entries, key = title, { start = false } = {}) {
+  anchor.setAttribute("aria-haspopup", "menu");
+  anchor.setAttribute("aria-expanded", "false");
+  if (openMenu?.key === key) {
     queueMicrotask(() => {
-      if (node.isConnected && openMenu?.title === title) showRowMenu(node, title, entries, true);
+      if (anchor.isConnected && openMenu?.key === key) showRowMenu(anchor, title, entries, true, key, start);
     });
   }
-  return node;
+  return () => {
+    if (openMenu?.anchor === anchor) closeRowMenu();
+    else showRowMenu(anchor, title, entries, false, key, start);
+  };
 }
 
 /* The dots for a set of buttons drawn but not shown: each becomes an entry
@@ -385,68 +458,150 @@ export function buttonsMenu(label, title, buttons, busyLabel = "") {
   }));
 }
 
-function showRowMenu(anchor, title, entries, again = false) {
-  closeRowMenu();
+/* The reading window's part in a menu (app.js): whether it grows to hold
+   one hung under a word, and what to tell it when one opens or closes. */
+let menuRoom = null;
+export function letMenusGrow(room) {
+  menuRoom = room;
+}
+
+/* The open menu placed again, once the window has grown for it or could
+   not: under its word where it now fits, else as the screen allows. */
+export function placeRowMenu() {
+  openMenu?.place(false, true);
+}
+
+/* The page scrolled by `need` pixels, where what holds the anchor can
+   scroll that far: the moment until which the scroll is its own, or 0. */
+function roomByScrolling(anchor, need) {
+  if (need <= 0) return 0;
+  const page = anchor.ownerDocument;
+  let box = anchor.parentElement;
+  while (box && box !== page.body && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(page.defaultView.getComputedStyle(box).overflowY))) {
+    box = box.parentElement;
+  }
+  const scroller = box && box !== page.body ? box : page.scrollingElement;
+  if (!scroller || scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < need) return 0;
+  scroller.scrollTop += need;
+  return performance.now() + 400;
+}
+
+function showRowMenu(anchor, title, entries, again = false, key = title, start = false) {
+  /* Another taking its place: the window keeps its room for it. */
+  openMenu?.shut(true);
+  openMenu = null;
   const page = anchor.ownerDocument;
   const menu = element("div", again ? "row-menu again" : "row-menu");
   menu.setAttribute("role", "menu");
-  if (title) menu.append(element("div", "row-menu-title", title));
-  for (const entry of entries) {
+  if (title) menu.append(typeof title === "string" ? element("div", "row-menu-title", title) : title);
+  /* An entry that is chosen is marked at once, the others of its kind
+     not: the menu drawn anew when the answer is written says the same. */
+  const choose = (entry, item) => {
+    if (entry.chosen !== undefined) {
+      const on = item.getAttribute("aria-pressed") !== "true";
+      for (const other of menu.querySelectorAll(".row-menu-item[aria-pressed]")) other.setAttribute("aria-pressed", String(on && other === item));
+    }
+    if (!entry.stays) closeRowMenu();
+    entry.act();
+  };
+  const itemOf = (entry) => {
     const item = element("button", "row-menu-item");
     item.type = "button";
     item.setAttribute("role", "menuitem");
     item.dataset.icon = entry.symbol;
     item.append(icon(entry.symbol), element("span", "row-menu-label", entry.label));
     if (entry.busy) item.disabled = true;
+    if (entry.chosen !== undefined) {
+      item.setAttribute("aria-pressed", String(!!entry.chosen));
+      /* Coloured from the touch on: a phone ends the press before its
+         click, which would leave the entry plain in between. */
+      item.addEventListener("pointerdown", () => item.classList.add("pressing"));
+      item.addEventListener("pointercancel", () => item.classList.remove("pressing"));
+      /* A finger lifted leaves the entry before its click; a mouse moved off
+         it ends the press. */
+      item.addEventListener("pointerleave", (event) => {
+        if (event.pointerType === "mouse") item.classList.remove("pressing");
+      });
+    }
     item.addEventListener("click", () => {
-      if (!entry.stays) closeRowMenu();
-      entry.act();
+      item.classList.remove("pressing");
+      choose(entry, item);
     });
-    menu.append(item);
-  }
+    return item;
+  };
+  /* An entry that is a node stands as it is: a word's answers. */
+  for (const entry of entries) menu.append(entry instanceof page.defaultView.Node ? entry : itemOf(entry));
   anchor.setAttribute("aria-expanded", "true");
   page.body.append(menu);
+  /* A title that fits itself to the menu's width (a word's meanings). */
+  if (title?.fit) title.fit();
 
   /* Hung under the button, its right edge on the button's; above it where
      the screen has no room over the phone's areas bar. Worked out on the
      screen, then set in the menu's own pixels from the page's edges — on a
      phone the page starts under the clock and holds what is fixed in it —
      with the page's zoom read off the menu as drawn, as a question mark's
-     card reads it (help-mark.js). */
-  const shown = menu.getBoundingClientRect();
-  const scale = (menu.offsetHeight && shown.height / menu.offsetHeight) || 1;
-  const at = anchor.getBoundingClientRect();
-  const frame = page.body.getBoundingClientRect();
-  const view = frame.right || page.documentElement.clientWidth;
-  const floor = (page.querySelector(".phone-areas")?.getBoundingClientRect?.().top || page.documentElement.clientHeight) - 8;
-  const below = at.bottom + 6;
-  const above = at.top - 6 - shown.height;
-  const ceiling = frame.top + 8;
-  let top = Math.min(below, Math.max(ceiling, floor - shown.height));
-  if (below + shown.height > floor && above > ceiling) {
-    top = above;
-    menu.classList.add("upward");
-  }
-  menu.style.right = `${Math.max(8, view - at.right) / scale}px`;
-  menu.style.top = `${(top - frame.top) / scale}px`;
+     card reads it (help-mark.js). Where the window grows to hold it (the
+     reading window fitted to what it holds, `letMenusGrow`), always under:
+     the line it is hung from stays readable (author 2026-12-15), and it
+     is placed again once the window has its size. Where the page can
+     scroll it up instead, it does, rather than cover the line above. */
+  let scrolledFor = 0;
+  const place = (grow, fitted = false) => {
+    menu.classList.remove("upward");
+    const shown = menu.getBoundingClientRect();
+    const scale = (menu.offsetHeight && shown.height / menu.offsetHeight) || 1;
+    const frame = page.body.getBoundingClientRect();
+    const view = frame.right || page.documentElement.clientWidth;
+    /* A window fitted to it holds it to within a few pixels of its edge. */
+    const floor = (page.querySelector(".phone-areas")?.getBoundingClientRect?.().top || page.documentElement.clientHeight) - (fitted ? 2 : 8);
+    if (!grow) scrolledFor = roomByScrolling(anchor, anchor.getBoundingClientRect().bottom + 6 + shown.height - floor) || scrolledFor;
+    const at = anchor.getBoundingClientRect();
+    const below = at.bottom + 6;
+    const above = at.top - 6 - shown.height;
+    const ceiling = frame.top + 8;
+    let top = grow ? below : Math.min(below, Math.max(ceiling, floor - shown.height));
+    if (!grow && below + shown.height > floor && above > ceiling) {
+      top = above;
+      menu.classList.add("upward");
+    }
+    /* Its right edge on the anchor's — or, hung from a word (`start`), its
+       left edge on the word's — but never out past either edge. */
+    const left = (frame.left || 0) + 8;
+    const edge = start ? Math.min(view - 8, Math.max(left, at.left - 6) + shown.width) : Math.max(at.right, left + shown.width);
+    menu.style.right = `${Math.max(8, view - edge) / scale}px`;
+    menu.style.top = `${(top - frame.top) / scale}px`;
+  };
+  const grows = !!menuRoom?.grows(anchor);
+  place(grows);
 
   /* A press on the dots themselves is theirs: they close the menu. */
   const onPress = (event) => {
     if (!menu.contains(event.target) && !anchor.contains(event.target)) closeRowMenu();
   };
-  const onScroll = () => closeRowMenu();
-  const onKey = (event) => { if (event.key === "Escape") closeRowMenu(); };
-  const shut = () => {
+  /* Its own scrolling, a moment ago, is not the page moving under it. */
+  const onScroll = () => { if (performance.now() > scrolledFor) closeRowMenu(); };
+  /* Escape is the menu's while it stands, before the window's own, which
+     would close the window with it. */
+  const onKey = (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    closeRowMenu();
+  };
+  const shut = (replaced = false) => {
     page.removeEventListener("pointerdown", onPress, true);
     page.removeEventListener("scroll", onScroll, true);
-    page.removeEventListener("keydown", onKey);
+    page.removeEventListener("keydown", onKey, true);
     menu.remove();
     anchor.setAttribute("aria-expanded", "false");
+    if (grows && !replaced) menuRoom.changed();
   };
-  openMenu = { anchor, title, shut };
+  openMenu = { anchor, title, key, shut, place };
+  if (grows) menuRoom.changed();
   page.addEventListener("pointerdown", onPress, true);
   page.addEventListener("scroll", onScroll, true);
-  page.addEventListener("keydown", onKey);
+  page.addEventListener("keydown", onKey, true);
 }
 
 /* A button of a row of them standing side by side — the card's ways out, a
@@ -593,11 +748,15 @@ export function choiceLines(widths, room, tail = 0) {
 /* A row of choices laid in lines, each line a bar of its own with rounded
    ends, a little air between them (`choiceLines`). Every choice measured at
    its own width, the row is laid again whenever its width changes — a
-   window resized, a phone turned; one line until it is first measured,
-   and where nothing can be. `tail` stays at the end of the last line. The
+   window resized, a phone turned. Until it is measured it stands as a row
+   of the same choices last did (`linesLaid`), or a page drawn anew would
+   gain a line a moment later and move under the reader; the first time,
+   and where nothing can be measured, on one line. `tail` stays at the end of the last line. The
    row itself keeps every choice in order, its group and its name. */
+const linesLaid = new Map();
 export function joinedLines(row, choices, tail = null) {
   row.classList.add("joined");
+  const key = JSON.stringify([row.className, !!tail, ...choices.map((one) => one.textContent)]);
   let laid = "";
   const lay = (sizes) => {
     if (sizes.join() === laid) return;
@@ -612,7 +771,7 @@ export function joinedLines(row, choices, tail = null) {
     }));
     if (focused && document.activeElement !== focused) focused.focus({ preventScroll: true });
   };
-  lay([choices.length]);
+  lay(linesLaid.get(key) || [choices.length]);
   if (typeof ResizeObserver !== "function") return row;
   let width = 0;
   new ResizeObserver(([seen]) => {
@@ -627,7 +786,9 @@ export function joinedLines(row, choices, tail = null) {
     const widths = choices.map((one) => one.getBoundingClientRect().width);
     const end = tail ? tail.getBoundingClientRect().width : 0;
     row.classList.remove("measuring");
-    lay(choiceLines(widths, seen.contentRect.width, end));
+    const lines = choiceLines(widths, seen.contentRect.width, end);
+    linesLaid.set(key, lines);
+    lay(lines);
   }).observe(row);
   return row;
 }
@@ -733,14 +894,29 @@ export async function reportOn(node, work, done) {
    drawing. */
 const WRITING = "input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=range]), textarea, select, [contenteditable=''], [contenteditable='true']";
 const pressing = new WeakMap();
+/* The pointer in `page`, watched from the first time it is asked about:
+   whether it is held down, and what waits for it to be let go. The Mac
+   keeps the release that closes a list's menu to itself, so a list that
+   changed says it too: its menu is closed, and nothing is held any more. */
+function pressIn(page) {
+  if (!pressing.has(page)) {
+    const press = { down: false, waiting: new Set() };
+    const over = () => {
+      press.down = false;
+      for (const then of press.waiting) setTimeout(then);
+      press.waiting.clear();
+    };
+    pressing.set(page, press);
+    page.addEventListener("pointerdown", () => { press.down = true; }, true);
+    page.addEventListener("pointerup", over, true);
+    page.addEventListener("pointercancel", over, true);
+    page.addEventListener("change", (event) => { if (event.target?.matches?.("select")) over(); }, true);
+  }
+  return pressing.get(page);
+}
 export function drawnWhenNotWriting(root, draw) {
   const page = root.ownerDocument;
-  if (!pressing.has(page)) {
-    pressing.set(page, false);
-    page.addEventListener("pointerdown", () => pressing.set(page, true), true);
-    page.addEventListener("pointerup", () => pressing.set(page, false), true);
-    page.addEventListener("pointercancel", () => pressing.set(page, false), true);
-  }
+  const press = pressIn(page);
   let waiting = false;
   const writing = () => {
     const active = page.activeElement;
@@ -749,8 +925,8 @@ export function drawnWhenNotWriting(root, draw) {
   const attempt = () => {
     if (!waiting) return;
     if (writing()) return;
-    if (pressing.get(page)) {
-      page.addEventListener("pointerup", () => setTimeout(attempt), { once: true, capture: true });
+    if (press.down) {
+      press.waiting.add(attempt);
       return;
     }
     waiting = false;
@@ -763,13 +939,44 @@ export function drawnWhenNotWriting(root, draw) {
   };
 }
 
+/* A drawing the page's own change asks for, held while a pointer is down
+   until the click it makes has landed: a field saved as it loses the focus
+   to a button would otherwise draw that button away under the press, and
+   the click would be lost — a key pasted and "Test connection" clicked at
+   once. Asked for again while held, it is drawn once. Hands back what asks
+   for the drawing; `root` is watched for presses from now on. */
+export function drawnAfterPress(root, draw) {
+  const press = pressIn(root.ownerDocument);
+  return () => {
+    if (press.down) press.waiting.add(draw);
+    else draw();
+  };
+}
+
+/* `draw` draws `root` anew with the cursor left in the field the reader went
+   on to: a field saved as they left it draws the page, and the next one had
+   lost it. The field is found again by its page and name. */
+export function keepingField(root, draw) {
+  const box = root.ownerDocument.activeElement;
+  const name = root.contains(box) && box.matches("input[type=text]:not([readonly]), input[type=password]")
+    && box.getAttribute("aria-label");
+  const pageOf = (node) => node.closest(".settings-page")?.dataset.page;
+  const page = name && pageOf(box);
+  const [start, end] = name ? [box.selectionStart, box.selectionEnd] : [];
+  draw();
+  const again = name && [...root.querySelectorAll("input")].find((node) => node.getAttribute("aria-label") === name && pageOf(node) === page);
+  if (!again || again === box) return;
+  again.focus({ preventScroll: true });
+  again.setSelectionRange(start, end);
+}
+
 /* `root`'s content swapped for `view`, with the part that scrolls (found by
    `scroller`) left where the reader had scrolled it: a change in the
    settings draws the whole page again, and the new page began at its top,
    away from the field just set. */
 export function replaceKeepingScroll(root, view, scroller) {
   const top = root.querySelector(scroller)?.scrollTop ?? 0;
-  root.replaceChildren(view);
+  keepingField(root, () => root.replaceChildren(view));
   const now = root.querySelector(scroller);
   if (now) now.scrollTop = top;
 }

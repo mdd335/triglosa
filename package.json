@@ -1,6 +1,6 @@
 {
   "name": "triglosa",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
@@ -14,6 +14,7 @@
     "tauri": "tauri",
     "app": "node scripts/aligner-fetch.mjs && tauri dev",
     "bundle": "node scripts/aligner-fetch.mjs && tauri build --bundles app && node scripts/sign.mjs",
+    "install-app": "node scripts/install-app.mjs",
     "bundle:intel": "node scripts/aligner-fetch.mjs && bash scripts/build-sidecar.sh x86_64-apple-darwin && tauri build --bundles app --target x86_64-apple-darwin && node scripts/sign.mjs x86_64-apple-darwin",
     "release": "npm run sidecar && npm run bundle && node scripts/notarize.mjs && node scripts/dmg.mjs && npm run bundle:intel && node scripts/notarize.mjs x86_64-apple-darwin && node scripts/dmg.mjs x86_64-apple-darwin",
     "sidecar": "bash scripts/build-sidecar.sh",

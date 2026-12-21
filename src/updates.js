@@ -13,6 +13,8 @@ export const HELP_URL = `${PROJECT_URL}#readme`;
 export const INSTALL_URL = `${PROJECT_URL}#installing`;
 /* The README section on setting up a model. Renaming that heading means changing this. */
 export const MODEL_HELP_URL = `${PROJECT_URL}#connecting-an-ai-model`;
+/* The README as plain text, for a chatbot that cannot read the page GitHub draws around it. */
+export const README_TEXT_URL = "https://raw.githubusercontent.com/mdd335/triglosa/main/README.md";
 export const ISSUES_URL = `${PROJECT_URL}/issues`;
 export const MAIL_URL = "mailto:triglosa@posteo.de";
 export const RELEASES_URL = `${PROJECT_URL}/releases`;

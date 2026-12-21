@@ -13,10 +13,9 @@
    Recognition.swift), and Apple's dictionary: whether it holds a word
    (`/dictionary`) and its sheet for it (`/look-up`).
 
-   Raise PROTOCOL together with translator.swift and translation.js whenever
-   a route's answer changes shape. */
+   Apple's translation itself, which the translation sheet answers too, is
+   in TranslationCore.swift, with PROTOCOL. */
 
-import AVFoundation
 import Foundation
 import NaturalLanguage
 import PhotosUI
@@ -25,105 +24,6 @@ import Translation
 import UIKit
 import UniformTypeIdentifiers
 import WebKit
-
-private let PROTOCOL = 8
-
-private func statusWord(_ status: LanguageAvailability.Status) -> String {
-  switch status {
-  case .installed: return "installed"
-  case .supported: return "supported"
-  default: return "unsupported"
-  }
-}
-
-private func languages(_ from: String, _ to: String) -> (Locale.Language, Locale.Language) {
-  (Locale.Language(identifier: from), Locale.Language(identifier: to))
-}
-
-/* Installed where either of Apple's two models is, because either will
-   translate. Otherwise what the fast one says — that is the download worth
-   asking for (see translator.swift for the measurement). */
-@available(iOS 26.0, *)
-private func pairStatus(_ from: String, _ to: String) async -> LanguageAvailability.Status {
-  let (source, target) = languages(from, to)
-  let careful = await LanguageAvailability().status(from: source, to: target)
-  guard #available(iOS 26.4, *) else { return careful }
-  let fast = await LanguageAvailability(preferredStrategy: .lowLatency).status(from: source, to: target)
-  return careful == .installed ? .installed : fast
-}
-
-@available(iOS 26.0, *)
-private func makeSession(_ from: String, _ to: String) async -> TranslationSession {
-  let (source, target) = languages(from, to)
-  if #available(iOS 26.4, *) {
-    let fast = await LanguageAvailability(preferredStrategy: .lowLatency).status(from: source, to: target)
-    if fast == .installed {
-      return TranslationSession(installedSource: source, target: target, preferredStrategy: .lowLatency)
-    }
-  }
-  return TranslationSession(installedSource: source, target: target)
-}
-
-/* The five likeliest languages, most likely first, one "code confidence"
-   line each. */
-private func hypothesisLines(of text: String) -> String {
-  let recognizer = NLLanguageRecognizer()
-  recognizer.processString(text)
-  return recognizer.languageHypotheses(withMaximum: 5)
-    .sorted { $0.value > $1.value }
-    .map { "\($0.key.rawValue) \(String(format: "%.3f", $0.value))" }
-    .joined(separator: "\n")
-}
-
-/* Every word of a text in a language, as Apple's tagger reads it in its
-   sentence: one line each, "start\tend\tbase form\tword class", in UTF-16
-   units — as the computer's helper answers (sidecar/translator.swift). */
-private func wordLines(_ text: String, _ code: String) -> String {
-  let tagger = NLTagger(tagSchemes: [.lemma, .lexicalClass])
-  tagger.string = text
-  let whole = text.startIndex..<text.endIndex
-  tagger.setLanguage(NLLanguage(rawValue: code), range: whole)
-  var lines: [String] = []
-  tagger.enumerateTags(in: whole, unit: .word, scheme: .lexicalClass,
-                       options: [.omitWhitespace, .omitPunctuation]) { tag, range in
-    let base = tagger.tag(at: range.lowerBound, unit: .word, scheme: .lemma).0?.rawValue ?? ""
-    let span = NSRange(range, in: text)
-    lines.append("\(span.location)\t\(span.location + span.length)\t\(base)\t\(tag?.rawValue ?? "")")
-    return true
-  }
-  return lines.joined(separator: "\n")
-}
-
-/* The sessions kept, and one translation at a time: two callers must not be
-   inside the same session at once. */
-@available(iOS 26.0, *)
-private actor Sessions {
-  static let shared = Sessions()
-  private var kept: [String: TranslationSession] = [:]
-
-  func translate(_ from: String, _ to: String, _ text: String) async throws -> String {
-    let key = "\(from)>\(to)"
-    let session: TranslationSession
-    if let known = kept[key] {
-      session = known
-    } else {
-      session = await makeSession(from, to)
-      kept[key] = session
-    }
-    do {
-      return try await session.translate(text).targetText
-    } catch {
-      /* The app lives for days, and a session that failed once — opened
-         before its pack was there, or across a change of Apple's models —
-         would fail every reading after it. The next one opens a new one. */
-      kept[key] = nil
-      throw error
-    }
-  }
-
-  /* A pack fetched since is picked up by a new session. */
-  func forget() { kept = [:] }
-}
 
 /* ---- Asking for a language ---- */
 
@@ -214,7 +114,7 @@ private func putEverythingAway() async {
 
 /* What lies on top of the page: the system's sheets are presented from it. */
 @MainActor
-private func uppermost() -> UIViewController? {
+func uppermost() -> UIViewController? {
   let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
   var top = scenes.compactMap({ $0.keyWindow }).first?.rootViewController
   while let shown = top?.presentedViewController { top = shown }
@@ -468,18 +368,6 @@ private func picture(from source: String) async -> CGImage? {
 
 /* ---- The routes ---- */
 
-private func query(of route: String) -> (path: String, values: [String: String]) {
-  let pieces = route.split(separator: "?", maxSplits: 1)
-  var values: [String: String] = [:]
-  if pieces.count > 1 {
-    for pair in pieces[1].split(separator: "&") {
-      let both = pair.split(separator: "=", maxSplits: 1)
-      if both.count == 2 { values[String(both[0])] = String(both[1]).removingPercentEncoding ?? String(both[1]) }
-    }
-  }
-  return (pieces.isEmpty ? "" : String(pieces[0]), values)
-}
-
 /* What the pasteboard holds, asked every moment while the app is in front
    (author 2026-12-01: a tap on the bar waited half a second now and then).
    Asked only once the pasteboard changed (its count costs nothing), and
@@ -512,21 +400,12 @@ private func answer(_ route: String, _ body: String) async -> (Int32, String) {
   if path == "/reminded" { return await reminded() }
   /* The devices' files in iCloud Drive (Sync.swift). */
   if let synced = await syncAnswer(path, values, body) { return synced }
+  /* The vocabulary out through the share sheet and in from the Files app
+     (Exchange.swift). */
+  if let exchanged = await exchangeAnswer(path, values, body) { return exchanged }
   /* A field focused next brings the keyboard up without a tap (Keyboard.swift). */
   if path == "/keyboard" {
     await MainActor.run { allowKeyboard() }
-    return (200, "ok")
-  }
-  /* Before a word is said: a button pressed to hear it is heard with the
-     phone on silent, as Apple's own dictionary is; what a review says by
-     itself keeps to the switch (author 2026-11-27). WebKit's voice speaks
-     in the app's own audio session. */
-  if path == "/audio" {
-    let pressed = values["for"] == "press"
-    await MainActor.run {
-      let session = AVAudioSession.sharedInstance()
-      try? session.setCategory(pressed ? .playback : .ambient, mode: .spokenAudio, options: [.mixWithOthers])
-    }
     return (200, "ok")
   }
   if path == "/put-away" {
@@ -544,6 +423,21 @@ private func answer(_ route: String, _ body: String) async -> (Int32, String) {
       }
       for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
         for window in scene.windows { window.overrideUserInterfaceStyle = style }
+      }
+    }
+    return (200, "ok")
+  }
+  /* The Home Screen's icon (`iconLook`): the app's own, or one of the
+     alternate icons the project carries (scripts/ios.mjs). Asked only
+     where it differs from the one shown, since iOS answers every change
+     with a note of its own. */
+  if path == "/icon" {
+    await MainActor.run {
+      let alternates = ["dark-warm": "AppIcon-DarkWarm", "light-warm": "AppIcon-LightWarm", "light-cool": "AppIcon-LightCool"]
+      let wanted: String? = alternates[values["look"] ?? ""]
+      let app = UIApplication.shared
+      if app.supportsAlternateIcons && app.alternateIconName != wanted {
+        app.setAlternateIconName(wanted) { _ in }
       }
     }
     return (200, "ok")
@@ -589,10 +483,6 @@ private func answer(_ route: String, _ body: String) async -> (Int32, String) {
       return (500, "recognition failed: \(error)")
     }
   }
-  if path == "/words" {
-    guard let code = values["lang"] else { return (400, "lang missing") }
-    return (200, wordLines(body, code))
-  }
   /* Whether a dictionary the reader loaded in the system's settings holds
      the word; then the system's own sheet for it. */
   if path == "/dictionary" {
@@ -611,42 +501,16 @@ private func answer(_ route: String, _ body: String) async -> (Int32, String) {
     }
     return shown ? (200, "shown") : (500, "no window")
   }
-  if path == "/detect" {
-    let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty else { return (400, "empty text") }
-    let lines = hypothesisLines(of: text)
-    return lines.isEmpty ? (500, "no hypothesis") : (200, lines)
-  }
-  /* Translating without a view to hang a session from came with iOS 26. */
-  guard #available(iOS 26.0, *) else { return (503, "not on this system") }
-  switch path {
-  case "/ping":
-    return (200, "ok \(PROTOCOL)")
-  case "/quit":
-    return (200, "bye")
-  case "/available":
-    guard let from = values["from"], let to = values["to"] else { return (400, "from/to missing") }
-    var out = ""
-    for target in to.split(separator: ",") {
-      out += "\(target) \(statusWord(await pairStatus(from, String(target))))\n"
-    }
-    return (200, out)
-  case "/translate":
-    guard let from = values["from"], let to = values["to"] else { return (400, "from/to missing") }
-    guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return (400, "empty text") }
-    do {
-      return (200, try await Sessions.shared.translate(from, to, body))
-    } catch {
-      return (500, "translation failed: \(error)")
-    }
-  case "/prepare":
+  /* The system's sheet for fetching a language, laid over the app's page. */
+  if path == "/prepare" {
+    guard #available(iOS 26.0, *) else { return (503, "not on this system") }
     guard let from = values["from"], let to = values["targets"] else { return (400, "from/targets missing") }
     let targets = to.split(separator: ",").map(String.init)
     guard !targets.isEmpty else { return (200, "nothing") }
     return await prepare(from: from, targets: targets) ? (200, "shown") : (500, "no window")
-  default:
-    return (404, "unknown: " + path)
   }
+  if let answered = await translationAnswer(path, values, body) { return answered }
+  return (404, "unknown: " + path)
 }
 
 @objc(TriglosaTranslation)

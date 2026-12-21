@@ -81,6 +81,12 @@ function segmented(run, offset) {
   }));
 }
 
+/* Invisible marks that stand inside a word without parting it: the soft
+   hyphen a model may write into a long word, the joiners some scripts need,
+   the word joiner. Between two letters they belong to the word; the
+   zero-width space is a space and parts it. */
+const JOINING = /^(?:\u00AD|\u200C|\u200D|\u2060|\uFEFF)$/;
+
 /* Splits text into alternating word and non-word runs covering it
    completely, so the pieces can be reassembled without loss. In a script
    without spaces two words may follow each other with nothing between. */
@@ -92,7 +98,14 @@ export function toTokens(text) {
   while (i < s.length) {
     const isWord = isWordChar(s.charAt(i));
     let j = i;
-    while (j < s.length && isWordChar(s.charAt(j)) === isWord) j++;
+    for (;;) {
+      while (j < s.length && isWordChar(s.charAt(j)) === isWord) j++;
+      if (!isWord) break;
+      let k = j;
+      while (k < s.length && JOINING.test(s.charAt(k))) k++;
+      if (k === j || !isWordChar(s.charAt(k))) break;
+      j = k;
+    }
     if (isWord && unspaced) out.push(...segmented(s.slice(i, j), i));
     else out.push({ text: s.slice(i, j), start: i, end: j, isWord });
     i = j;
@@ -259,12 +272,13 @@ export function stripQuotes(s, fields = []) {
 }
 
 /* Removes what a model wraps around its answer: reasoning blocks — one
-   never closed too, where the room ran out while it thought — and fenced
-   code markers. */
+   never closed too, where the room ran out while it thought, and one whose
+   opening mark a server kept to itself — and fenced code markers. */
 export function stripModelWrapping(t) {
   return String(t || "")
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
     .replace(/<think>[\s\S]*$/i, "")
+    .replace(/^[\s\S]*<\/think>/i, "")
     .replace(/^\s*```[a-zA-Z]*\s*/, "")
     .replace(/```\s*$/, "")
     .trim();

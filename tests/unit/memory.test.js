@@ -530,6 +530,10 @@ test("a card finds a word by the forms it lists, and a word only hidden is renam
   assert.strictEqual(entryWith(memory, "es", "sucia")?.word, "sucio, sucia");
   assert.strictEqual(entryWith(memory, "es", "sucias", ["sucia"])?.word, "sucio, sucia");
   assert.deepStrictEqual(headwordsOf("es", "profesor, -a"), ["profesor"], "an ending alone is no form");
+  /* A word that is an ending of its own — a suffix learned as one — is kept,
+     with all it brings: brought in from another app, it was dropped. */
+  assert.deepStrictEqual(headwordsOf("de", "-jährig"), ["-jährig"]);
+  assert.ok(normalizeMemory({ words: { a: { language: "es", word: "-mente", state: "learning" } } }).words["es:-mente"]);
   /* Nothing is stored beside what the card says. */
   memory = withCard(memory, { language: "es", word: "limpio", base: "limpio", card: { meanings: lines("sauber") }, now: 2 });
   assert.strictEqual(entryWith(memory, "es", "limpio").base, undefined);
@@ -703,4 +707,32 @@ test("a hidden word's one meaning goes into its base form, a kept card's never",
   /* A card the reader made keeps its meanings as they are. */
   const kept = withCard(emptyMemory(), { language: "es", word: "la fianza", card: { meanings: lines("Kautionen"), note: "Mietrecht." }, now: 1 });
   assert.strictEqual(withFirstMeaning(kept, { language: "es", word: "fianza", from: "Kautionen", to: "Kaution", now: 2 }), kept);
+});
+
+test("a word filed by the translation sheet, another process, is told to a phone's page once it is shown again", async () => {
+  const { JSDOM } = await import("jsdom");
+  const dom = new JSDOM("<!doctype html><div id=\"app\"></div>", { pretendToBeVisual: true });
+  let file = "";
+  const was = { document: globalThis.document, sheet: globalThis.TRIGLOSA_SHEET, add: globalThis.addEventListener, system: globalThis.TRIGLOSA_SYSTEM };
+  Object.assign(globalThis, {
+    document: dom.window.document,
+    addEventListener: dom.window.addEventListener.bind(dom.window),
+    TRIGLOSA_SYSTEM: "ios",
+    TRIGLOSA_SHEET: { invoke: async (command, args) => (command === "read_state" ? file : void (file = args.contents)) },
+  });
+  try {
+    const store = createMemoryStore();
+    let told = 0;
+    await store.onChanged(() => void told++);
+    await store.load();
+    dom.window.dispatchEvent(new dom.window.Event("sheet-back"));
+    await new Promise((done) => setTimeout(done, 5));
+    assert.strictEqual(told, 0, "nothing changed, nothing told");
+    file = JSON.stringify(withWord(emptyMemory(), { language: "es", word: "andar", now: 1 }));
+    dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+    await new Promise((done) => setTimeout(done, 5));
+    assert.strictEqual(told, 1);
+  } finally {
+    Object.assign(globalThis, { document: was.document, addEventListener: was.add, TRIGLOSA_SHEET: was.sheet, TRIGLOSA_SYSTEM: was.system });
+  }
 });

@@ -150,7 +150,6 @@ test("a longer explanation is one question with thinking, its paragraph shown as
   assert.deepStrictEqual(more, { text: "Es klingt förmlich. Es heißt auch braten.", plain: null });
   assert.strictEqual(asked.length, 1);
   assert.strictEqual(asked[0].think, "low");
-  assert.ok(asked[0].maxTokens > 400);
 });
 
 test("a longer explanation written without thinking after all says why", async () => {

@@ -1,9 +1,9 @@
 /* What the reading window says about the reading on screen (author
    2026-11-27): its sources — on a computer under the word "Original" for a
    pointer resting on it, with which of the reader's hidden words the text
-   holds; on a phone behind a question mark, with how the translation is
-   used and the buttons beside a word, which no pointer names there. A line
-   nobody did is left out. */
+   holds and a word left out of it; on a phone behind a question mark, with
+   how the translation is used and the buttons beside a word, which no
+   pointer names there. A line nobody did is left out. */
 
 import { element } from "./elements.js";
 import { helpPart, helpText, inlineIcon, lineList } from "./help-mark.js";
@@ -90,23 +90,28 @@ export function readingHelp(state, { text, settings, recognizedBy = null, readin
     if (hidden.length) {
       part(help.hiddenTitle, helpText(help.hidden(text.terms)), element("p", "help-words", hidden.join(", ")));
     }
+    /* A word left out of the reading (gap.js), while one is (author
+       2026-12-16): what it is, and the practice sentences' rule for a word
+       worked out from its sentence. */
+    if (settings.learn?.gaps && state?.gap) part(help.gapTitle, helpText(text.readingHelpGap), helpText(help.gapTip));
   }
   /* How the translation is used, on a phone alone: at a computer the
      window explains itself (author 2026-11-27). */
   if (!onPhone()) return parts;
-  /* Which languages it translates into, and that they can be changed for a
-     while, first (author 2026-11-28). */
+  /* How a translation begins, first (author 2026-12-13); then which
+     languages it translates into, and that they can be changed for a while
+     (author 2026-11-28). */
   /* "Look up" as the pill at the foot shows it, a little smaller in the
      line; the settings a link to their languages. */
   const pick = element("span", "inline-pill", text.lookUpMarked);
   const lines = [
+    text.readingHelpHold(inlineIcon("add", true)),
     text.readingHelpLanguages(settingsLink(text, "languages"), inlineIcon("addPanel")),
     text.readingHelpPick(pick),
     /* No pointer names a word's buttons on a phone: the two worth knowing,
        the card and the way to the vocabulary, with their symbols (author
        2026-12-09); the rest stand in words behind the dots. */
     text.readingHelpKeep(inlineIcon("card"), inlineIcon("vocabulary")),
-    text.readingHelpHold(inlineIcon("add", true)),
   ];
   part(text.readingHelpUse, lineList(lines));
   return parts;

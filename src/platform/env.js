@@ -24,10 +24,20 @@ export function appFetch() {
 
 export const insideApp = () => !!globalThis.__TAURI_INTERNALS__;
 
+/* The iPhone's translation sheet (src-tauri/ios/Sheet): this page in the
+   sheet another app's Translate opens, with no Tauri behind it. The sheet
+   answers the commands the reading needs itself, in the shell's shapes
+   (src-tauri/src/sheet.rs); everything else is as in a browser. */
+export const inSheet = () => !!globalThis.TRIGLOSA_SHEET;
+
+/* A shell to ask: the app's, or the sheet's. */
+export const hasShell = () => insideApp() || inSheet();
+
 /* One of the shell's commands, asked from the page. The module that reaches
    the shell is loaded on the first one: outside the app there is none to
    load. */
 export async function shell(command, args) {
+  if (inSheet()) return globalThis.TRIGLOSA_SHEET.invoke(command, args ?? {});
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke(command, args);
 }
@@ -45,12 +55,9 @@ let modelCached = null;
 
 export async function modelFetch() {
   if (modelCached) return modelCached;
-  if (!insideApp()) return (modelCached = globalThis.fetch);
-  const [{ invoke }, { shellFetch }] = await Promise.all([
-    import("@tauri-apps/api/core"),
-    import("./model-fetch.js"),
-  ]);
-  return (modelCached = shellFetch(invoke));
+  if (!hasShell()) return (modelCached = globalThis.fetch);
+  const { shellFetch } = await import("./model-fetch.js");
+  return (modelCached = shellFetch(shell));
 }
 
 /* The fetch Apple's translation is asked through: a computer's helper
@@ -60,12 +67,9 @@ let translationCached = null;
 
 export async function translationFetch() {
   if (translationCached) return translationCached;
-  if (!(insideApp() && onPhone())) return (translationCached = await appFetch());
-  const [{ invoke }, { inProcessFetch }] = await Promise.all([
-    import("@tauri-apps/api/core"),
-    import("./translation.js"),
-  ]);
-  return (translationCached = inProcessFetch(invoke));
+  if (!(hasShell() && onPhone())) return (translationCached = await appFetch());
+  const { inProcessFetch } = await import("./translation.js");
+  return (translationCached = inProcessFetch(shell));
 }
 
 /* The word aligner, where there is a shell to hold it. */
@@ -73,12 +77,9 @@ let alignerCached = null;
 
 export async function wordAligner() {
   if (alignerCached) return alignerCached;
-  if (!insideApp()) return null;
-  const [{ invoke }, { createAligner }] = await Promise.all([
-    import("@tauri-apps/api/core"),
-    import("./aligner.js"),
-  ]);
-  return (alignerCached = createAligner(invoke));
+  if (!hasShell()) return null;
+  const { createAligner } = await import("./aligner.js");
+  return (alignerCached = createAligner(shell));
 }
 
 /* The language identifier, where there is a shell to hold it. */
@@ -86,12 +87,9 @@ let identifierCached = null;
 
 export async function languageIdentifier() {
   if (identifierCached) return identifierCached;
-  if (!insideApp()) return null;
-  const [{ invoke }, { createIdentifier }] = await Promise.all([
-    import("@tauri-apps/api/core"),
-    import("./identifier.js"),
-  ]);
-  return (identifierCached = createIdentifier(invoke));
+  if (!hasShell()) return null;
+  const { createIdentifier } = await import("./identifier.js");
+  return (identifierCached = createIdentifier(shell));
 }
 
 /* The system's spelling checker, where there is a shell to ask. */
@@ -99,12 +97,9 @@ let spellerCached = null;
 
 export async function spellingChecker() {
   if (spellerCached) return spellerCached;
-  if (!insideApp()) return null;
-  const [{ invoke }, { createSpeller }] = await Promise.all([
-    import("@tauri-apps/api/core"),
-    import("./spelling.js"),
-  ]);
-  return (spellerCached = createSpeller(invoke));
+  if (!hasShell()) return null;
+  const { createSpeller } = await import("./spelling.js");
+  return (spellerCached = createSpeller(shell));
 }
 
 /* Apple's dictionary, where there is a shell to ask (dictionary.js); none
@@ -256,7 +251,7 @@ export async function pasteHeld() {
 /* On a phone, before a word is said: pressed for, it is heard with the
    phone on silent; said by itself, it keeps to the switch. */
 export async function soundFor(pressed) {
-  if (!(insideApp() && onPhone())) return;
+  if (!(hasShell() && onPhone())) return;
   await shell("apple_translation", { route: `/audio?for=${pressed ? "press" : "auto"}`, body: "" }).catch(() => null);
 }
 
@@ -270,7 +265,7 @@ export async function allowKeyboard() {
 /* On a phone, a finger held on a button until it does its other thing is
    felt, as the system's own held things are. */
 export function feelHeld() {
-  if (!(insideApp() && onPhone())) return;
+  if (!(hasShell() && onPhone())) return;
   shell("apple_translation", { route: "/held", body: "" }).catch(() => {});
 }
 
@@ -323,9 +318,36 @@ export function textHandedOver(address) {
   return from === null ? { what: url.hostname, blank: true } : null;
 }
 
+/* A place in the app an address asks for, from the translation sheet:
+   `triglosa://word?id=…` a word in the vocabulary, `triglosa://settings?page=…`
+   a page of the settings. Null for any other address. */
+export function placeHandedOver(address) {
+  let url;
+  try {
+    url = new URL(String(address || ""));
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "triglosa:") return null;
+  const id = url.searchParams.get("id") || "";
+  if (url.hostname === "word" && id) return { word: id };
+  if (url.hostname === "settings") return { settings: url.searchParams.get("page") || "" };
+  return null;
+}
+
+/* The address of a word in the vocabulary, or of a settings page. */
+export const wordAddress = (id) => `triglosa://word?id=${encodeURIComponent(id)}`;
+export const settingsAddress = (page) => `triglosa://settings?page=${encodeURIComponent(page)}`;
+
 /* Told the address the app was opened with, on a phone: once for the one
    it was started by, and for every one after. Each is handed out once. */
 export async function onOpenedWith(handler) {
+  /* The sheet is opened for one text, the one selected in the other app. */
+  if (inSheet()) {
+    const address = globalThis.TRIGLOSA_SHEET.address;
+    if (address) handler(address);
+    return () => {};
+  }
   if (!(insideApp() && onPhone())) return () => {};
   const { listen } = await import("@tauri-apps/api/event");
   const take = async () => {
@@ -353,6 +375,8 @@ export async function appVersion() {
 }
 
 export async function openUrl(url) {
+  /* The translation sheet opens addresses as the system's extensions do. */
+  if (inSheet()) return shell("sheet_open", { address: String(url) });
   if (!insideApp()) return window.open(url, "_blank");
   if (String(url).startsWith(PHONE_SEARCH)) {
     return shell("search_in_safari", { url });

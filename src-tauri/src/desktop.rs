@@ -67,6 +67,9 @@ struct PendingCard {
     /* Each open window's kind of card (`card_kind`), for the height it
     settles on. */
     kinds: Mutex<std::collections::HashMap<String, String>>,
+    /* The window each card was opened from, the reading window or the
+    home, where the reader was in it. */
+    openers: Mutex<std::collections::HashMap<String, String>>,
 }
 
 /* What decides a card window's height before its page has drawn: a blank
@@ -269,10 +272,38 @@ fn show_ordinary(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
         fit_on_screen(&target);
         let _ = target.show();
         overlay::bring_to_front(&target);
+        follow_to_its_space(&target);
     };
     if !refresh_policy_then(app, None, Some(Box::new(show.clone()))) {
         let _ = window.run_on_main_thread(show);
     }
+}
+
+/* A home or settings window that came up on the desktop while the reader
+was in another program's full screen: the reader is taken there with the
+app's menu bar, as macOS does for every program whose window is on another
+Space. The app active already, showing the window switched nothing; opened
+through the system (the menu bar symbol), the switch came by itself but
+the full screen program's menu bar stayed drawn, though the system named
+this app its owner. Let go and taken back, the app is activated anew and
+both come right. A moment after it is shown, so as not to step into a
+switch under way; taken back at once, the system did not hear it. Must be
+called on the main thread. */
+fn follow_to_its_space(window: &tauri::WebviewWindow) {
+    if !overlay::shown_elsewhere(window) {
+        return;
+    }
+    let target = window.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let _ = target.run_on_main_thread(overlay::let_go);
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let shown = target.clone();
+        let _ = target.run_on_main_thread(move || {
+            overlay::take_back();
+            overlay::bring_to_front(&shown);
+        });
+    });
 }
 
 /* `after` runs on the main thread once the app has turned ordinary and
@@ -386,6 +417,23 @@ fn apply_presence(app: tauri::AppHandle, pinned: bool, icon: String) {
 /* Safe to call at any time: an old handle is dropped first, and a helper that
 is genuinely still running keeps the port, which makes the new process exit
 by itself. */
+/* Everything the app does on its way out, once. The app's own Quit and
+Restart ask first (ExitRequested); a quit the system asks for — the Dock's
+Quit, logging out, shutting down, an Apple event — does not, and arrives
+as Exit alone. Without this the helper stayed behind, answering the next
+start for up to five minutes, and the window's place was lost. */
+fn leave(app: &tauri::AppHandle) {
+    if QUITTING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    journal::note("quit");
+    /* Quitting is the one way out that does not go through put_away. */
+    if let Some(window) = app.get_webview_window(&reading_label()) {
+        remember_place(&window);
+    }
+    stop_helper(app);
+}
+
 #[tauri::command]
 fn start_translation_helper(app: tauri::AppHandle) {
     stop_helper(&app);
@@ -946,8 +994,8 @@ fn taken_shortcuts() -> Vec<String> {
 }
 
 #[tauri::command]
-fn accessibility_granted() -> bool {
-    capture::trusted()
+fn accessibility_access() -> capture::Access {
+    capture::access()
 }
 
 /* The system's own consent dialog, asked for only after the window has
@@ -1469,6 +1517,7 @@ fn settings_window(app: &tauri::AppHandle, page: Option<&str>) -> Result<(), Str
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        follow_to_its_space(&window);
         if let Some(page) = page {
             let _ = app.emit_to("settings", "settings-page", page.to_string());
         }
@@ -1625,6 +1674,7 @@ fn learn_window(app: &tauri::AppHandle, word: Option<String>) -> Result<(), Stri
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        follow_to_its_space(&window);
         if asked {
             let _ = app.emit_to(HOME, "learn-word", ());
         }
@@ -1703,11 +1753,25 @@ fn card_window(
     the model filling it, a field typed into — stays inside the screen, its
     buttons above the taskbar or the Dock. */
     let (handle, own, grown) = (app.clone(), label.to_string(), window.clone());
+    /* Whether the reader is in the card, followed from its focus events and
+    taken as the close is asked for, before the card loses the focus by
+    going. */
+    let (focused, held) = (AtomicBool::new(false), AtomicBool::new(false));
     window.on_window_event(move |event| match event {
+        WindowEvent::Focused(on) => focused.store(*on, Ordering::SeqCst),
+        WindowEvent::CloseRequested { .. } => {
+            held.store(focused.load(Ordering::SeqCst), Ordering::SeqCst);
+        }
         WindowEvent::Destroyed => {
-            if let Some(state) = handle.try_state::<PendingCard>() {
+            let opener = handle.try_state::<PendingCard>().and_then(|state| {
                 state.cards.lock().unwrap().remove(&own);
                 state.kinds.lock().unwrap().remove(&own);
+                state.openers.lock().unwrap().remove(&own)
+            });
+            if held.load(Ordering::SeqCst) {
+                if let Some(opener) = opener {
+                    back_to_opener(&handle, &opener, &own);
+                }
             }
         }
         WindowEvent::Resized(_) if grown.is_visible().unwrap_or(false) => fit_on_screen(&grown),
@@ -1730,6 +1794,28 @@ fn card_window(
 }
 
 const CARD_SHOW_WAIT_MS: u64 = 1500;
+
+/* A card closed while the reader was in it hands the focus back to the
+window it was opened from, where that still stands. The system would give
+it to the app's next ordinary window: the home, brought up over the reading
+window a card was made from (a persona, 2026-12-20). Queued behind the
+close, so it comes after the system's own choice. Another card still open
+keeps it; the closed one may still be listed as it goes. */
+fn back_to_opener(app: &tauri::AppHandle, opener: &str, closed: &str) {
+    let Some(window) = app.get_webview_window(opener) else {
+        return;
+    };
+    let (target, closed) = (window.clone(), closed.to_string());
+    let _ = window.run_on_main_thread(move || {
+        let handle = target.app_handle();
+        let other_card = handle.webview_windows().into_iter().any(|(label, window)| {
+            is_card_label(&label) && label != closed && window.is_visible().unwrap_or(false)
+        });
+        if !other_card && target.is_visible().unwrap_or(false) {
+            overlay::bring_to_front(&target);
+        }
+    });
+}
 
 /* A card window brought forward, once: after its page has fitted it, or
 after the wait. */
@@ -1784,6 +1870,7 @@ for the very thread it is holding. */
 #[tauri::command]
 async fn open_card_window(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     title: String,
     card: String,
 ) -> Result<(), String> {
@@ -1800,6 +1887,16 @@ async fn open_card_window(
             .insert(label.clone(), kind.to_string());
     }
     state.cards.lock().unwrap().insert(label.clone(), card);
+    /* Only a window the reader was in: a card from the shortcut, asked for
+    by a reading window left standing behind another program, gives the
+    focus back to that program, as the system does. */
+    if window.is_focused().unwrap_or(false) {
+        state
+            .openers
+            .lock()
+            .unwrap()
+            .insert(label.clone(), window.label().to_string());
+    }
     card_window(&app, &label, title, kind)
 }
 
@@ -2144,6 +2241,153 @@ fn deliver(app: &tauri::AppHandle, found: Result<capture::Selection, String>) {
     }
 }
 
+/* A text another program handed over in an address of the app's own,
+`triglosa://read?text=…`, read as a selection the shortcut read: the same
+window, the same reading. Any web page can open such an address, so it
+brings a text and nothing else — no program to write back into (`source`
+0), nothing saved, nothing sent but what the reading asks the model, as
+the shortcut's does. The page reads at most 5,000 characters of it
+(`HANDED_MOST` in sentence.js), cut where a sentence ends and said; one
+more comes along so it can tell. An empty text is not heard. `source=…`
+names the caller for the journal only; `context=…` is the text around it,
+kept where the text stands in it, at most as long as a reading. */
+const HANDED_MAX: usize = 5001;
+const CONTEXT_MAX: usize = 20000;
+
+/* The text until the reading window's page takes it: an app started by the
+address has no page yet to hear of it. */
+static HANDED: Mutex<Option<capture::Selection>> = Mutex::new(None);
+
+/* An address came while the app was starting: then it shows the reading,
+not the home. */
+static ADDRESSED: AtomicBool = AtomicBool::new(false);
+
+/* The selection an address brings and the caller it names, or why it brings
+none. */
+fn selection_from_address(address: &str) -> Result<(capture::Selection, String), &'static str> {
+    let url = tauri::Url::parse(address).map_err(|_| "not an address")?;
+    if url.scheme() != "triglosa" || url.host_str() != Some("read") {
+        return Err("not one to read");
+    }
+    let asked = |name: &str| {
+        url.query_pairs()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.into_owned())
+            .unwrap_or_default()
+    };
+    let cut = |text: &str, most| text.chars().take(most).collect::<String>();
+    let text = cut(asked("text").trim(), HANDED_MAX);
+    if text.is_empty() {
+        return Err("no text");
+    }
+    let around = cut(&asked("context"), CONTEXT_MAX);
+    let context = around.find(&text).map(|byte| capture::Around {
+        at: around[..byte].encode_utf16().count(),
+        text: around.clone(),
+        cut: false,
+    });
+    let caller = asked("source")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .take(24)
+        .collect();
+    let selection = capture::Selection {
+        text,
+        source: 0,
+        route: "address".into(),
+        context,
+    };
+    Ok((selection, caller))
+}
+
+/* The address heard: the text held for the page, which is told, and the
+window shown after a moment all the same, as `deliver` does. */
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+fn take_address(app: &tauri::AppHandle, address: &str) {
+    if too_soon(&LAST_ADDRESS, std::time::Instant::now()) {
+        journal::note("an address not taken: too soon after the last");
+        return;
+    }
+    let (selection, caller) = match selection_from_address(address) {
+        Ok(taken) => taken,
+        Err(reason) => {
+            journal::note(&format!("an address not taken: {reason}"));
+            return;
+        }
+    };
+    let with_context = if selection.context.is_some() {
+        ", with its context"
+    } else {
+        ""
+    };
+    let from = if caller.is_empty() {
+        String::new()
+    } else {
+        format!(", from {caller}")
+    };
+    journal::note(&format!(
+        "a text handed over in an address: {} characters{with_context}{from}",
+        selection.text.chars().count(),
+    ));
+    ADDRESSED.store(true, Ordering::SeqCst);
+    *HANDED.lock().unwrap() = Some(selection);
+    let _ = app.emit("handed", ());
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        if reading_window_hidden(&app) {
+            show_window(&app);
+        }
+    });
+}
+
+/* A page the browser lets open the address without asking could open it
+over and over: the window pushed forward and each text read by the model,
+on the reader's account. An address that comes within ADDRESS_GAP of the
+last one — taken or not — is not heard, so one that keeps coming is
+heard once. */
+const ADDRESS_GAP: std::time::Duration = std::time::Duration::from_secs(2);
+static LAST_ADDRESS: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+fn too_soon(last: &Mutex<Option<std::time::Instant>>, now: std::time::Instant) -> bool {
+    let mut last = last.lock().unwrap();
+    let soon = last.is_some_and(|then| now.duration_since(then) < ADDRESS_GAP);
+    *last = Some(now);
+    soon
+}
+
+/* On Windows the address comes as an argument: the installer's entry, and
+the Store package's, start the program with it (see `windows/hooks.nsh`
+and `store-package.ps1`). */
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn address_among<S: AsRef<str>>(args: &[S]) -> Option<&str> {
+    args.iter()
+        .map(AsRef::as_ref)
+        .find(|arg| arg.starts_with("triglosa:"))
+}
+
+#[tauri::command]
+fn take_handed() -> Option<capture::Selection> {
+    HANDED.lock().unwrap().take()
+}
+
+/* Started by hand, the home — unless an address started the app, which asks
+for its reading alone. The address comes a moment after the start. */
+fn open_home_at_start(app: &tauri::AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        if ADDRESSED.load(Ordering::SeqCst) {
+            journal::note("started by an address");
+            ORDINARY_COMING.store(false, Ordering::SeqCst);
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || refresh_policy(&handle, None));
+        } else {
+            open_home_later(&app, None);
+        }
+    });
+}
+
 /* A stretch of the text a selection came with — the sentence stepped to —
 lit up where it stands. */
 #[tauri::command]
@@ -2444,6 +2688,14 @@ fn apply_tray(app: tauri::AppHandle, words: TrayWords, shortcuts: Shortcuts) -> 
     if update::in_store_package() {
         menu.remove(&updates).map_err(|error| error.to_string())?;
     }
+    /* No language to learn, no heading over nothing: a reader who makes
+    cards for Anki alone saw "Learning" stand empty (a test persona,
+    2026-12-20). */
+    if reviews.is_empty() {
+        menu.remove(&learning).map_err(|error| error.to_string())?;
+        menu.remove(&learning_heading)
+            .map_err(|error| error.to_string())?;
+    }
     /* The languages' lines under their heading, before the line that ends
     the part. */
     let after = menu
@@ -2506,7 +2758,9 @@ fn mark_due(app: &tauri::AppHandle) {
     };
     #[cfg(target_os = "macos")]
     {
-        let title = showing.then(|| count.to_string());
+        /* A thin space in front: the number stood too close to the symbol,
+        and tray-icon leaves no other way to part them. */
+        let title = showing.then(|| format!("\u{2009}{count}"));
         let _ = tray.set_title(title.as_deref());
         let dock_only = !visible_tray(app);
         /* The Dock's badge is the app's, whichever window is asked. */
@@ -2652,8 +2906,11 @@ pub fn run() {
     #[cfg(target_os = "windows")]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
         /* A second copy started the way the system starts one at login asks
-        for no window, as a restart does not either. */
-        if !args.iter().any(|arg| arg == login::QUIET) {
+        for no window, as a restart does not either; one started by an
+        address hands its text over. */
+        if let Some(address) = address_among(&args) {
+            take_address(app, address);
+        } else if !args.iter().any(|arg| arg == login::QUIET) {
             open_home_later(app, None);
         }
     }));
@@ -2718,7 +2975,7 @@ pub fn run() {
             preferred_search_report,
             system_languages_report,
             insert_text,
-            accessibility_granted,
+            accessibility_access,
             request_accessibility,
             open_accessibility_settings,
             show_main_window,
@@ -2728,6 +2985,7 @@ pub fn run() {
             unveil_main_window,
             hide_main_window,
             set_shortcut,
+            take_handed,
             light_up,
             set_direct_selection,
             open_settings_window,
@@ -2808,11 +3066,16 @@ pub fn run() {
             if let Some(window) = app.get_webview_window(&reading_label()) {
                 prepare_reading_window(&window);
             }
+            /* Started by an address, on Windows: it is an argument. */
+            #[cfg(target_os = "windows")]
+            if let Some(address) = address_among(&std::env::args().collect::<Vec<_>>()) {
+                take_address(app.handle(), address);
+            }
             /* Opened by hand, the home; started at login, nothing. */
             if at_login {
                 journal::note("started at login");
             } else {
-                open_home_later(app.handle(), None);
+                open_home_at_start(app.handle());
             }
             Ok(())
         })
@@ -2825,19 +3088,18 @@ pub fn run() {
                 Some(which) => build_ordinary(app, which),
                 None => open_home_later(app, None),
             },
-            RunEvent::ExitRequested { .. } => {
-                journal::note("quit");
-                QUITTING.store(true, Ordering::SeqCst);
-                /* Quitting from the menu bar is the one way out that does not
-                go through put_away. */
-                if let Some(window) = app.get_webview_window(&reading_label()) {
-                    remember_place(&window);
+            /* An address of the app's own another program opened. */
+            #[cfg(target_os = "macos")]
+            RunEvent::Opened { urls } => {
+                for url in urls {
+                    take_address(app, url.as_str());
                 }
-                stop_helper(app);
             }
+            RunEvent::ExitRequested { .. } => leave(app),
             /* After the single instance has let go (Windows), so that the
             new copy does not hand over to this one. */
             RunEvent::Exit => {
+                leave(app);
                 if RESTART_QUIETLY.load(Ordering::SeqCst) {
                     if let Ok(exe) = std::env::current_exe() {
                         let _ = std::process::Command::new(exe).arg(login::QUIET).spawn();
@@ -2850,6 +3112,68 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    use super::{selection_from_address, HANDED_MAX};
+
+    #[test]
+    fn an_address_brings_its_text_as_a_selection_with_nowhere_to_write_back() {
+        let (selection, caller) = selection_from_address(
+            "triglosa://read?text=%20Hola%20mundo%20&source=netflix%3Cb%3E&context=Dijo%3A%20%C2%A1Hola%20mundo!",
+        )
+        .unwrap();
+        assert_eq!(selection.text, "Hola mundo");
+        assert_eq!(selection.source, 0);
+        assert_eq!(selection.route, "address");
+        assert_eq!(caller, "netflixb");
+        let around = selection.context.unwrap();
+        assert_eq!(around.text, "Dijo: ¡Hola mundo!");
+        assert_eq!(around.at, 7, "counted in UTF-16 units");
+        assert!(!around.cut);
+    }
+
+    #[test]
+    fn an_address_that_keeps_coming_is_heard_once() {
+        use std::time::{Duration, Instant};
+        let last = std::sync::Mutex::new(None);
+        let start = Instant::now();
+        assert!(!super::too_soon(&last, start));
+        assert!(super::too_soon(&last, start + Duration::from_millis(1500)));
+        assert!(
+            super::too_soon(&last, start + Duration::from_millis(3000)),
+            "counted from the last one, not heard either"
+        );
+        assert!(!super::too_soon(&last, start + Duration::from_millis(5500)));
+    }
+
+    #[test]
+    fn an_address_is_found_among_a_programs_arguments() {
+        let args = ["C:\\Triglosa\\Triglosa.exe", "triglosa://read?text=Hola"];
+        assert_eq!(
+            super::address_among(&args),
+            Some("triglosa://read?text=Hola")
+        );
+        assert_eq!(super::address_among(&["Triglosa.exe", "--quiet"]), None);
+    }
+
+    #[test]
+    fn an_address_without_a_text_or_of_another_kind_brings_nothing() {
+        assert!(selection_from_address("triglosa://read?text=%20%0A").is_err());
+        assert!(selection_from_address("triglosa://read").is_err());
+        assert!(selection_from_address("triglosa://card?text=Hola").is_err());
+        assert!(selection_from_address("https://read?text=Hola").is_err());
+        assert!(selection_from_address("not an address").is_err());
+    }
+
+    #[test]
+    fn a_long_text_is_cut_and_a_context_without_it_is_left_out() {
+        let long = "a".repeat(HANDED_MAX + 10);
+        let (selection, _) =
+            selection_from_address(&format!("triglosa://read?text={long}&context=xyz")).unwrap();
+        assert_eq!(selection.text.chars().count(), HANDED_MAX);
+        assert!(selection.context.is_none());
+        let (plus, _) = selection_from_address("triglosa://read?text=a+b").unwrap();
+        assert_eq!(plus.text, "a b", "a plus is a space, as forms write it");
+    }
+
     #[test]
     fn a_blank_card_or_one_with_only_its_word_has_a_kind_its_height_is_kept_by() {
         assert_eq!(

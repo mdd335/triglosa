@@ -42,6 +42,8 @@ export default {
     ],
     /* The forms among them that carry no person, the infinitive first. */
     nonFinite: ["infinitivo", "gerúndio", "particípio"],
+    /* The level each tense is first taught at, after the Referencial Camões PLE up to B1; what it leaves to later levels B2. */
+    tenseLevels: { "presente": "A1", "pretérito perfeito": "A2", "pretérito imperfeito": "A2", "pretérito mais-que-perfeito": "B1", "futuro do presente": "B1", "futuro do pretérito": "B1", "conjuntivo presente": "B1", "conjuntivo imperfeito": "B2", "conjuntivo futuro": "B2", "pretérito perfeito composto": "B1", "futuro do presente composto": "B2", "futuro do pretérito composto": "B2", "conjuntivo pretérito perfeito": "B2", "conjuntivo mais-que-perfeito": "B2", "imperativo": "A1", "infinitivo": "A1", "gerúndio": "A2", "particípio": "A2" },
     genders: ["masculine", "feminine"],
   },
   /* Where a conjugation table for this language lives. A verb row offers it

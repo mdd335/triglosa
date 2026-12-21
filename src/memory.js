@@ -102,7 +102,8 @@ const sentenceStartsLowered = (text) =>
    particle a dictionary puts before a verb ("to"); each form it lists — a
    person in both ("der Lehrer / die Lehrerin", "el/la colega"), forms the
    reader listed apart by a comma or a semicolon ("sucio, sucia") — under
-   each. An ending written alone ("profesor, -a") is no form. */
+   each. An ending written after a word ("profesor, -a") is no form; one
+   written first is the word itself, a suffix learned as one ("-jährig"). */
 export function headwordsOf(language, word) {
   const heads = [];
   for (const { bare } of writtenForms(language, word)) {
@@ -123,7 +124,7 @@ function writtenForms(language, word) {
   const articles = language ? wordSet(language, "articles") : new Set();
   const isArticle = (one) => articles.has(stripDiacritics(one).toLowerCase());
   return String(word || "").split(/\s*[,;]\s+|\s+\/\s+/).map((part) => part.trim())
-    .filter((part) => part && !/^[-–]/.test(part))
+    .filter((part, index) => part && (index === 0 || !/^[-–]/.test(part)))
     .map((part) => {
       const shared = part.replace(/^(\S+)\/(\S+)\s+(?=\S)/, (all, one, other) => (isArticle(one) && isArticle(other) ? "" : all));
       const bare = withoutArticle(language, shared);
@@ -203,12 +204,22 @@ export function normalizeMemory(stored) {
     };
     if (Number(entry.edited)) clean.edited = Number(entry.edited);
     else delete clean.edited;
-    const undone = (Array.isArray(entry.undone) ? entry.undone : [])
+    const marks = (list) => (Array.isArray(list) ? list : [])
       .filter((one) => Array.isArray(one) && typeof one[0] === "string" && Number.isFinite(one[1]));
+    const undone = marks(entry.undone);
     if (undone.length) clean.undone = undone;
     else delete clean.undone;
+    const read = marks(entry.read);
+    if (read.length) clean.read = read;
+    else delete clean.read;
     if (entry.removed) clean.removed = true;
     else delete clean.removed;
+    if (entry.imported === true) clean.imported = true;
+    else delete clean.imported;
+    /* The word pack an imported word came in: a name, nothing else. */
+    const pack = clean.imported ? packName(entry.pack) : "";
+    if (pack) clean.pack = pack;
+    else delete clean.pack;
     if (!entry.removed || !Number(entry.removedAt)) delete clean.removedAt;
     if (typeof entry.meaningLanguage !== "string" || !entry.meaningLanguage) delete clean.meaningLanguage;
     delete clean.base;
@@ -234,7 +245,7 @@ export const entriesIn = (memory, language) =>
    says when that last changed — `changed` says when anything did. Two
    copies of the list take the word from the copy edited last and the
    answers from both (merge). */
-const ANSWER_PARTS = new Set(["cards", "undone"]);
+const ANSWER_PARTS = new Set(["cards", "undone", "read"]);
 export const editedOf = (entry) => entry?.edited || entry?.changed || 0;
 
 /* Puts a word on the list, or changes the one that is there: its state,
@@ -493,6 +504,10 @@ export function everyWordACard(memory, reader, now = Date.now()) {
    it was kept is in the reader's present one (`reader`). */
 export const meaningLanguageOf = (entry, reader = "") => entry?.meaningLanguage || reader;
 
+/* A card's meanings as lines, the reader's own first: what the vocabulary's
+   list shows of a word, and a reading's menu for answering it. */
+export const sensesOf = (entry, reader) => meaningList(ownMeaningsFirst(entry, reader).meanings).map((line) => line.text);
+
 /* A card as it is shown and asked: where its meanings are in another
    language than the reader's own and its third language is the reader's
    own — a card kept from before the first language changed, given the new
@@ -510,6 +525,60 @@ export function ownMeaningsFirst(entry, reader = "") {
     meaningLanguage: reader,
     third: had.length && written ? { language: written, meanings: had } : undefined,
   };
+}
+
+/* The other words of the entry's language that share a meaning with it, as
+   the reviews show their meanings — asked for the word, the reader cannot
+   tell which of them is meant.
+   Meanings are the same written alike but for spacing and closing
+   punctuation, and for case where their language does not write its nouns
+   with a capital ("Essen" and "essen" are two words, as in the
+   vocabulary); only in one language. The newest first. */
+export function sharingAMeaning(memory, entry, reader = "") {
+  const own = ownMeaningsFirst(entry, reader);
+  const language = meaningLanguageOf(own, reader);
+  const plain = (line) => folded(line.text.replace(/[\s;,.!?…]+$/u, ""), language);
+  const senses = new Set(meaningList(own.meanings).map(plain).filter(Boolean));
+  if (!senses.size) return [];
+  return entriesIn(memory, entry.language)
+    .filter((other) => {
+      const card = ownMeaningsFirst(other, reader);
+      return other.word !== entry.word && meaningLanguageOf(card, reader) === language
+        && meaningList(card.meanings).some((line) => senses.has(plain(line)));
+    })
+    .map((other) => other.word);
+}
+
+/* Whether two words are written all but alike (author 2026-12-14): one
+   letter changed, put in or left out, inside the word — not its first
+   (Baum, Raum: heard apart at once) and not in its last two, where a
+   language's endings make kin of every word (hijo, hija). The shorter at
+   least four letters. Measured on invented vocabularies of 500 to 1000
+   words in seven languages: about one word in twenty-five gets a line, a
+   German one in eleven (llegar/llevar, Gesicht/Gewicht, рука/река). */
+export function writtenAlike(one, other) {
+  let [a, b] = one.length <= other.length ? [one, other] : [other, one];
+  if (a.length < 4 || b.length - a.length > 1) return false;
+  let start = 0;
+  while (start < a.length && a[start] === b[start]) start++;
+  if (start === a.length || start === 0 || /\s/u.test(b[start - 1])) return false;
+  let endA = a.length - 1;
+  let endB = b.length - 1;
+  while (endA >= start && a[endA] === b[endB]) {
+    endA--;
+    endB--;
+  }
+  return endA <= start && endB <= start && start < b.length - 2;
+}
+
+/* The other words of the vocabulary written all but alike to `entry`'s,
+   leaving out those the reader set aside for it (`notConfused`). */
+export function confusableWith(memory, entry) {
+  const bare = (one) => [...withoutArticle(one.language, one.word).normalize("NFC").toLowerCase()];
+  const own = bare(entry);
+  const aside = new Set(entry.notConfused || []);
+  return entriesIn(memory, entry.language)
+    .filter((other) => other.word !== entry.word && !aside.has(other.word) && writtenAlike(own, bare(other)));
 }
 
 /* Every card that does not yet say which language its meanings are in
@@ -545,6 +614,31 @@ export function meaningLanguagesIn(memory, reader = "") {
 export const cardLanguagesIn = (memory, own = "") =>
   [...new Set(Object.values(memory?.words || {}).filter((entry) => !entry.removed && hasCard(entry)).map((entry) => entry.language))]
     .filter((code) => code && code !== own).sort();
+
+/* A word pack's name as kept: one line, trimmed, of a length a list can
+   show, cut between characters as a reader sees them (a flag is one);
+   "" for none. */
+const LETTERS = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+export const packName = (name) => {
+  if (typeof name !== "string") return "";
+  const one = name.replace(/\s+/g, " ").trim();
+  return [...LETTERS.segment(one)].slice(0, 80).map((part) => part.segment).join("").trim();
+};
+
+/* The word packs of a language, the one last brought in first. */
+export function packsIn(memory, language) {
+  const latest = new Map();
+  for (const entry of Object.values(memory?.words || {})) {
+    if (entry.removed || entry.language !== language || !entry.pack) continue;
+    latest.set(entry.pack, Math.max(latest.get(entry.pack) || 0, entry.added || 0));
+  }
+  return [...latest].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name]) => name);
+}
+
+/* Every language holding a word that came by an import (`imported`,
+   exchange.js), for the settings' switch that puts the others first. */
+export const importedLanguagesIn = (memory) =>
+  [...new Set(Object.values(memory?.words || {}).filter((entry) => !entry.removed && entry.imported).map((entry) => entry.language))].sort();
 
 /* A word's card in its parts, as the form takes it (ui/card-form.js). */
 export const storedParts = (entry) => cardOf({ ...entry, term: entry.word });
@@ -662,6 +756,13 @@ export function entryWith(memory, language, term, bases = [], { noun = null } = 
   return null;
 }
 
+/* Whether one of these words, as met, is the entry's own word — not only
+   a form it was met in or another word found under it. */
+export const isOwnWord = (entry, words) => {
+  const own = headwordsOf(entry.language, entry.word);
+  return [words].flat().filter(Boolean).some((one) => lookupForms(entry.language, one).some((form) => own.includes(form)));
+};
+
 /* Every form of a language's words in one state, each pointing at its
    entry: what a text's terms are looked up in. */
 export function formsIn(memory, language, state = HIDDEN, auto = true, preset = "both") {
@@ -751,10 +852,26 @@ function mergedEntry(own, other, replay) {
   };
   if (own.edited || other.edited) entry.edited = Math.max(editedOf(own), editedOf(other));
   if (!Number.isFinite(entry.added)) entry.added = 0;
+  /* Imported only where every copy came by an import: made on one device,
+     it counts as made. */
+  if (own.imported && other.imported) {
+    entry.imported = true;
+    /* Its word pack goes with it: the copy that wins names it, else the other. */
+    if (!entry.pack && rest.pack) entry.pack = rest.pack;
+  } else {
+    delete entry.imported;
+    delete entry.pack;
+  }
   /* A copy from before the cards said their meanings' language does not
      take it away. */
   if (!entry.meaningLanguage && rest.meaningLanguage) entry.meaningLanguage = rest.meaningLanguage;
   if (undone.length) entry.undone = undone;
+  /* The answers given in a reading (review.js, readingAnswerToday), from
+     both copies. */
+  const read = [...new Map([...(own.read || []), ...(other.read || [])].map((one) => [`${one[0]}:${one[1]}`, one])).values()]
+    .sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
+  if (read.length) entry.read = read;
+  else delete entry.read;
   if (own.cards || other.cards) {
     const cards = {};
     for (const way of new Set([...Object.keys(own.cards || {}), ...Object.keys(other.cards || {})])) {

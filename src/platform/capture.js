@@ -10,14 +10,30 @@
    "empty", "focus". The wording belongs in labels.js, in the reader's own
    language, and not in the layer that only knows what happened. */
 
-import { onDesktop, shell } from "./env.js";
+import { inSheet, onDesktop, shell } from "./env.js";
 
-/* Whether the app may read and write in other programs at all. Asked before
-   every explanation the window shows about it, because the reader may have
-   granted it in System Settings while the window sat there. */
+/* The answer where nothing is permitted, or nothing can be asked. */
+export const NO_ACCESS = Object.freeze({ state: "none", pane: "override" });
+
+/* What the app may do in other programs: `state` "all" (read and insert
+   anywhere), "some" (read in the programs the reader chose, insert nowhere —
+   macOS 27.3 and later) or "none"; and `pane`, the name System Settings gives
+   the permission on this system ("accessibility" up to macOS 26, "device" in
+   27.0–27.2, "override" since 27.3). Asked before every explanation the
+   window shows about it, because the reader may have granted it in System
+   Settings while the window sat there. */
+export async function accessibilityAccess() {
+  /* The translation sheet puts a translation back in place of the
+     selection, where the app it was opened from allows it. */
+  if (inSheet()) return globalThis.TRIGLOSA_SHEET.replaces ? { ...NO_ACCESS, state: "all" } : NO_ACCESS;
+  if (!onDesktop()) return NO_ACCESS;
+  return shell("accessibility_access");
+}
+
+/* Whether the selection can be read without copying, in some program at
+   least. */
 export async function accessibilityGranted() {
-  if (!onDesktop()) return false;
-  return shell("accessibility_granted");
+  return (await accessibilityAccess()).state !== "none";
 }
 
 /* Whether the permission is to be used at all — the settings' switch. The
@@ -48,7 +64,7 @@ export async function openAccessibilitySettings() {
    window has to hide itself first: while it is in front, it is the program a
    keystroke would reach. */
 export async function insertText(source, text) {
-  if (!onDesktop()) throw new Error("accessibility");
+  if (!onDesktop() && !inSheet()) throw new Error("accessibility");
   return shell("insert_text", { source, text });
 }
 

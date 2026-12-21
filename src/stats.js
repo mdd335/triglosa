@@ -61,7 +61,7 @@ export function inOwnNetwork(host) {
 }
 
 /* Which kind of AI model, and nothing about which one: where it runs, and
-   online whether it is one of the two the settings fill in. */
+   online whether it is the one the settings fill in. */
 export function modelKind(settings) {
   const endpoint = String(settings?.endpoint || "").trim();
   if (!endpoint) return "none";
@@ -72,9 +72,8 @@ export function modelKind(settings) {
     return "online";
   }
   if (inOwnNetwork(host)) return "local";
-  const presets = [ONLINE.model, ONLINE.free.model];
   const atPreset = endpoint.replace(/\/+$/, "") === ONLINE.endpoint;
-  return atPreset && presets.includes(String(settings.model || "").trim()) ? "preset" : "online";
+  return atPreset && String(settings.model || "").trim() === ONLINE.model ? "preset" : "online";
 }
 
 export function normalizeCounted(raw) {

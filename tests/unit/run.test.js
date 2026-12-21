@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert";
-import { CHECK_WAIT_MS, runText, sentenceFor } from "../../src/run.js";
+import { CHECK_WAIT_MS, runText, sentenceFor, untangle } from "../../src/run.js";
 import { glanceAt } from "../../src/glance.js";
 import { readWords } from "../../src/platform/translation.js";
 
@@ -886,7 +886,7 @@ test("a dictionary entry asks for one term, after the upper panel and beside the
   assert.ok(term.system.includes("At most 1 item"));
   assert.ok(term.user.startsWith("Text (Spanish): zascandil"), "without a sentence the text is the word");
   assert.ok(!term.user.includes("Looked up"));
-  assert.ok(term.user.endsWith(`\nShown: ${state.panels[1].alternatives.map((line) => (line.note ? `${line.text} (${line.note})` : line.text)).join("; ")}`),
+  assert.ok(term.user.endsWith(`\nShown: ${state.panels[1].alternatives.map((line) => (line.note ? `${line.text} (${line.note})` : line.text)).join("; ")}\nWrite <meaning> and <note> in German.`),
     "the entry in the reader's language goes along, as it stands (run 76)");
   assert.ok(term.system.includes('given as "Shown"'));
   assert.deepStrictEqual(state.words.map((word) => [word.text, word.meaning]), [["zascandil", "Wichtigtuer"]]);
@@ -1188,6 +1188,21 @@ test("another translation for a reading made asks for that panel alone", async (
   assert.deepStrictEqual(state.words, first.state.words);
 });
 
+test("another translation for a reading made shows the kept terms and verbs from its first state on", async () => {
+  /* Nothing about them changes, so the window never draws them away while
+     the new panel is asked for. */
+  const made = await run({ settings: SETTINGS, translation: noDevice, llm: model() });
+  const first = { state: { ...made.state, words: [{ text: "Wort", meaning: "n" }], verbs: [{ form: "ging" }], forms: [] } };
+  const seen = [];
+  await runText(UNNAMED, { settings: SETTINGS, translation: noDevice, llm: model(), choice: { swaps: { en: "fr" } }, kept: first.state,
+                           onChange: (state) => seen.push(state) });
+  /* A state without panels is not drawn (app.js). */
+  for (const state of seen.filter((state) => state.panels.length)) {
+    assert.deepStrictEqual(state.words, first.state.words);
+    assert.deepStrictEqual(state.verbs, first.state.verbs);
+  }
+});
+
 /* A dictionary entry with a line in another language than its panel's (run
    sixty-five): "lauter" into Spanish answered "puro, ehrlich, nur". */
 function lauterModel(lines = "puro | ohne Beimischung\nehrlich | veraltend\nnur | nichts als") {
@@ -1290,4 +1305,221 @@ test("a translation the model could not finish is marked, and never stands as wh
   const { state } = await run({ settings: SETTINGS, translation: noDevice, llm });
   assert.ok(state.panels.slice(1).every((panel) => panel.cut === true));
   assert.ok(!state.panels[0].cut);
+});
+
+test("a form one level below the reader that the terms name too is a term", () => {
+  const regañaba = { form: "regañaba", infinitive: "regañar", meaning: "schimpfen", person: "él/ella/usted", tense: "pretérito imperfecto", below: true };
+  const hubiera = { form: "hubiera sabido", infinitive: "saber", meaning: "wissen", person: "yo", tense: "subjuntivo pluscuamperfecto" };
+  const state = {
+    source: { code: "es" },
+    words: [{ text: "regañaba", meaning: "schimpfen", verb: { infinitive: "regañar" } }, { text: "hubiera sabido", meaning: "hätte gewusst" }, { text: "nietos", meaning: "Enkel" }],
+    verbs: [regañaba, hubiera],
+  };
+  untangle(state);
+  assert.deepStrictEqual(state.verbs.map((verb) => verb.form), ["hubiera sabido"], "a form at the reader's level stays a row");
+  assert.deepStrictEqual(state.words.map((word) => word.text), ["regañaba", "nietos"]);
+});
+
+/* A B1 reader of Spanish: "haya arreglado" is a subjuntivo perfecto, taught
+   at B2, and the terms name it too. It is a verb row, whichever section
+   comes first (author 2026-12-14). */
+const BOILER = "No creo que el técnico haya arreglado la caldera todavía.";
+function boilerModel({ pickAfter = 0 } = {}) {
+  return {
+    async chat({ system, maxTokens }) {
+      if (maxTokens <= 12) return "es";
+      if (system.includes("You extract verb forms")) return "creo\nhaya arreglado";
+      if (system.startsWith("Pick the")) {
+        await new Promise((resolve) => setTimeout(resolve, pickAfter));
+        return "haya arreglado | arreglar | reparieren | él/ella/usted | subjuntivo perfecto\ncreo | creer | glauben | yo | presente";
+      }
+      if (system.includes("FORMAT - one line per item")) return "haya arreglado | repariert haben | Subjuntivo nach no creo que\ncaldera | Heizkessel | das Heizgerät";
+      if (system.includes("hovering")) return "";
+      return maxTokens > 200 ? "" : "übersetzt";
+    },
+  };
+}
+const BOILER_DEVICE = {
+  ...noDevice,
+  detect: async () => "es",
+  translate: async (from, to) => (to === "de" ? "Ich glaube nicht, dass der Techniker den Boiler repariert hat." : "I don't think the technician has fixed the boiler yet."),
+};
+const BOILER_SETTINGS = { ...SETTINGS, levels: { es: "B1" }, show: { verbs: "foreign", terms: "foreign" }, glance: false };
+
+test("a form above the reader's level that the terms name too is a verb row, though the rows are picked after the terms are in", async () => {
+  const seen = [];
+  const state = await runText(BOILER, { settings: BOILER_SETTINGS, translation: BOILER_DEVICE, llm: boilerModel({ pickAfter: 30 }), onChange: (s) => seen.push(s) });
+  assert.deepStrictEqual(state.verbs.map((verb) => verb.form), ["haya arreglado"]);
+  assert.deepStrictEqual(state.words.map((word) => word.text), ["caldera"]);
+  assert.ok(!seen.some((s) => s.words?.some((word) => word.text === "haya arreglado")), "never drawn as a term first");
+});
+
+test("verb forms opened after the terms are drawn take over a term that is their row", async () => {
+  let open;
+  const opened = new Promise((resolve) => { open = resolve; });
+  const seen = [];
+  const state = await runText(BOILER, {
+    settings: BOILER_SETTINGS,
+    translation: BOILER_DEVICE,
+    llm: boilerModel(),
+    later: { folded: (key) => key === "verbs", unfolded: (key) => (key === "verbs" ? opened : new Promise(() => {})) },
+    onChange: (s) => seen.push(s),
+  });
+  assert.deepStrictEqual(state.words.map((word) => word.text), ["haya arreglado", "caldera"], "a term while the verbs are folded");
+  open();
+  for (let i = 0; i < 40 && !seen.at(-1).verbs?.length; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  const last = seen.at(-1);
+  assert.deepStrictEqual(last.verbs.map((verb) => verb.form), ["haya arreglado"]);
+  assert.deepStrictEqual(last.words.map((word) => word.text), ["caldera"]);
+});
+
+test("the translation a word may be left out of waits until that is decided, by the sentences as paired and the device's base forms, and for the aligner's cut", async () => {
+  const seen = [];
+  const asked = [];
+  const gap = {
+    held: (state) => (state.panels[2].code === "en" ? [2] : []),
+    of: (state, { pairs, tagged }) => {
+      asked.push({ pairs, tagged });
+      return { panel: 2, at: { start: 18, end: 21 }, answer: { panel: 1, start: 23, end: 28 }, meaning: "die Katze", reader: "de", word: "the cat", language: "en", way: "produce" };
+    },
+  };
+  const state = await runText(TWO_SENTENCES, {
+    settings: { ...SETTINGS, show: QUIET },
+    translation: { ...TWO_TRANSLATED, words: async (code, text) => [{ start: 0, end: 2, base: text.slice(0, 2) }] },
+    llm: null,
+    aligner: aligner(),
+    gap,
+    onChange: (now) => seen.push([now.panels[2]?.status, !!now.gap, !!now.glance]),
+  });
+  assert.ok(!seen.some(([status, decided]) => status === "ready" && !decided), "never shown before the word is covered");
+  assert.ok(seen.find(([status]) => status === "ready")[2], "nor before the aligner's cut");
+  assert.strictEqual(state.panels[2].status, "ready");
+  assert.strictEqual(state.gap.word, "the cat");
+  assert.strictEqual(asked.length, 1);
+  assert.deepStrictEqual([asked[0].pairs.own, asked[0].pairs.other, asked[0].pairs.sentences.length], [1, 2, 2]);
+  assert.deepStrictEqual(asked[0].tagged, [{ start: 0, end: 2, base: "He" }]);
+  /* Nothing to leave out: the panel is shown as it comes. */
+  const plain = await runText(TWO_SENTENCES, { settings: { ...SETTINGS, show: QUIET }, translation: TWO_TRANSLATED, llm: null, gap: { held: () => [], of: () => assert.fail() }, onChange: () => {} });
+  assert.strictEqual(plain.gap, undefined);
+});
+
+test("where the text is in the reader's own language, a word may be left out of the first translation, paired with the text's own sentences", async () => {
+  const asked = [];
+  const shown = [];
+  const original = "Er kam nach Hause. Die Katze schlief.";
+  const english = "He came home. The cat slept.";
+  const gap = {
+    held: (state) => (state.panels[1].code === "en" ? [1] : []),
+    of: (state, { pairs }) => {
+      asked.push(pairs);
+      return { panel: 1, at: { start: english.indexOf("cat"), end: english.indexOf("cat") + 3 }, answer: { panel: 0, start: original.indexOf("Katze"), end: original.indexOf("Katze") + 5 }, meaning: "die Katze", reader: "de", word: "the cat", language: "en", way: "produce", asked: true };
+    },
+    shown: (one) => shown.push(one),
+  };
+  const state = await runText(original, {
+    settings: { ...SETTINGS, show: QUIET },
+    translation: { ...noDevice, detect: async () => "de", translate: async (from, to) => (to === "en" ? english : "Llegó a casa. El gato dormía.") },
+    llm: null,
+    aligner: aligner(),
+    gap,
+    onChange: () => {},
+  });
+  assert.deepStrictEqual([asked[0].own, asked[0].other], [0, 1]);
+  assert.deepStrictEqual(asked[0].sentences.map((one) => [original.slice(one.own.start, one.own.end), english.slice(one.other.start, one.other.end)]),
+    [["Er kam nach Hause.", "He came home."], ["Die Katze schlief.", "The cat slept."]]);
+  assert.strictEqual(state.gap?.panel, 1, "cut as the aligner cut it");
+  assert.strictEqual(english.slice(state.gap.at.start, state.gap.at.end), "The cat", "as far as the aligner takes it");
+  assert.deepStrictEqual(shown, [state.gap], "the window is told, once");
+});
+
+test("where the text is in a language learned, a word may be left out of the reader's own translation, found in the original and tagged there", async () => {
+  const asked = [];
+  const tagging = [];
+  const original = "Llegó a casa. El gato dormía.";
+  const german = "Er kam nach Hause. Die Katze schlief.";
+  const gap = {
+    held: (state) => (state.panels[1].code === "de" ? [1] : []),
+    of: (state, { pairs }) => {
+      asked.push(pairs);
+      return { panel: 1, at: { start: german.indexOf("Katze"), end: german.indexOf("Katze") + 5 }, answer: { panel: 0, start: original.indexOf("gato"), end: original.indexOf("gato") + 4 }, meaning: "die Katze", reader: "de", word: "el gato", language: "es", way: "recognize", asked: true };
+    },
+  };
+  const state = await runText(original, {
+    settings: { ...SETTINGS, show: QUIET },
+    translation: { ...noDevice, detect: async () => "es", words: async (code, text) => { tagging.push([code, text]); return []; },
+                   translate: async (from, to) => (to === "de" ? german : "He came home. The cat slept.") },
+    llm: null,
+    aligner: aligner(),
+    gap,
+    onChange: () => {},
+  });
+  assert.deepStrictEqual([asked[0].own, asked[0].other], [1, 0]);
+  assert.deepStrictEqual(asked[0].sentences.map((one) => [german.slice(one.own.start, one.own.end), original.slice(one.other.start, one.other.end)]),
+    [["Er kam nach Hause.", "Llegó a casa."], ["Die Katze schlief.", "El gato dormía."]]);
+  assert.deepStrictEqual(tagging, [["es", original]], "the text's own words, where the word is found");
+  assert.strictEqual(state.gap?.panel, 1);
+});
+
+test("every panel that may have the word waits; the first in order with one has it, the rest are shown", async () => {
+  const seen = [];
+  const tried = [];
+  const original = "Llegó a casa. El gato dormía.";
+  const german = "Er kam nach Hause. Die Katze schlief.";
+  const gap = {
+    held: () => [2, 1],
+    of: (state, { panel }) => {
+      tried.push(panel);
+      return panel === 2 ? null : { panel: 1, at: { start: german.indexOf("Katze"), end: german.indexOf("Katze") + 5 }, answer: { panel: 0, start: original.indexOf("gato"), end: original.indexOf("gato") + 4 }, meaning: "die Katze", reader: "de", word: "el gato", language: "es", way: "recognize", asked: true };
+    },
+  };
+  const state = await runText(original, {
+    settings: { ...SETTINGS, show: QUIET },
+    translation: { ...noDevice, detect: async () => "es", translate: async (from, to) => (to === "de" ? german : "He came home. The cat slept.") },
+    llm: null,
+    aligner: aligner(),
+    gap,
+    onChange: (now) => seen.push([now.panels[1]?.status, now.panels[2]?.status, !!now.gap]),
+  });
+  assert.deepStrictEqual(tried, [2, 1], "the other translation first, then the reader's own");
+  assert.strictEqual(state.gap?.panel, 1);
+  assert.ok(!seen.some(([own, other, decided]) => (own === "ready" || other === "ready") && !decided), "neither shown before it is decided");
+  assert.deepStrictEqual([state.panels[1].status, state.panels[2].status], ["ready", "ready"]);
+});
+
+test("a dictionary entry's line left out is chosen before the panel is first shown", async () => {
+  const seen = [];
+  const gap = { held: (state) => (state.short ? [2] : []), of: (state) => ({ panel: 2, at: { start: 0, end: state.panels[2].text.length }, word: "x", language: "es", way: "produce" }) };
+  const device = { ...noDevice, detect: async () => "es", translate: async (from, to, text) => `${to}:${text}` };
+  const state = await runText("meter la pata", {
+    settings: { ...SETTINGS, endpoint: "" },
+    translation: device, llm: null, gap,
+    onChange: (now) => seen.push([now.panels[2]?.status, !!now.gap]),
+  });
+  assert.strictEqual(state.short, true);
+  assert.ok(!seen.some(([status, decided]) => status === "ready" && !decided), "never shown first");
+  assert.ok(state.gap);
+});
+
+test("a reading made again once the model answers asks again for what Apple wrote in its stead", async () => {
+  /* The model could not be reached and Apple filled the panels; made again
+     with what it kept (app.js, catchUp), those panels go back to the model,
+     while one the model did answer stays. */
+  const device = { ...noDevice, canTranslate: async () => true, translate: async (from, to, text) => `apple: ${text.slice(0, 8)}` };
+  const down = {
+    async chat({ maxTokens }) {
+      if (maxTokens <= 12) return "Niederländisch";
+      const error = new Error("Failed to fetch");
+      error.fault = { kind: "unreachable" };
+      throw error;
+    },
+  };
+  const settings = { ...SETTINGS, translator: "model", show: { verbs: "never", terms: "never" } };
+  const first = await run({ settings, translation: device, llm: down });
+  assert.strictEqual(first.state.fault.kind, "unreachable");
+  assert.ok(first.state.panels.slice(1).every((panel) => panel.fault), "Apple stood in for the model");
+  const llm = model();
+  const state = await runText(UNNAMED, { settings, translation: device, llm, onChange: () => {}, kept: first.state });
+  assert.strictEqual(state.fault, null);
+  for (const panel of state.panels.slice(1)) assert.match(panel.text, /^übersetzt: /);
+  assert.deepStrictEqual(state.source, first.state.source, "not named again");
 });

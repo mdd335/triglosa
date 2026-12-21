@@ -14,7 +14,7 @@ const dom = new JSDOM("<!doctype html><div id=\"app\"></div>", { pretendToBeVisu
 globalThis.window = dom.window;
 globalThis.document = dom.window.document;
 
-const { backButton, balancedLines, button, buttonRow, choiceLines, choiceRow, closeOnKeys, drawnWhenNotWriting, fitButtonRow, footNote, labelPlace, nameButton, joinedLines, numberInput, quietContextMenu, relabel, replaceKeepingScroll, reportOn, rowButton, sayAtFoot, voiceButton, watchBarEdges, watchButtonRows } = await import("../../src/ui/elements.js");
+const { backButton, balancedLines, button, buttonRow, choiceLines, choiceRow, closeOnKeys, drawnAfterPress, drawnWhenNotWriting, field, fitButtonRow, footNote, keepingField, labelPlace, nameButton, joinedLines, numberInput, quietContextMenu, relabel, replaceKeepingScroll, reportOn, rowButton, rowMenu, sayAtFoot, secretInput, textInput, voiceButton, watchBarEdges, watchButtonRows } = await import("../../src/ui/elements.js");
 
 const label = (node) => node.querySelector(".pill-label")?.textContent ?? node.textContent;
 const symbol = (node) => node.querySelector("svg")?.innerHTML || "";
@@ -118,6 +118,22 @@ test("a page drawn again stays scrolled where the reader left it", () => {
   root.querySelector(".settings").scrollTop = 420;
   replaceKeepingScroll(root, page(), ".settings");
   assert.strictEqual(root.querySelector(".settings").scrollTop, 420);
+  root.remove();
+});
+
+test("a page drawn anew as a field is left keeps the cursor in the next one", () => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const draw = () => root.replaceChildren(field({ label: "Address", control: textInput("a") }), field({ label: "Key", control: secretInput() }));
+  const box = (name) => root.querySelector(`[aria-label="${name}"]`);
+  draw();
+  for (const name of ["Address", "Key"]) {
+    const before = box(name);
+    before.focus();
+    keepingField(root, draw);
+    assert.notStrictEqual(box(name), before);
+    assert.strictEqual(document.activeElement, box(name));
+  }
   root.remove();
 });
 
@@ -226,6 +242,83 @@ test("a drawing from outside waits while a list is being chosen in", async () =>
   root.remove();
 });
 
+test("the page's own drawing waits for a press under way, so its click lands", async () => {
+  /* A key field saved as it loses the focus to "Test connection": the save
+     draws the page anew, and drawn under the press the button is gone
+     before the click. */
+  const root = document.createElement("div");
+  const old = document.createElement("button");
+  root.append(old);
+  document.body.append(root);
+  let drawn = 0;
+  let clicked = 0;
+  old.addEventListener("click", () => clicked++);
+  const own = drawnAfterPress(root, () => {
+    drawn++;
+    root.replaceChildren(document.createElement("button"));
+  });
+  own();
+  assert.strictEqual(drawn, 1, "no press: at once");
+  const fresh = root.firstChild;
+  fresh.addEventListener("click", () => clicked++);
+  fresh.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+  own();
+  own();
+  assert.strictEqual(drawn, 1, "held while the pointer is down");
+  fresh.dispatchEvent(new window.Event("pointerup", { bubbles: true }));
+  fresh.click();
+  assert.strictEqual(clicked, 1, "the click lands on the button pressed");
+  await new Promise((done) => setTimeout(done, 5));
+  assert.strictEqual(drawn, 2, "drawn once, after the click");
+  root.remove();
+});
+
+test("a list chosen in with the pointer is drawn at once, though the Mac never says the press ended", async () => {
+  /* The hint under "Thinking" changed only at the next click: the release
+     that closes a list's menu does not reach the page. */
+  const root = document.createElement("div");
+  const list = document.createElement("select");
+  list.append(new window.Option("a", "a"), new window.Option("b", "b"));
+  root.append(list);
+  document.body.append(root);
+  let drawn = 0;
+  const own = drawnAfterPress(root, () => drawn++);
+  list.addEventListener("change", own);
+  const press = () => list.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+  press();
+  list.dispatchEvent(new window.Event("change", { bubbles: true }));
+  assert.strictEqual(drawn, 1, "at once, with no release");
+
+  /* A field saved as the list took the focus waits for the open menu, and
+     leaves nothing behind for a later click. */
+  press();
+  own();
+  assert.strictEqual(drawn, 1, "the open menu is not drawn away");
+  list.dispatchEvent(new window.Event("change", { bubbles: true }));
+  await new Promise((done) => setTimeout(done, 5));
+  const settled = drawn;
+  root.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+  root.dispatchEvent(new window.Event("pointerup", { bubbles: true }));
+  await new Promise((done) => setTimeout(done, 5));
+  assert.strictEqual(drawn, settled, "a later click draws nothing anew");
+  root.remove();
+});
+
+test("Escape closes an open row menu and goes no further: the window it stands in stays", async () => {
+  const dots = rowMenu("More", "Word", [{ label: "One", act: () => {} }]);
+  document.body.append(dots);
+  let closed = 0;
+  closeOnKeys(document, () => closed++);
+  dots.click();
+  assert.ok(document.querySelector(".row-menu"), "a menu stands open");
+  const escape = () => document.body.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  escape();
+  assert.strictEqual(closed, 0, "the window stayed");
+  escape();
+  assert.strictEqual(closed, 1, "with no menu, Escape is the window's again");
+  dots.remove();
+});
+
 test("a joined row's choices go into as few lines as hold them, spread evenly", () => {
   assert.deepStrictEqual(balancedLines(4, 4), [4], "all on one line where they fit");
   assert.deepStrictEqual(balancedLines(1, 3), [1]);
@@ -286,6 +379,9 @@ test("a joined row is laid in balanced lines by its width, its group and order k
     assert.deepStrictEqual(lines(), [["Englisch", "Spanisch"], ["Russisch", "Portugiesisch"]]);
     assert.strictEqual(document.activeElement.textContent, "Russisch");
     row.remove();
+    /* The page drawn anew: as it stood, from the start. */
+    const again = choiceRow(names.map((name) => ({ value: name, label: name })), "Spanisch", "Sprache", () => {});
+    assert.strictEqual(again.children.length, 2, "no line gained after the page is drawn");
 
     /* What ends the row stays at the end of the last line. */
     const choices = ["a", "b", "c"].map((name) => {
@@ -454,4 +550,47 @@ test("a row is measured again once its width changes — shown after standing hi
   } finally {
     globalThis.ResizeObserver = was;
   }
+});
+
+/* A foot bar's line is the page's: a field standing just above the bar —
+   which scrolls its own text — is part of the page that goes on under it,
+   so the line is there all the same. */
+test("a foot bar keeps its line while a text field stands just above it", async () => {
+  const { footBarLines } = await import("../../src/ui/elements.js");
+  globalThis.getComputedStyle ??= window.getComputedStyle.bind(window);
+  const page = document.createElement("div");
+  page.style.overflowY = "auto";
+  const box = document.createElement("textarea");
+  box.style.overflowY = "auto";
+  page.append(box);
+  const bar = document.createElement("div");
+  bar.className = "foot-bar";
+  document.body.append(page, bar);
+  Object.defineProperties(page, { scrollHeight: { value: 900 }, clientHeight: { value: 400 }, scrollTop: { value: 0 } });
+  bar.getBoundingClientRect = () => ({ left: 0, top: 500, width: 300, height: 60 });
+  const before = document.elementFromPoint;
+  document.elementFromPoint = () => box;
+  try {
+    footBarLines(document);
+    assert.ok(bar.classList.contains("bar-line"));
+  } finally {
+    document.elementFromPoint = before;
+    page.remove();
+    bar.remove();
+  }
+});
+
+test("a settings row's field or list is named by the words above it", () => {
+  /* A label beside a field names nothing for a screen reader unless told. */
+  const list = document.createElement("select");
+  field({ label: "Modell", control: list });
+  assert.strictEqual(list.getAttribute("aria-label"), "Modell");
+  const row = document.createElement("div");
+  row.append(document.createElement("input"), document.createElement("button"));
+  field({ label: "Server-Adresse", control: row });
+  assert.strictEqual(row.firstChild.getAttribute("aria-label"), "Server-Adresse");
+  const two = document.createElement("div");
+  two.append(document.createElement("input"), document.createElement("input"));
+  field({ label: "Felder", control: two });
+  assert.strictEqual(two.firstChild.getAttribute("aria-label"), null);
 });

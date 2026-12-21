@@ -8,7 +8,7 @@
    also turn on starting with the computer, and show its switch. */
 
 import { loadSettings, saveSettings } from "../platform/store.js";
-import { accessibilityGranted, keyLabels } from "../platform/capture.js";
+import { NO_ACCESS, accessibilityAccess, keyLabels } from "../platform/capture.js";
 import { openUrl } from "../platform/env.js";
 import { onSettingsChanged, setStartAtLogin, settingsChanged, startsAtLogin } from "../platform/windows.js";
 import { hotkeyLabel } from "../hotkey.js";
@@ -57,13 +57,15 @@ export async function firstSteps(root, { onDone, onLanguage = () => {} }) {
     const reader = settings.languages[0];
     onLanguage(reader);
     const text = labels(reader);
-    const permission = onWindows() ? false : await accessibilityGranted().catch(() => false);
+    const access = onWindows() ? NO_ACCESS : await accessibilityAccess().catch(() => NO_ACCESS);
+    const permission = access.state !== "none";
     root.replaceChildren(welcomeView({
       text,
       icon,
       system: onWindows() ? "windows" : "mac",
       key: settings.hotkey ? hotkeyLabel(settings.hotkey, layout) : "",
       permission,
+      pane: access.pane,
       hidden: !settings.welcome && !unhidden,
       example: exampleFor(text, reader),
       consent: settings.stats,

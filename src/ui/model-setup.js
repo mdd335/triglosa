@@ -11,13 +11,14 @@
    No card, no "recommended", no plus and minus: nothing here may look like
    something Triglosa sells. */
 
-import { CLOUD_SERVICES, LOCAL_SERVERS, ONLINE, presetOf } from "../setup.js";
-import { MODEL_HELP_URL } from "../updates.js";
+import { ONLINE, THINKING, presetOf } from "../setup.js";
+import { MODEL_HELP_URL, README_TEXT_URL } from "../updates.js";
 import { currentSystem, onPhone } from "../system.js";
 import { appVersion, copyText } from "../platform/env.js";
 import { element, reportOn } from "./elements.js";
 
 const OPENROUTER = "https://openrouter.ai";
+const OPENROUTER_CREDITS = "https://openrouter.ai/settings/credits";
 const OPENROUTER_KEYS = "https://openrouter.ai/settings/keys";
 const OPENROUTER_PRIVACY = "https://openrouter.ai/settings/privacy";
 
@@ -35,10 +36,9 @@ function way(key, chosen, title, onPick) {
 /* What a way is good and bad at, always in view. */
 const lineOf = (text) => element("p", "setup-line", text);
 
-/* How a way is set up: the model it filled in and its steps, in a fold of
-   its own, open until the reader folds it away, which is kept. The model
-   comes after the steps, beside the free one to try. */
-function guide(text, { title, model }, current, parts, folded, onFold) {
+/* How a way is set up: its steps, in a fold of its own, open until the
+   reader folds it away, which is kept. */
+function guide(text, parts, folded, onFold) {
   const box = element("details", "setup-steps");
   box.open = !folded;
   /* The page's own opening announces itself too, and is no choice of the
@@ -53,18 +53,25 @@ function guide(text, { title, model }, current, parts, folded, onFold) {
     li.append(...step);
     list.append(li);
   }
-  box.append(list, element("p", null, text.setupRecommended(title, current === model)));
+  box.append(list);
   return box;
 }
 
-/* A model to put into the field: its button only while another stands
-   there, whichever that is. */
-function takeButton(label, model, settings, onChange) {
-  if (settings.model === model) return [];
-  const take = element("button", null, label);
-  take.type = "button";
-  take.addEventListener("click", () => onChange({ ...settings, model }));
-  return [take];
+/* Under the model field on Online, as the addresses to fill in stand under
+   any provider's address: the recommended model, said to be in the field
+   or with a button that puts it back there. */
+export function recommendedModel(text, settings, onChange) {
+  const { title, model } = ONLINE;
+  const nodes = [element("p", "hint standalone setup-recommended", text.setupRecommended(title, settings.model === model))];
+  if (settings.model !== model) {
+    const row = element("div", "with-presets address-fills");
+    const take = element("button", null, text.setupOnlinePaidTake);
+    take.type = "button";
+    take.addEventListener("click", () => onChange({ ...settings, model }));
+    row.append(take);
+    nodes.push(row);
+  }
+  return nodes;
 }
 
 /* Whether the help fold stands open, in this window only. */
@@ -104,9 +111,9 @@ export function modelSetup({ text, settings, onChange, link }) {
   const pick = (key) => {
     if (key === chosen) return;
     const ways = { ...settings.ways };
-    if (chosen) ways[chosen] = { endpoint: settings.endpoint, model: settings.model };
+    if (chosen) ways[chosen] = { endpoint: settings.endpoint, model: settings.model, thinking: settings.thinking };
     const held = ways[key]?.endpoint ? ways[key] : presetOf(key);
-    onChange({ ...settings, way: key, ways, endpoint: held.endpoint, model: held.model });
+    onChange({ ...settings, way: key, ways, endpoint: held.endpoint, model: held.model, thinking: held.thinking || THINKING[0] });
   };
 
   choices.append(
@@ -115,18 +122,12 @@ export function modelSetup({ text, settings, onChange, link }) {
   );
 
   if (chosen === "online") {
-    const box = guide(text, ONLINE, settings.model, text.setupOnlineSteps(
+    const box = guide(text, text.setupOnlineSteps(
       (word) => link(word, OPENROUTER),
+      (word) => link(word, OPENROUTER_CREDITS),
       (word) => link(word, OPENROUTER_KEYS),
       (word) => link(word, OPENROUTER_PRIVACY),
     ), settings.guideFolded, foldGuide);
-    /* The recommended model back, from the free one or any other typed in,
-       and the free model, for a try before any credit. */
-    box.append(...takeButton(text.setupOnlinePaidTake, ONLINE.model, settings, onChange));
-    const free = element("div", "setup-free");
-    free.append(element("p", null, text.setupOnlineFree(ONLINE.free.title)),
-      ...takeButton(text.setupOnlineFreeTake, ONLINE.free.model, settings, onChange));
-    box.append(free);
     below.append(lineOf(text.setupOnlineLine), box);
   }
 
@@ -135,17 +136,17 @@ export function modelSetup({ text, settings, onChange, link }) {
 
 const SYSTEM_NAMES = { mac: "macOS", windows: "Windows", ios: "iOS" };
 
-/* What a chatbot needs to help with the fields: what holds for every reader
-   of this system and version, with the fields named as this window names
-   them. Nothing that is set — the address, the model, the key — goes along. */
+/* What a chatbot needs to help with the fields: the README to read, and in
+   case it cannot, the little that holds for every reader of this system and
+   version, the fields named as this window names them. Nothing that is set —
+   the address, the model, the key — goes along. */
 export async function helpPrompt(text) {
   const computer = !onPhone();
   return text.setupPrompt({
     app: ["Triglosa", await appVersion()].filter(Boolean).join(" "),
     system: SYSTEM_NAMES[currentSystem()] || SYSTEM_NAMES.mac,
     computer,
-    servers: (computer ? [...CLOUD_SERVICES, ...LOCAL_SERVERS] : CLOUD_SERVICES).map(({ name, endpoint }) => `${name} (${endpoint})`),
-    url: MODEL_HELP_URL,
+    url: README_TEXT_URL,
     n: {
       page: text.groupModel,
       online: text.setupOnline,
@@ -153,6 +154,8 @@ export async function helpPrompt(text) {
       endpoint: text.endpoint,
       model: text.model,
       apiKey: text.apiKey,
+      thinking: text.thinking,
+      open: text.thinkingModes.model,
       test: text.testConnection,
     },
   });

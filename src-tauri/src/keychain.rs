@@ -22,17 +22,26 @@ list can read the keychain through the same account anyway. */
 #[cfg_attr(target_os = "windows", allow(dead_code))]
 const SERVICE: &str = "Triglosa";
 
-/* One entry per way to a model that takes a key (see setup.js), and the one
-entry from before there were ways, which the first of them takes over. No
-other name reaches the store. */
+/* One entry per way to a model that takes a key, under any provider one per
+server ("model-own:api.mistral.ai", see setup.js), and the entries from
+before, which the first to ask takes over. No other name reaches the store. */
 const ACCOUNTS: [&str; 3] = ["model-online", "model-own", "model-endpoint"];
+const SERVER: &str = "model-own:";
 
-pub fn account(name: &str) -> Result<&'static str, String> {
-    ACCOUNTS
-        .iter()
-        .copied()
-        .find(|known| *known == name)
-        .ok_or_else(|| format!("unknown key entry: {name}"))
+/* A host as a URL holds it, with its port. */
+fn is_server(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 260
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-_:[]".contains(&b))
+}
+
+pub fn account(name: &str) -> Result<&str, String> {
+    if ACCOUNTS.contains(&name) || name.strip_prefix(SERVER).is_some_and(is_server) {
+        return Ok(name);
+    }
+    Err(format!("unknown key entry: {name}"))
 }
 
 /* What `security` answers for an entry that is not there. */
@@ -194,6 +203,7 @@ mod items {
         static kSecAttrService: Ref;
         static kSecAttrAccount: Ref;
         static kSecAttrAccessible: Ref;
+        static kSecAttrAccessGroup: Ref;
         static kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly: Ref;
         static kSecValueData: Ref;
         static kSecReturnData: Ref;
@@ -237,8 +247,10 @@ mod items {
         )
     }
 
-    /* One entry, as a query: the dictionary holds its strings itself. */
-    unsafe fn entry(account: &str) -> Ref {
+    /* One entry, as a query: the dictionary holds its strings itself. In
+    the App Group's keychain, which the translation sheet reads too, or in
+    any the app can reach — where a key from before the sheet lies. */
+    unsafe fn entry(account: &str, shared: bool) -> Ref {
         let query = CFDictionaryCreateMutable(
             std::ptr::null(),
             0,
@@ -254,55 +266,83 @@ mod items {
             CFDictionarySetValue(query, key, value);
             CFRelease(value);
         }
+        if shared {
+            let group = string(crate::mobile::GROUP);
+            CFDictionarySetValue(query, kSecAttrAccessGroup, group);
+            CFRelease(group);
+        }
         query
     }
 
+    unsafe fn find(account: &str, shared: bool) -> Result<Option<String>, String> {
+        let query = entry(account, shared);
+        CFDictionarySetValue(query, kSecReturnData, kCFBooleanTrue);
+        let mut found: Ref = std::ptr::null();
+        let status = SecItemCopyMatching(query, &mut found);
+        CFRelease(query);
+        /* Not found is the ordinary first start, as on macOS. */
+        if status == NOT_FOUND || found.is_null() {
+            return Ok(None);
+        }
+        if status != 0 {
+            return Err(format!("keychain: {status}"));
+        }
+        let bytes =
+            std::slice::from_raw_parts(CFDataGetBytePtr(found), CFDataGetLength(found) as usize);
+        let key = String::from_utf8_lossy(bytes).into_owned();
+        CFRelease(found);
+        Ok(Some(key))
+    }
+
+    unsafe fn add(account: &str, key: &str, shared: bool) -> i32 {
+        let query = entry(account, shared);
+        let data = CFDataCreate(std::ptr::null(), key.as_ptr(), key.len() as isize);
+        CFDictionarySetValue(query, kSecValueData, data);
+        /* This phone only, and readable once it was unlocked after a
+        restart. */
+        CFDictionarySetValue(
+            query,
+            kSecAttrAccessible,
+            kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        );
+        let status = SecItemAdd(query, std::ptr::null_mut());
+        CFRelease(data);
+        CFRelease(query);
+        status
+    }
+
+    /* The shared key first. One from before the sheet is copied into the
+    shared keychain as it is read, and left where it was: the copy failing
+    loses nothing. */
     pub fn read(account: &str) -> Result<String, String> {
         unsafe {
-            let query = entry(account);
-            CFDictionarySetValue(query, kSecReturnData, kCFBooleanTrue);
-            let mut found: Ref = std::ptr::null();
-            let status = SecItemCopyMatching(query, &mut found);
-            CFRelease(query);
-            /* Not found is the ordinary first start, as on macOS. */
-            if status == NOT_FOUND || found.is_null() {
+            if let Some(key) = find(account, true)? {
+                return Ok(key);
+            }
+            let Some(key) = find(account, false)? else {
                 return Ok(String::new());
-            }
-            if status != 0 {
-                return Err(format!("keychain: {status}"));
-            }
-            let bytes = std::slice::from_raw_parts(
-                CFDataGetBytePtr(found),
-                CFDataGetLength(found) as usize,
-            );
-            let key = String::from_utf8_lossy(bytes).into_owned();
-            CFRelease(found);
+            };
+            add(account, &key, true);
             Ok(key)
         }
     }
 
+    /* Every copy taken out first, whichever keychain it lies in: an empty
+    key means "forget it", and adding refuses an entry that is already
+    there. Into the shared keychain, or the app's own where the app was
+    signed without the group. */
     pub fn write(account: &str, key: &str) -> Result<(), String> {
         unsafe {
-            let query = entry(account);
-            /* Taken out first either way: an empty key means "forget it", and
-            adding refuses an entry that is already there. */
+            let query = entry(account, false);
             SecItemDelete(query);
+            CFRelease(query);
             if key.is_empty() {
-                CFRelease(query);
                 return Ok(());
             }
-            let data = CFDataCreate(std::ptr::null(), key.as_ptr(), key.len() as isize);
-            CFDictionarySetValue(query, kSecValueData, data);
-            /* This phone only, and readable once it was unlocked after a
-            restart. */
-            CFDictionarySetValue(
-                query,
-                kSecAttrAccessible,
-                kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            );
-            let status = SecItemAdd(query, std::ptr::null_mut());
-            CFRelease(data);
-            CFRelease(query);
+            let mut status = add(account, key, true);
+            if status != 0 {
+                status = add(account, key, false);
+            }
             if status != 0 {
                 return Err(format!("keychain: {status}"));
             }
@@ -336,10 +376,10 @@ const READ_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[tauri::command]
 pub async fn read_api_key(account: String) -> Result<String, String> {
-    let account = crate::keychain::account(&account)?;
+    let account = crate::keychain::account(&account)?.to_string();
     let (tell, answer) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tell.send(read(account));
+        let _ = tell.send(read(&account));
     });
     tauri::async_runtime::spawn_blocking(move || answer.recv_timeout(READ_WAIT))
         .await
@@ -352,9 +392,9 @@ pub async fn read_api_key(account: String) -> Result<String, String> {
 
 #[tauri::command]
 pub async fn write_api_key(account: String, key: String) -> Result<(), String> {
-    let account = crate::keychain::account(&account)?;
+    let account = crate::keychain::account(&account)?.to_string();
     let key = key.trim().to_string();
-    tauri::async_runtime::spawn_blocking(move || write(account, &key))
+    tauri::async_runtime::spawn_blocking(move || write(&account, &key))
         .await
         .map_err(|error| error.to_string())?
 }
@@ -386,6 +426,13 @@ mod account_tests {
     fn only_the_known_entries_reach_the_store() {
         assert_eq!(super::account("model-online"), Ok("model-online"));
         assert_eq!(super::account("model-endpoint"), Ok("model-endpoint"));
+        for server in ["api.mistral.ai", "127.0.0.1:1234", "[::1]:11434"] {
+            let name = format!("model-own:{server}");
+            assert_eq!(super::account(&name), Ok(name.as_str()));
+        }
+        for wrong in ["model-own:", "model-own:a b", "model-own:a/b"] {
+            assert!(super::account(wrong).is_err(), "{wrong}");
+        }
         assert!(super::account("login.keychain").is_err());
         assert!(super::account("").is_err());
     }

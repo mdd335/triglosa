@@ -43,6 +43,7 @@ npm run security              # known vulnerabilities in the npm and Rust depend
 cd src-tauri && cargo test    # the shell's own tests
 npm run bundle                # Mac: the signed Triglosa.app for this Mac's processor
 npm run bundle:intel          # Mac: the same for Intel, under target/x86_64-apple-darwin/
+npm run install-app           # Mac: the last bundle into /Applications; a running copy is quit first and started again quietly (scripts/install-app.mjs)
 npm run release               # Mac: helpers, signed apps and a DMG each for Apple silicon and Intel
 npm run ios                   # iPhone: build, sign with your own team, install on the connected phone (scripts/ios.mjs)
 node scripts/ios.mjs --simulator   # the same for the simulator that is running
@@ -72,7 +73,8 @@ tries each way once for real, a few minutes in all: the selection in a plain tex
 screenshot, the window over a full screen (`mac-vm/page.html`, selected
 whole) and a card sent to Anki, with `scripts/tour-model.mjs` standing in
 for the AI model. `scripts/windows/quick.sh` puts a build in the Windows
-machine without its installer, minutes sooner than `install.sh`. Both tours
+machine without its installer, minutes sooner than `install.sh`. `scripts/windows/mute.ps1`
+silences the machine's sound, so a test is not heard on the Mac. Both tours
 read what the window took from the file `TRIGLOSA_TRACE` names, which the
 app writes only where it was started with it.
 
@@ -140,6 +142,7 @@ src/
   days.js         the days learned on, counted from the answers kept
   reminders.js    a phone's reminders of due cards, worked out beforehand
   practice.js     practising sentences: which words a story holds, and where its words stand
+  gap.js          the word left out of a reading's second translation, or a dictionary entry's line, for the reader to recall
   sentence.js     the sentence a looked-up word stands in
   screen-text.js  the lines read off the screen, put back in order as text
   spelling.js     whether a looked-up word may be misspelled, and as what
@@ -180,6 +183,8 @@ src/
     anki-mobile.js  Anki on a phone, through AnkiMobile's own addresses
     search.js       a word looked up on the web
     speech.js       a word said aloud with the system's voices
+    sheet-speech.js the same in the iPhone's translation sheet, said by the sheet itself
+    sheet-height.js the iPhone's translation sheet pulled up to its full height, asked again where it stayed
     update.js       installing a newer version
     stats.js        the anonymous count's file and its one address
     env.js          the one place that knows it runs inside the app
@@ -201,10 +206,12 @@ src/
     growth-view.js      the bar above the list, opening into how the words grew
     days-view.js        the bar under Learning, opening into a calendar of the days learned on
     answers-view.js     a word's page: its last answers, a square each
+    standing.js         where a learned word stands in the reviews, in the reader's words
     scrub.js            pointing into a chart with the pointer or a finger, the page's scroll left alone
     learn-window.js     the home on a computer: three buttons over the vocabulary
     learn-page.js       the vocabulary's page, a computer's window and a phone's sheet alike
     learn-sheet.js      the vocabulary and learning on a phone, over the reading in the same page
+    paste-watch.js      whether something was copied, asked while the phone's clipboard button is in sight
     phone-areas.js      the phone's bar: translation, vocabulary, learning and settings, a plus joined to the translation
     sticky-heading.js   the title line naming the section at the top
     edge-swipe.js       a phone's sheets: a finger swept in from the left edge goes one step back
@@ -214,8 +221,8 @@ src/
     card-layer.js       the flashcard on a phone, over the reading in the same page
     phone-sheets.js     a phone's first steps, and its question before a text first goes to the AI model
     welcome-view.js, first-steps.js        the first steps, shown in the home until put away
-    example-view.js the first steps' example: a reading made beforehand, drawn from its snapshot
-    example-snapshot.js the example as the reading window drew it, written by scripts/example-snapshot.mjs
+    example-view.js     the first steps' example: a reading made beforehand, and what a pointer or a finger does in it
+    example-reading.js  that reading, drawn by the reading window's own function
     example-links.js    its word aligner's links, written by scripts/example-links.mjs
     screen-window.js                       the frame drawn over a screen (Windows)
     note-window.js                         a note said without the reading window, which goes by itself
@@ -224,12 +231,14 @@ src/
     settings-link.js                       the settings named in a card's text: a link to their page
     labels.js       the interface, one file per language under labels/ (each with a
                     `windows` and a `phone` table laid over the Mac's wording;
-                    detail.js the bracket after a fault, shared by all)
+                    detail.js the bracket after a fault, shared by all;
+                    TERMS.md one name per thing in every language)
     style.css
 src-tauri/
   src/            the Rust shell: lib.rs (which half is built), desktop.rs
                   (commands, tray, windows), mobile.rs (the iPhone's one
-                  page), settings.rs (the settings file and the count's), capture.rs,
+                  page), sheet.rs (the same commands for the iPhone's
+                  translation sheet, which links this library), settings.rs (the settings file and the count's), capture.rs,
                   overlay.rs (window placement), highlight.rs (the
                   sentence stepped to, lit up), model.rs, align.rs (which word
                   became which, by a small model on this machine) with
@@ -249,14 +258,17 @@ src-tauri/
   sidecar/        translator.swift, the Mac's translation helper, which also
                   reads text off the screen with Apple's recognition and
                   names words' base forms with Apple's tagger
-  ios/            Translation.swift, Apple's translation inside the iPhone's app,
-                  and what was copied; Recognition.swift, the text in a picture
+  ios/            Translation.swift, what the iPhone's app does natively for the
+                  page, and what was copied; TranslationCore.swift, Apple's
+                  translation, the app's and the translation sheet's; Recognition.swift, the text in a picture
                   (the app's and both share extensions'); Frame.swift, where in a
                   picture its text is, for the frame to glide onto; Crop.swift,
                   the frame a picture is cut with before it is read; Keyboard.swift, the
                   keyboard for a field focused without a tap; Reminders.swift,
                   the number on the app's symbol and the daily reminder of due cards;
                   Sync.swift, the app's own folder in iCloud Drive for syncing;
+                  Exchange.swift, the vocabulary out through the share sheet
+                  and in from the Files app;
                   Share/ShareViewController.swift, Triglosa in the share menu,
                   which reads, and once more as a flashcard (targets of their
                   own, added to the project by scripts/ios.mjs); ShareCard/ and ShareRead/,
@@ -268,8 +280,14 @@ src-tauri/
                   actions' icons from the same shapes) and ControlIntents.swift, what
                   they do, run in the app; Localized/, the
                   app's words for the system (why the camera is asked for);
+                  Sheet/, Triglosa as the iPhone's translation app: the sheet
+                  another app's Translate opens, showing the app's own page
+                  (a target of its own, added by scripts/ios.mjs; Sheet.h the
+                  Rust half it links);
                   PrivacyInfo.xcprivacy, the privacy manifest the App Store asks for
   capabilities/   what each window may reach — every window label must be listed
+  Info.plist      the Mac app's own address, triglosa://, for a text handed over
+  windows/        hooks.nsh, the installer's additions: the same address registered, and removed on uninstall
   resources/      the models the app carries: identifier/ (the language
                   identifier's, made by scripts/identifier-pack.py) and
                   aligner/ (the word aligner's, not in the repository:
@@ -277,7 +295,8 @@ src-tauri/
                   by scripts/aligner-pack.py) and ocr/ (the text recognition
                   for Windows: PaddleOCR's models, fetched by
                   scripts/ocr-fetch.mjs, packed into the Windows build only)
-scripts/          build, sign, pack, check; windows/ and mac-vm/ drive the virtual machines
+scripts/          build, sign, pack, check; windows/ and mac-vm/ drive the virtual machines;
+                  icon-looks.py makes the iPhone's other app icons
 counter/          the anonymous counter on Cloudflare's workers: worker.js (takes
                   a report, adds one to its day's sum, and shows the sums to
                   whoever holds the key), schema.sql (its one table),
@@ -332,7 +351,8 @@ tests/fixtures/   data the tests read: untidy.json is text as programs really
 
 - **A text in the interface**: add the key to `src/ui/labels/en.js` and to
   every other file there. `tests/unit/labels.test.js` fails until all seven
-  have it.
+  have it. Name things as `src/ui/labels/TERMS.md` names them;
+  `tests/unit/terms.test.js` fails on a word its list rules out.
 - **A setting**: its default and its reading-back in `src/settings.js`
   (`DEFAULTS`, `normalizeSettings` — an unknown or old value must come back
   as something valid), its field in `ui/settings-view.js`, a test in
@@ -349,6 +369,18 @@ tests/fixtures/   data the tests read: untidy.json is text as programs really
 - **A window**: its page as a Vite entry in `vite.config.js`, its label in
   `src-tauri/capabilities/default.json`, and a command that builds it in the
   shell — `async`, or it deadlocks on Windows.
+- **The app icon**: `src-tauri/icons/source.png` (the Mac, on Apple's
+  grid), `windows-source.png` (cut to the square) and `ios-source.png` (a
+  full square) are the dark icon every size is made from by `tauri icon`.
+  Its other looks, which the reader can choose on the iPhone under the
+  appearance, are made from `source.png` and `ios-source.png` by
+  `python scripts/icon-looks.py` (numpy, scipy and Pillow) into
+  `src-tauri/icons/looks/<look>/`: the rows recoloured in the reading
+  window's term or verb shades, the ground kept or made light.
+  `ios-source.png` there is the alternate icon, added to the project by
+  `scripts/ios.mjs`, `flat.png` the settings' picture, cut from
+  `source.png`; `look.json` holds each look's colours. A changed dark icon
+  means running it again.
 - **A route of the Swift helper that answers differently**: raise `PROTOCOL`
   in `translator.swift` and in `src/platform/translation.js` together.
 
@@ -372,12 +404,10 @@ library for the phone and the simulator (by checksum, into
 `src-tauri/gen/onnxruntime/`), and `scripts/ios.mjs` names it to the build.
 `scripts/example-links.mjs` runs the aligner over the first steps' example in
 every interface language, so that its hover is the aligner's own; run it
-after changing an example's text (a test says so), then
-`scripts/example-snapshot.mjs`: it draws the example with the reading window
-once, points at every word and picks every word of the original, and keeps
-what came out. The first steps draw that snapshot and never the reading
-window, so a change to the reading window does not reach them until the
-snapshot is taken again on purpose.
+after changing an example's text (a test says so). The first steps draw the
+example with the reading window's own function each time they are shown, so
+it looks as a reading looks on each system; what a pointer or a finger does
+in it is its own, and the tests hold its drawing to the window's.
 
 Text read off the screen is recognised on the Mac by Apple's own
 recognition, in the helper. On Windows it is read by PaddleOCR's PP-OCRv5

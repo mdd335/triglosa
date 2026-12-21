@@ -79,6 +79,8 @@ export default {
     ],
     /* The forms among them that carry no person, the infinitive first. */
     nonFinite: ["Infinitiv", "Partizip I", "Partizip II"],
+    /* The level each tense is first taught at, after Profile deutsch is not online; the common progression of the textbooks built on it. */
+    tenseLevels: { "Präsens": "A1", "Präteritum": "B1", "Perfekt": "A1", "Plusquamperfekt": "B1", "Futur I": "B1", "Futur II": "B2", "Konjunktiv I": "B2", "Konjunktiv II": "B1", "Imperativ": "A1", "Infinitiv": "A1", "Partizip I": "B2", "Partizip II": "A1" },
     /* The genders a noun can have, by their English names: what a word's
        class line may say, and nothing else. */
     genders: ["masculine", "feminine", "neuter"],

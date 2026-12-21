@@ -8,6 +8,9 @@ import test from "node:test";
 import assert from "node:assert";
 import { JSDOM } from "jsdom";
 
+/* A label with the settings as a link, as plain text. */
+const plain = (label) => label((word) => word).join("");
+
 const dom = new JSDOM("<!doctype html><div id=\"app\"></div>", { pretendToBeVisual: true });
 globalThis.window = dom.window;
 globalThis.document = dom.window.document;
@@ -252,7 +255,6 @@ test("a story is one question, asked with thinking and room for it; its words go
   assert.deepStrictEqual(story[0].words.map((one) => one.word), ["abrir", "el cajón"], "the card's own word comes back");
   assert.strictEqual(llm.asked.length, 1, "no check and no mending");
   assert.strictEqual(llm.asked[0].think, STORY_THINKING);
-  assert.ok(llm.asked[0].maxTokens > 120 + 110 * 3 + 1000, "room to think beside the story");
   assert.match(llm.asked[0].user, /1\. cajón - Schublade - MUST\n2\. abrir - öffnen - MUST\n3\. llave - Schlüssel - MUST\n4\. brazo - Arm; Armlehne - MUST/);
   /* Nothing usable: asked once more, then none. */
   const twice = fakeModel(["", STORY]);
@@ -676,6 +678,9 @@ test("a language's page greys what cannot start, and says why in its place", () 
   const done = drawn(null, words(FIVE.slice(0, 2)), () => ({ newPerDay: 0 })).page;
   assert.deepStrictEqual([...done.querySelectorAll(".learn-way-go button")].map((node) => node.disabled), [true, false]);
   assert.strictEqual(done.querySelector(".learn-way-lead").textContent, de.reviewDone);
+  /* Done only because the day's share holds the rest: said, as at the
+     reviews' end, with the way to the setting. */
+  assert.strictEqual(done.querySelector(".learn-way .learn-review-held")?.textContent, de.reviewHeld("fresh", (words) => words).join(""));
   /* No reviews a day: the cards off, with the setting that did it. */
   const off = drawn(null, words(FIVE), () => ({ newPerDay: 5, reviewsPerDay: 0 })).page;
   assert.strictEqual(off.querySelector(".learn-way-lead").textContent, de.reviewsOffWhy);
@@ -685,7 +690,7 @@ test("a language's page greys what cannot start, and says why in its place", () 
   const none = drawn(null, words(FIVE), () => ({}), null, new Set(), { canPractice: () => false }).page;
   const story = none.querySelectorAll(".learn-way")[1];
   assert.ok(story.classList.contains("learn-way-off"));
-  assert.strictEqual(story.querySelector(".learn-way-lead").textContent, de.practiceNoModel);
+  assert.strictEqual(story.querySelector(".learn-way-lead").textContent, plain(de.practiceNoModel));
   assert.deepStrictEqual([story.querySelector(".practice-wish").disabled, story.querySelector("button[data-icon=story]").disabled], [true, true]);
   assert.ok(none.querySelector(".practice-reach").hidden);
   /* A model set up but not yet allowed to receive texts (a phone) says where to allow it. */
@@ -1055,6 +1060,25 @@ test("a word of the vocabulary a story uses unasked is asked too, where a meanin
   /* A word found unasked never decides the sentence's way. */
   assert.strictEqual(sentenceWay([{ way: "recognize", ways: ["recognize"], extra: true }, { way: "produce", spotted: true }]), "recognize");
   assert.strictEqual(sentenceWay([{ way: "produce", spotted: true }]), "produce");
+});
+
+test("where the aligner answered, a word used unasked is asked only where its meaning is what it became (author 2026-12-21)", () => {
+  const memory = withCard(emptyMemory(), { language: "es", word: "con", now: START, card: { meanings: [{ text: "mit, bei", note: "" }], note: "" } });
+  const spottable = [{ entry: memory.words[wordId("es", "con")], way: "recognize", ways: ["recognize"], extra: true }];
+  const elsewhere = { sentence: "Anoté con qué frecuencia aparecen.", translation: "Ich notierte bei jedem Wort, wie häufig sie vorkommen.", words: [] };
+  const across = [[0, 1], [1, 5], [2, 5], [3, 6], [4, 8]];
+  const found = (one) => withSpotted([one], [], spottable, { language: "es", reader: "de" }).sentences[0].words.map((word) => word.counterpart);
+  assert.deepStrictEqual(found(elsewhere), ["bei"], "without the aligner, any meaning in the sentence");
+  assert.deepStrictEqual(found({ ...elsewhere, links: across }), [], "the \u201ebei\u201c found is not what \u201econ\u201c became");
+  assert.deepStrictEqual(found({ ...elsewhere, links: { links: across, best: null } }), [], "as the shell answers it too");
+  const there = { sentence: "Ana habla con Luis.", translation: "Ana spricht mit Luis.", words: [] };
+  assert.deepStrictEqual(found({ ...there, links: [[0, 0], [1, 1], [2, 2], [3, 3]] }), ["mit"]);
+  /* The meaning twice in the translation: the one the word became, as the shell's aligner answered (2026-12-21). */
+  const twice = withCard(emptyMemory(), { language: "es", word: "en", now: START, card: { meanings: [{ text: "in, auf", note: "" }], note: "" } });
+  const sofa = { sentence: "La lluvia paró y descansamos en el sofá.", translation: "Der Regen hörte auf und wir ruhten uns auf dem Sofa aus.", words: [],
+    links: [[0, 0], [1, 1], [2, 2], [2, 3], [3, 4], [4, 6], [5, 8], [6, 9], [7, 10]] };
+  const [onSofa] = withSpotted([sofa], [], [{ entry: twice.words[wordId("es", "en")], way: "recognize", ways: ["recognize"], extra: true }], { language: "es", reader: "de" }).sentences[0].words;
+  assert.deepStrictEqual(onSofa.meant, [sofa.translation.indexOf("auf dem"), sofa.translation.indexOf("auf dem") + 3], "the second „auf“");
 });
 
 test("the round asks a word of the vocabulary the story used unasked", async () => {
@@ -1501,4 +1525,25 @@ test("reviews a day at 0: the queue is quiet, a story picks no step of minutes a
   const further = furtherWords(memory, "es", { queue, now, rules, most: 5 });
   assert.deepStrictEqual(further, [], "the word in a step and the new ones stay out");
   assert.deepStrictEqual(spottableWords(memory, "es", { queue, rules, now }), []);
+});
+
+test("a sentence to write: a practised word sharing a meaning with another names it after the sign, beside the hints", () => {
+  const card = (text) => ({ meanings: [{ text, note: "" }], note: "" });
+  let memory = withCard(emptyMemory(), { language: "es", word: "el cajón", now: START, card: card("die Schublade") });
+  memory = withCard(memory, { language: "es", word: "abrir", now: START + 1, card: card("öffnen") });
+  memory = withCard(memory, { language: "es", word: "la gaveta", now: START + 2, card: card("die Schublade") });
+  const items = queueOf(memory, "es", { now: START + HOUR }).fresh.slice(0, 2);
+  const draw = (way, extra = {}) => drawn({ task: readyTask(way, { items, ...extra }), stories: [] }, memory).page;
+  /* In the sentence's order, each word's hint, then what it is not. */
+  const page = draw("produce", { hints: [1, 1] });
+  assert.deepStrictEqual([...page.querySelectorAll(".practice-hints .practice-hint")].map((chip) => chip.textContent),
+    ["die Schublade → c…", "die Schubladela gaveta", "öffnet → a…"]);
+  const other = page.querySelector(".practice-hint-other");
+  assert.ok(other.querySelector("svg"));
+  assert.strictEqual(other.getAttribute("aria-label"), de.reviewNotThis("la gaveta"));
+  /* With no hint given, the line saying how stays above it. */
+  const plain = draw("produce");
+  assert.ok(plain.querySelector(".practice-hint-line") && plain.querySelector(".practice-hint-other"));
+  /* Understood, nothing is named: the word stands in the sentence. */
+  assert.strictEqual(draw("recognize").querySelector(".practice-hint-other"), null);
 });

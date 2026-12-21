@@ -18,6 +18,9 @@ import test from "node:test";
 import assert from "node:assert";
 import { JSDOM } from "jsdom";
 
+/* A label with the settings as a link, as plain text. */
+const plain = (label) => label((word) => word).join("");
+
 const dom = new JSDOM("<!doctype html><div id=\"app\"><div id=\"sheet\"></div></div>", {
   pretendToBeVisual: true,
 });
@@ -309,7 +312,7 @@ test("a section that failed says that, and the picked word says why", () => {
   }));
   assert.strictEqual(sectionNamed(drawn, de.verbs).body, de.noAnswer);
   assert.strictEqual(sectionNamed(drawn, de.terms).body, de.noAnswer);
-  assert.match(sectionNamed(drawn, markedIn("Spanisch")).body, /Schlüssel wurde abgelehnt \(401\)/);
+  assert.match(sectionNamed(drawn, markedIn("Spanisch")).body, /Schlüssel fehlt oder wurde abgelehnt \(401\)/);
 });
 
 test("the picked word does not repeat the reason the line under the sheet already gives", () => {
@@ -331,7 +334,11 @@ test("without an endpoint nothing a model fills is drawn, and one line says how 
   assert.deepStrictEqual(titles(drawn), ["Deutsch", "Englisch"]);
   const notes = drawn.sheet.querySelectorAll(".locked-note");
   assert.strictEqual(notes.length, 1, "said once");
-  assert.strictEqual(notes[0].textContent, de.lockedHow);
+  assert.strictEqual(notes[0].textContent, plain(de.lockedHow));
+  /* The settings it names are a way there, as elsewhere in the app (a test
+     persona looked for one, 2026-12-20). */
+  const link = notes[0].querySelector(".text-link");
+  assert.strictEqual(link?.textContent, "Einstellungen");
 });
 
 test("without an endpoint a picked word is answered as far as the aligner and Apple go", () => {
@@ -445,7 +452,7 @@ test("without an endpoint a looked-up word stands under the entry as with a mode
   const [row] = area.rows;
   assert.strictEqual(row.querySelector(".row-head .base").textContent, "correr");
   assert.strictEqual(row.querySelector(".row-head .equivalent").textContent, "laufen");
-  assert.deepStrictEqual(iconsOf(row), ["speak", "conjugation"], "no longer explanation, no example: those are a model's");
+  assert.deepStrictEqual(iconsOf(row), ["speak", "search"], "no longer explanation, no example: those are a model's");
   row.querySelector(".dictionary-way button").click();
   assert.deepStrictEqual(looked, ["corrieron"]);
   assert.deepStrictEqual(whoDid(state, { text: de, settings: SETTINGS }).at(-1), ["Grundform bestimmt („corrieron“)", "Apple (auf diesem Gerät)"]);
@@ -465,7 +472,7 @@ test("where Apple translated, the line says so before what a model adds", () => 
   assert.strictEqual(note[0].textContent,
     "Übersetzt von Apple (auf diesem Gerät). Verbinde in den Einstellungen ein KI-Modell für genauere Übersetzungen, hervorgehobene Begriffe und Erklärungen zu jedem Wort.");
   /* Nothing translated by Apple, nothing said about it. */
-  assert.strictEqual(draw(reading(), { ...SETTINGS, endpoint: "" }).sheet.querySelector(".locked-note").textContent, de.lockedHow);
+  assert.strictEqual(draw(reading(), { ...SETTINGS, endpoint: "" }).sheet.querySelector(".locked-note").textContent, plain(de.lockedHow));
 });
 
 test("a blank sheet without an endpoint has the line and no empty areas", () => {
@@ -798,8 +805,45 @@ test("a looked-up verb form is a verb row under the term's heading", () => {
   assert.strictEqual(row.querySelector(".base").textContent, "indicar");
   assert.strictEqual(row.querySelector(".grammar").textContent, "él/ella/usted · presente de subjuntivo");
   assert.strictEqual(row.querySelector(".explanation").textContent, "etwas schriftlich nennen");
-  assert.deepStrictEqual(iconsOf(row), ["speak", "more", "example", "conjugation", "card"],
-    "a verb's buttons: its conjugation, no search");
+  assert.deepStrictEqual(iconsOf(row), ["speak", "more", "example", "search", "card"],
+    "a term's buttons, a verb's too: the conjugation is the verb forms'");
+});
+
+test("a verb among the terms shows its base form without a class, and searches by it", () => {
+  const searched = [];
+  const state = reading();
+  state.words = [{ text: "verpeilt", meaning: "rater", note: "ugs. für etwas versäumen", verb: { infinitive: "verpeilen" } }];
+  const tools = { ...TOOLS, search: (term) => searched.push(term) };
+  const row = sectionNamed(draw(state, SETTINGS, { tools }), de.terms).rows[0];
+  assert.strictEqual(row.querySelector(".base").textContent, "verpeilen");
+  assert.strictEqual(row.querySelector(".grammar"), null, "the word is what is new, not its form");
+  assert.ok(iconsOf(row).includes("search") && !iconsOf(row).includes("conjugation"));
+  row.querySelector("button[data-icon='search']").click();
+  assert.deepStrictEqual(searched, ["verpeilen"]);
+});
+
+test("an empty section in a foreign text names the reader's level, in the reader's own text the old sentence", () => {
+  const state = reading({ words: [], verbs: [] });
+  const empty = (drawn, title) => [...drawn.sheet.querySelectorAll(".pane.empty")].find((pane) => pane.textContent.includes(title))?.querySelector(".empty-note")?.textContent;
+  const foreign = draw(state, { ...SETTINGS, levels: { ...SETTINGS.levels, [state.source.code]: "B2" } });
+  assert.strictEqual(empty(foreign, de.terms), "keine über B2-Niveau gefunden");
+  assert.strictEqual(empty(foreign, de.verbs), "keine über B2-Niveau gefunden");
+  assert.strictEqual(de.verbs, "Verbformen");
+  const own = draw({ ...state, source: { ...state.source, code: SETTINGS.languages[0] } }, SETTINGS);
+  assert.strictEqual(empty(own, de.terms), de.noTerms);
+});
+
+test("a phrase among the terms shows its base form after an arrow and searches by it; a noun shows none", () => {
+  const searched = [];
+  const state = reading();
+  state.words = [{ text: "fumbled for", meaning: "nach etwas tasten", phraseBase: "fumble for", headword: "fumble for" },
+                 { text: "Kellerräume", meaning: "Kellerraum", headword: "Kellerraum", wordClass: { kind: "noun", number: "plural" } }];
+  const tools = { ...TOOLS, search: (term) => searched.push(term) };
+  const [phrase, noun] = sectionNamed(draw(state, SETTINGS, { tools }), de.terms).rows;
+  assert.strictEqual(phrase.querySelector(".base").textContent, "fumble for");
+  phrase.querySelector("button[data-icon='search']").click();
+  assert.deepStrictEqual(searched, ["fumble for"]);
+  assert.strictEqual(noun.querySelector(".base"), null);
 });
 
 test("a lookup with nothing to explain says so in one line", () => {
@@ -941,8 +985,8 @@ test("short mode without a model shows the device's translation and the one line
   const notes = drawn.sheet.querySelectorAll(".locked-note");
   assert.strictEqual(notes.length, 1);
   /* What a model adds to a word looked up, not to a reading. */
-  assert.strictEqual(notes[0].textContent, `${de.byApple} ${de.lockedHowShort}`);
-  assert.match(de.lockedHowShort, /Bedeutungen/);
+  assert.strictEqual(notes[0].textContent, `${de.byApple} ${plain(de.lockedHowShort)}`);
+  assert.match(plain(de.lockedHowShort), /Bedeutungen/);
 });
 
 /* ---- the buttons of a row ---- */
@@ -1033,6 +1077,29 @@ test("panels nothing came to are read again on one button, under the last of the
   ways[0].click();
   assert.strictEqual(asked.length, 1);
   assert.ok(!draw({ ...state, busy: true }, SETTINGS, { tools }).sheet.querySelector(".read-again"), "not while it is read");
+});
+
+test("the reason a reading failed has the way to try again beside it, wherever it stands", () => {
+  /* author 2026-12-21: Apple filled the panels, so no panel came to nothing
+     and the reason stood without a button. It stays until pressed. */
+  const fault = { kind: "unreachable" };
+  const asked = [];
+  const tools = { ...TOOLS, readAgain: () => asked.push(true) };
+  const failed = reading({ fault, status: { words: fault, verbs: fault, panels: "" }, words: null, verbs: null });
+  const { sheet } = draw(failed, SETTINGS, { tools });
+  const ways = sheet.querySelectorAll(".read-again button");
+  assert.strictEqual(ways.length, 1, "once");
+  const terms = [...sheet.children].find((child) => child.contains([...sheet.querySelectorAll(".name")].find((name) => name.textContent === de.terms)));
+  assert.strictEqual(terms.nextElementSibling, ways[0].closest(".read-again"), "right after the section that says why");
+  ways[0].click();
+  assert.strictEqual(asked.length, 1);
+  /* Nothing on the sheet failed: the line under the sheet says why, and
+     the button stands at the sheet's end, right above it. */
+  const under = draw(reading({ fault }), SETTINGS, { tools }).sheet;
+  assert.strictEqual(under.querySelectorAll(".read-again").length, 1);
+  assert.strictEqual(under.lastElementChild, under.querySelector(".read-again"));
+  assert.ok(!draw({ ...failed, busy: true }, SETTINGS, { tools }).sheet.querySelector(".read-again"), "not while it is read");
+  assert.ok(!draw(reading(), SETTINGS, { tools }).sheet.querySelector(".read-again"), "not without a fault");
 });
 
 test("a word being looked up stands at once where its row will have it, the heading saying it is looked up", () => {
@@ -1525,12 +1592,23 @@ test("the window's question mark says who explained the sections, not who placed
   state.model = "deepseek/deepseek-v4.1-flash";
   const lines = (change) => Object.fromEntries(whoDid({ ...state, ...change }, { text: de, settings: SETTINGS }));
   const placed = (by) => ({ a: [], b: [], by });
-  assert.strictEqual(lines({ wordAlign: placed("aligner") })["Erklärt (Begriffe, Verben)"], "deepseek-v4.1-flash");
+  assert.strictEqual(lines({ wordAlign: placed("aligner") })["Erklärt (Begriffe, Verbformen)"], "deepseek-v4.1-flash");
   assert.strictEqual(lines({ wordAlign: placed("aligner") })["Wörter zugeordnet"], undefined, "always Triglosa, so never said");
   assert.strictEqual(statusOf(draw({ ...state, wordAlign: placed("aligner") }), "Begriffe").textContent, "");
   /* While the marks are being looked for the heading says that instead. */
   const busy = statusOf(draw({ ...state, status: { ...state.status, words: "linking" } }), "Begriffe");
   assert.strictEqual(busy.textContent, de.linking);
+});
+
+test("the reading's help says what a word left out is, and how to answer it, only while the reading has one", () => {
+  const text = (parts) => parts.map((part) => part.textContent);
+  const known = { source: { code: "es", by: "text" } };
+  const gap = { panel: 1, at: { start: 0, end: 7 }, word: "el acuerdo", language: "es", way: "recognize" };
+  const on = { ...SETTINGS, learn: { gaps: true } };
+  const shown = text(readingHelp(reading({ ...known, gap }), { text: de, settings: on }));
+  assert.ok(shown.at(-1).startsWith(de.readingHelp.gapTitle) && shown.at(-1).includes("„Mit Mühe gewusst“"));
+  assert.strictEqual(text(readingHelp(reading(known), { text: de, settings: on })).length, 1, "none without one");
+  assert.strictEqual(text(readingHelp(reading({ ...known, gap }), { text: de, settings: SETTINGS })).length, 1, "none switched off");
 });
 
 test("the sources name the hidden words the text holds at a computer; how it is used only on a phone, even without a reading", () => {
@@ -1550,7 +1628,8 @@ test("the sources name the hidden words the text holds at a computer; how it is 
     assert.ok(!onPhoneShown.some((part) => part.startsWith(phoneText.readingHelp.hiddenTitle)), "no hidden words on a phone: the card was taller than the screen");
     const empty = text(readingHelp(null, { text: phoneText, settings: SETTINGS, reading: false }));
     const words = (line) => line((word) => word, "").join("");
-    assert.ok(empty[0].startsWith(phoneText.readingHelpUse + words(phoneText.readingHelpLanguages)) && empty[0].includes(phoneText.readingHelpPick(phoneText.lookUpMarked).join("")));
+    assert.ok(empty[0].startsWith(phoneText.readingHelpUse + phoneText.readingHelpHold("").join("")), "how a translation begins first (author 2026-12-13)");
+    assert.ok(empty[0].includes(words(phoneText.readingHelpLanguages)) && empty[0].includes(phoneText.readingHelpPick(phoneText.lookUpMarked).join("")));
     const use = readingHelp(null, { text: phoneText, settings: SETTINGS, reading: false })[0];
     assert.ok(use.querySelector(".inline-icon.in-bar"), "the bar's plus in the colour it has there");
     assert.strictEqual(use.querySelector(".text-link").textContent, phoneText.settings, "the settings named are a link to them");
@@ -2156,7 +2235,7 @@ test("on a phone with the model set up but not allowed, the line says to allow i
     const notes = draw(device, declined).sheet.querySelectorAll(".locked-note");
     assert.strictEqual(notes.length, 1);
     assert.strictEqual(notes[0].textContent, `${phoneDe.byApple} ${phoneDe.modelDeclined}`);
-    assert.ok(!notes[0].textContent.includes(phoneDe.lockedHow));
+    assert.ok(!notes[0].textContent.includes(plain(phoneDe.lockedHow)));
 
     /* The panels keep what Apple lacks, and leave the switch to the line. */
     const panels = reading();
@@ -2172,7 +2251,7 @@ test("on a phone with the model set up but not allowed, the line says to allow i
     assert.strictEqual(drawn.querySelector(".locked-note"), null);
 
     /* Without a model set up at all, the old line stands. */
-    assert.strictEqual(draw(reading(), { ...SETTINGS, endpoint: "" }).sheet.querySelector(".locked-note").textContent, phoneDe.lockedHow);
+    assert.strictEqual(draw(reading(), { ...SETTINGS, endpoint: "" }).sheet.querySelector(".locked-note").textContent, plain(phoneDe.lockedHow));
   } finally {
     delete globalThis.TRIGLOSA_SYSTEM;
   }
@@ -2357,6 +2436,104 @@ test("a word whose card is being learned shows it on its card button", () => {
   assert.deepStrictEqual(asked[1], ["es", ["tribunales", undefined, "tribunal"]]);
 });
 
+test("a word with a card: its vocabulary button opens a menu of the card's word, where it stands, the way to the vocabulary, then the reviews' answers in a box of their own where it can be answered here, or why not", () => {
+  const answers = [];
+  const opened = [];
+  const asked = [];
+  let shown = { word: "el acuerdo", language: "es", meanings: ["Abkommen", "Vereinbarung", "Einigung"], status: "Nur Deutsch → Spanisch",
+                answers: { ask: de.readingAsk, grade: 0, fixed: false }, other: false };
+  const tools = { ...TOOLS, card: (card, by) => opened.push(by.fresh ? "fresh" : "open"), cardFor: () => true, words: {
+    hidden: () => false,
+    hide: () => {},
+    carded: () => true,
+    menu: (language, words, kind, ask) => { asked.push(ask); return words.includes("acuerdo") ? shown : null; },
+    answer: (language, words, kind, grade) => answers.push([language, words[0], grade]),
+  } };
+  const state = reading({ words: [
+    { text: "acuerdo", meaning: "Abkommen", note: "Vertragsrecht.", spot: "acuerdo" },
+    { text: "tribunales", meaning: "Gericht", note: "Justiz.", spot: "tribunales", headword: "tribunal" },
+  ] });
+  const buttons = () => sectionNamed(draw(state, SETTINGS, { tools }), de.terms).rows.map((row) => row.querySelector("button[data-icon='vocabulary']"));
+  const [learned, kept] = buttons();
+  /* A term of the text was read: the three answers from its language. */
+  assert.deepStrictEqual(asked[0], { way: "recognize", quiz: "read" });
+  assert.strictEqual(learned.getAttribute("aria-label"), de.wordInVocabulary);
+  assert.strictEqual(learned.getAttribute("aria-pressed"), "true");
+  assert.strictEqual(kept.getAttribute("aria-label"), de.openInVocabulary);
+  const menu = () => document.querySelector(".row-menu");
+  const labelsOf = () => [...menu().querySelectorAll(".row-menu-label")].map((one) => one.textContent);
+  const boxed = () => [...menu().querySelectorAll(".word-menu-answers .row-button")];
+  try {
+    learned.click();
+    assert.strictEqual(menu().querySelector(".practice-word-word").textContent, "el acuerdo");
+    assert.strictEqual(menu().querySelector(".practice-word-word").lang, "es");
+    assert.strictEqual(menu().querySelector(".practice-word-senses").textContent, "Abkommen, Vereinbarung, Einigung", "as a practised word shows them");
+    assert.ok(menu().querySelector(".learn-meaning-more").hidden, "all of them, where they fit");
+    assert.strictEqual(menu().querySelector(".word-menu-status").textContent, "Nur Deutsch → Spanisch");
+    /* The way to the vocabulary first, then the reviews' answers set
+       apart under their question. */
+    assert.deepStrictEqual(labelsOf(), [de.openInVocabulary]);
+    assert.strictEqual(menu().querySelector(".word-menu-ask").textContent, de.readingAsk);
+    assert.deepStrictEqual(boxed().map((one) => one.textContent), [de.reviewWrong, de.reviewHard, de.reviewRight]);
+    assert.deepStrictEqual(boxed().map((one) => one.dataset.icon), ["close", "unsure", "done"]);
+    /* A press answers and the menu stays; a number key answers nothing
+       here (author 2026-12-14). */
+    boxed()[2].click();
+    assert.ok(menu());
+    document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "1" }));
+    assert.deepStrictEqual(answers, [["es", "acuerdo", 3]]);
+    /* Opened again, the answer given marked. */
+    shown = { ...shown, answers: { ...shown.answers, grade: 1 } };
+    closeRowMenu();
+    buttons()[0].click();
+    assert.deepStrictEqual(boxed().map((one) => one.getAttribute("aria-pressed")), ["true", "false", "false"]);
+    menu().querySelector(".row-menu-item").click();
+    assert.deepStrictEqual(opened, ["open"]);
+    assert.strictEqual(menu(), null);
+    /* Answered elsewhere since, the answer stands: shown, not to be changed. */
+    shown = { ...shown, answers: { ...shown.answers, fixed: true } };
+    buttons()[0].click();
+    assert.deepStrictEqual(boxed().map((one) => one.disabled), [true, true, true]);
+    /* Not to be answered here: no answers, its standing alone says why; a
+       word in the text not the card's own may get a card of its own. */
+    shown = { ...shown, status: "Platz 4 in der Warteschlange", answers: null, other: true };
+    closeRowMenu();
+    buttons()[0].click();
+    assert.strictEqual(menu().querySelector(".word-menu-answers"), null);
+    assert.deepStrictEqual(labelsOf(), [de.openInVocabulary, de.cardAnother]);
+    menu().querySelectorAll(".row-menu-item")[1].click();
+    assert.deepStrictEqual(opened, ["open", "fresh"]);
+  } finally {
+    closeRowMenu();
+  }
+});
+
+test("a word looked up offers only that it was not known: a dictionary entry of the reader's own word into the language; a translation of another language's word nothing", () => {
+  const asked = [];
+  const tools = { ...TOOLS, reader: "de", card: () => {}, cardFor: (code) => code !== "de", words: {
+    hidden: () => false, hide: () => {}, carded: () => true,
+    menu: (language, words, kind, ask) => { asked.push([words[0], ask]); return { word: "el acuerdo", language: "es", meanings: ["Abkommen"], status: "", answers: { ask: de.readingAskForgotMeaning, grade: 0 }, other: false }; },
+    answer: () => {},
+  } };
+  const { sheet } = draw(reading({ short: true, panels: [
+    { code: "de", name: "Deutsch", status: "ready", text: "Abkommen" },
+    { code: "es", name: "Spanisch", status: "alternatives", alternatives: [{ text: "el acuerdo" }] },
+  ], verbs: null, words: null }), SETTINGS, { tools });
+  assert.deepStrictEqual(asked, [["el acuerdo", { way: "produce", quiz: "forgot" }]]);
+  try {
+    sheet.querySelector("button[data-icon='vocabulary']").click();
+    assert.deepStrictEqual([...document.querySelectorAll(".word-menu-answers .row-button")].map((one) => one.textContent), [de.reviewWrong]);
+  } finally {
+    closeRowMenu();
+  }
+  asked.length = 0;
+  draw(reading({ short: true, panels: [
+    { code: "en", name: "Englisch", status: "ready", text: "agreement" },
+    { code: "es", name: "Spanisch", status: "alternatives", alternatives: [{ text: "el acuerdo" }] },
+  ], verbs: null, words: null }), SETTINGS, { tools });
+  assert.deepStrictEqual(asked.find(([word]) => word === "el acuerdo")?.[1], { way: "recognize", quiz: "none" });
+});
+
 test("the card button's press looks for the card by the words its look was asked about", () => {
   const pressed = [];
   const tools = { ...TOOLS, card: (card, by) => pressed.push(by), cardFor: () => true, words: {
@@ -2505,4 +2682,201 @@ test("a looked-up word being written keeps the room of the buttons it has while 
   };
   assert.ok(field(reading({ short: true })).classList.contains("room-for-more"), "a word has its card button besides copy");
   assert.ok(!field(reading()).classList.contains("room-for-more"), "a text has only the copy button");
+});
+
+test("a word left out of a translation stands covered, its pieces apart each, no line in the other panels; a click lets the cover fade and opens its menu with the answers, picking no word; it then reads as any word", async () => {
+  const picked = [];
+  const asked = [];
+  const tools = { ...TOOLS, card: () => {}, cardFor: () => true, words: {
+    hidden: () => false, hide: () => {}, carded: () => false,
+    menu: (language, words, kind, ask) => { asked.push([words[0], ask]); return { word: "the agreement", language: "en", meanings: ["das Abkommen"], status: "", answers: { ask: "", grade: 0, fixed: false }, other: false }; },
+    answer: () => {},
+  } };
+  const gaps = { ...SETTINGS, learn: { gaps: true } };
+  const state = reading({ gap: { panel: 2, at: { start: 40, end: 49 }, also: [{ start: 0, end: 9 }], word: "the agreement", language: "en", way: "produce" } });
+  const { sheet } = draw(state, gaps, { tools, onPick: (choice) => picked.push(choice) });
+  document.body.append(sheet);
+  try {
+    const word = sheet.querySelector("[data-gap=word]");
+    assert.strictEqual(word.textContent.trim(), "agreement");
+    assert.ok(word.classList.contains("gap-shut"));
+    assert.strictEqual(word.getAttribute("role"), "button");
+    assert.ok(word.querySelector(".gap-symbol svg"), "the reviews' symbol on it");
+    const also = sheet.querySelector("[data-gap=also]");
+    assert.strictEqual(also.textContent.trim(), "Yesterday");
+    assert.ok(also.classList.contains("gap-shut") && !also.querySelector(".gap-symbol"), "covered too, without the symbol");
+    assert.deepStrictEqual(asked, [["the agreement", { way: "produce", quiz: "gap" }]]);
+    word.click();
+    assert.ok(!word.classList.contains("gap-shut"));
+    assert.ok(!also.classList.contains("gap-shut"), "shown together");
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.strictEqual(word.querySelector(".gap-symbol"), null);
+    assert.strictEqual(state.gap.open, true, "shown for the reading");
+    assert.strictEqual(sheet.querySelector(".gap-lit, .mark.selected"), null, "not drawn as a picked word");
+    assert.strictEqual(document.querySelectorAll(".row-menu .word-menu-answers .row-button").length, 3);
+    assert.strictEqual(document.querySelector(".row-menu .word-menu-ask"), null, "no question: uncovering it was one");
+    assert.deepStrictEqual(picked, []);
+    /* Drawn anew, it stays shown. */
+    closeRowMenu();
+    const again = draw(state, gaps, { tools }).sheet;
+    assert.ok(!again.querySelector("[data-gap=word]").classList.contains("gap-shut"));
+    /* Turned off, nothing of it is drawn. */
+    const off = draw({ ...state, gap: { ...state.gap, open: false } }, { ...SETTINGS, learn: { gaps: false } }, { tools }).sheet;
+    assert.strictEqual(off.querySelector("[data-gap], .gap-symbol"), null);
+  } finally {
+    closeRowMenu();
+    sheet.remove();
+  }
+});
+
+test("a word's meaning left out of the reader's own panel covers its row among the terms too, shown with it", async () => {
+  const tools = { ...TOOLS, card: () => {}, cardFor: () => true, words: {
+    hidden: () => false, hide: () => {}, carded: () => false,
+    menu: (language, words) => ({ word: words[0], language, meanings: ["das Abkommen"], status: "", answers: { ask: "", grade: 0, fixed: false }, other: false }),
+    answer: () => {},
+  } };
+  const german = "Gestern focht die Regierung das Abkommen an.";
+  const at = { start: german.indexOf("das Abkommen"), end: german.indexOf("das Abkommen") + 12 };
+  const state = reading({
+    words: [{ text: "acuerdo", meaning: "Abkommen" }, { text: "impugnó", meaning: "anfechten" }],
+    gap: { panel: 1, at, also: [], word: "el acuerdo", language: "es", way: "recognize", forms: ["acuerdo"] },
+  });
+  const { sheet } = draw(state, { ...SETTINGS, learn: { gaps: true } }, { tools });
+  document.body.append(sheet);
+  try {
+    const row = sheet.querySelector("[data-gap=row]");
+    assert.ok(row?.matches(".row.gap-field.gap-shut"), "its row covered");
+    assert.strictEqual(sheet.querySelectorAll("[data-gap=row]").length, 1, "the other terms shown");
+    assert.ok(!row.querySelector(".gap-symbol"), "the symbol on the word alone");
+    sheet.querySelector("[data-gap=word]").click();
+    assert.ok(!row.classList.contains("gap-shut"), "shown with the word");
+    const english = { panel: 2, at: { start: 40, end: 49 }, also: [], word: "the agreement", language: "en", way: "produce", forms: ["agreement"] };
+    const plain = draw({ ...state, gap: english }, { ...SETTINGS, learn: { gaps: true } }, { tools }).sheet;
+    assert.strictEqual(plain.querySelector("[data-gap=row]"), null, "a word of another language left out has no row there");
+  } finally {
+    closeRowMenu();
+    sheet.remove();
+  }
+});
+
+test("a covered word is still copied and inserted with its panel, and a covered dictionary line with its own buttons", async () => {
+  const given = [];
+  const tools = { ...TOOLS, copy: async (value) => given.push(["copy", value]), insert: async (value) => given.push(["insert", value]), card: () => {}, cardFor: () => true, words: {
+    hidden: () => false, hide: () => {}, carded: () => false,
+    menu: (language, words) => ({ word: words[0], language, meanings: [], status: "", answers: { ask: "", grade: 0, fixed: false }, other: false }),
+    answer: () => {},
+  } };
+  const gaps = { ...SETTINGS, learn: { gaps: true } };
+  const state = reading({ gap: { panel: 2, at: { start: 40, end: 49 }, word: "the agreement", language: "en", way: "produce" } });
+  const { sheet } = draw(state, gaps, { tools });
+  const frame = sheet.querySelector("[data-gap=word]").closest(".frame");
+  frame.querySelector('[data-icon="copy"]').click();
+  frame.querySelector('[data-icon="insert"]').click();
+  const entry = { ...SHORT(), gap: { panel: 1, line: 1, word: "einen Fehler machen", language: "de", way: "produce" } };
+  const field = draw(entry, gaps, { tools }).sheet.querySelector(".gap-field");
+  field.querySelector('[data-icon="copy"]').click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const whole = state.panels[2].text;
+  assert.deepStrictEqual(given, [["copy", whole], ["insert", whole], ["copy", "einen Fehler machen"]]);
+  assert.strictEqual(state.gap.open, undefined, "still covered");
+});
+
+test("in the translation sheet inserting takes copying's place where the app allows it, and copying stays where it does not", () => {
+  const panelButtons = (tools) => {
+    const { sheet } = draw(reading(), SETTINGS, { tools });
+    return [...sheet.querySelectorAll(".pane:not(:first-child) .frame > .actions [data-icon]")].map((node) => node.dataset.icon);
+  };
+  const insert = async () => {};
+  const sheetWith = panelButtons({ ...TOOLS, insert, insertOnly: true });
+  assert.ok(sheetWith.includes("insert") && !sheetWith.includes("copy"), sheetWith.join());
+  const sheetWithout = panelButtons({ ...TOOLS, insert: null, insertOnly: true });
+  assert.ok(sheetWithout.includes("copy") && !sheetWithout.includes("insert"), sheetWithout.join());
+  const computer = panelButtons({ ...TOOLS, insert });
+  assert.ok(computer.includes("insert") && computer.includes("copy"), computer.join());
+});
+
+test("a word left out inside a term cuts the term's mark around it and carries its line, which runs on under the cover; nothing is drawn in the other panels", async () => {
+  const { withGap } = await import("../../src/ui/reading-view.js");
+  const text = "mis zapatos quedaron completamente sucios hoy.";
+  const at = { start: text.indexOf("sucios"), end: text.indexOf("sucios") + 6 };
+  const term = { start: text.indexOf("quedaron"), end: at.end, cls: "wmark0" };
+  const gap = { panel: 2, at };
+  assert.deepStrictEqual(withGap([term], gap, 2, text).map((one) => [text.slice(one.start, one.end), one.cls]),
+    [["quedaron completamente ", "wmark0"], ["sucios", "gap-word wmark0"]]);
+  assert.deepStrictEqual(withGap([{ start: 10, end: 16, cls: "vmark" }], gap, 1).map((one) => one.cls), ["vmark"]);
+  assert.deepStrictEqual(withGap([term], null, 2, text), [term]);
+});
+
+test("a dictionary line left out is covered whole, its field and buttons with it; a click shows it, its buttons are then its own", async () => {
+  const asked = [];
+  const tools = { ...TOOLS, card: () => {}, cardFor: () => true, words: {
+    hidden: () => false, hide: () => {}, carded: () => false,
+    menu: (language, words, kind, ask) => { asked.push([words[0], ask]); return { word: words[0], language, meanings: ["einen Fehler machen"], status: "", answers: { ask: "", grade: 0, fixed: false }, other: false }; },
+    answer: () => {},
+  } };
+  const state = { ...SHORT(), gap: { panel: 1, line: 1, word: "einen Fehler machen", language: "de", way: "produce" } };
+  const { sheet } = draw(state, { ...SETTINGS, learn: { gaps: true } }, { tools });
+  document.body.append(sheet);
+  try {
+    const field = sheet.querySelector(".gap-field");
+    assert.ok(field.matches(".row.gap-shut"));
+    assert.strictEqual(field.querySelector(".term").textContent, "einen Fehler machen");
+    assert.strictEqual(field.querySelector(".grammar").textContent, "neutral");
+    assert.ok(field.querySelector(".gap-symbol svg"));
+    assert.strictEqual(sheet.querySelectorAll(".gap-field").length, 1, "the other lines shown");
+    assert.deepStrictEqual(asked, [["einen Fehler machen", { way: "produce", quiz: "gap" }]]);
+    field.querySelector(".w").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    assert.ok(!field.classList.contains("gap-shut"));
+    const answers = document.querySelectorAll(".row-menu .word-menu-answers .row-button");
+    assert.strictEqual(answers.length, 3);
+    assert.ok(!answers[0].closest(".practice-answers"), "the reviews' buttons");
+    answers[2].click();
+    assert.strictEqual(document.querySelector(".row-menu"), null, "an answer closes the menu");
+    assert.strictEqual(state.gap.open, true);
+  } finally {
+    closeRowMenu();
+    sheet.remove();
+  }
+});
+
+test("what is left out is blurred where it stands, with no ground of its own: the hover's ground shows on it as on any word, and the symbol stands in the middle of the words, not of the field", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const tools = { ...TOOLS, card: () => {}, cardFor: () => true, words: {
+    hidden: () => false, hide: () => {}, carded: () => false,
+    menu: (language, words) => ({ word: words[0], language, meanings: [], status: "", answers: { ask: "", grade: 0, fixed: false }, other: false }),
+    answer: () => {},
+  } };
+  const gaps = { ...SETTINGS, learn: { gaps: true } };
+  const style = document.createElement("style");
+  style.textContent = await readFile(new URL("../../src/ui/style.css", import.meta.url), "utf8");
+  document.head.append(style);
+  const app = document.getElementById("app");
+  const word = draw(reading({ gap: { panel: 2, at: { start: 40, end: 49 }, word: "the agreement", language: "en", way: "produce" } }), gaps, { tools }).sheet;
+  const line = draw({ ...SHORT(), gap: { panel: 1, line: 1, word: "einen Fehler machen", language: "de", way: "produce" } }, gaps, { tools }).sheet;
+  const plainEntry = SHORT();
+  plainEntry.panels[1] = { code: "de", name: "Deutsch", status: "ready", text: "ins Fettnäpfchen treten" };
+  const plain = draw({ ...plainEntry, gap: { panel: 1, word: "ins Fettnäpfchen treten", language: "de", way: "produce" } }, gaps, { tools }).sheet;
+  app.append(word, line, plain);
+  try {
+    const covered = word.querySelector("[data-gap=word] .w");
+    const seen = window.getComputedStyle(covered);
+    assert.strictEqual(seen.color, "rgba(0, 0, 0, 0)");
+    assert.ok(seen.textShadow && seen.textShadow !== "none", "blurred");
+    assert.ok(!/gap-ground/.test(seen.backgroundColor + seen.background), "no ground of its own");
+    covered.classList.add("glance-lit");
+    assert.ok(/lift-strong|rgba/.test(window.getComputedStyle(covered).background), "the hover's ground on it");
+    assert.ok(word.querySelector("[data-gap=word] > .gap-symbol"), "the symbol over the word");
+    const field = line.querySelector(".gap-field");
+    assert.ok(field.querySelector(".row-head > .term.gap-words > .gap-symbol"), "the symbol in the middle of the line's term");
+    assert.strictEqual(window.getComputedStyle(field.querySelector(".term .w")).color, "rgba(0, 0, 0, 0)");
+    assert.notStrictEqual(window.getComputedStyle(field.querySelector(".grammar")).color, "rgba(0, 0, 0, 0)", "the note in sight");
+    assert.notStrictEqual(window.getComputedStyle(field.querySelector(".gap-symbol")).color, "rgba(0, 0, 0, 0)", "the symbol not blurred away");
+    const frame = plain.querySelector(".gap-field");
+    const gathered = frame.querySelector(".box.words > .gap-words");
+    assert.ok(gathered?.querySelector(".gap-symbol"), "a plain line's words gathered round the symbol");
+    assert.strictEqual(gathered.textContent, "ins Fettnäpfchen treten");
+  } finally {
+    closeRowMenu();
+    word.remove(); line.remove(); plain.remove(); style.remove();
+  }
 });

@@ -134,6 +134,20 @@ test("resting on a word of the original shows what it became and lights both pla
   assert.deepStrictEqual(drawn.lit(1), ["focht", "an"], "two stretches where the translation parts them");
 });
 
+test("over a word whose meaning is left out of the reader's own panel and still covered, nothing is written; uncovered, the sign is back", async () => {
+  const at = { start: GERMAN.indexOf("die Regierung"), end: GERMAN.indexOf("die Regierung") + 13 };
+  const gap = { panel: 1, at, also: [], word: "el gobierno", language: "es", way: "recognize" };
+  const drawn = view(reading({ gap }));
+  await drawn.hover(0, "gobierno");
+  assert.ok(!drawn.sign.classList.contains("shown"));
+  assert.deepStrictEqual(drawn.lit(0), ["el gobierno"], "its places still light up");
+  await drawn.hover(0, "acuerdo");
+  assert.strictEqual(drawn.sign.textContent, "das Abkommen", "another word as ever");
+  drawn.update(reading({ gap: { ...gap, open: true } }));
+  await drawn.hover(0, "gobierno");
+  assert.strictEqual(drawn.sign.textContent, "die Regierung");
+});
+
 test("with the sign switched off the places still light up, and nothing is written", async () => {
   /* author 2026-11-11: the setting is the sign's alone. */
   const drawn = view(reading(), () => false);
@@ -461,4 +475,35 @@ test("a press where nothing is picked leaves the lights as they are", async () =
   drawn.press(1, "Regierung");
   assert.deepStrictEqual(drawn.lit(0), ["el gobierno"]);
   assert.deepStrictEqual(drawn.lit(1), ["die Regierung"]);
+});
+
+test("the pointer on a word of a stretch left out and still covered lights that word's counterparts, and says over it only the reader's words", async () => {
+  const words = { hidden: () => false, hide() {}, carded: () => false, answer() {},
+    menu: () => ({ word: "the agreement", language: "en", meanings: ["das Abkommen"], status: "", answers: null, other: false }) };
+  Object.assign(SETTINGS, { learn: { gaps: true } });
+  Object.assign(TOOLS, { words, card() {}, cardFor: () => true });
+  try {
+    const drawn = view(reading({
+      gap: { panel: 2, at: { start: ENGLISH.indexOf("the agreement"), end: ENGLISH.length - 1 }, word: "the agreement", language: "en", way: "produce" },
+      glance: wideGlance([
+        "Ayer | Gestern | Yesterday",
+        "el | die | the",
+        "gobierno | Regierung | government",
+        "impugnó | focht ... an | challenged",
+        "el | das | the",
+        "acuerdo | Abkommen | agreement",
+      ].join("\n")),
+    }));
+    const covered = [...drawn.sheet.querySelectorAll(".gap-shut .w")];
+    assert.deepStrictEqual(covered.map((one) => one.textContent), ["the", "agreement"]);
+    covered[1].dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, GLANCE_DELAY + 30));
+    assert.deepStrictEqual(drawn.lit(0), ["el acuerdo"]);
+    assert.deepStrictEqual(drawn.lit(1), ["das Abkommen"]);
+    assert.ok(!/agreement/.test(drawn.sign.textContent), "never the covered word");
+  } finally {
+    delete SETTINGS.learn;
+    Object.assign(TOOLS, { card: null, cardFor: () => false });
+    delete TOOLS.words;
+  }
 });

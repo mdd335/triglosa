@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.1.0
+
+### New
+- iPhone: Triglosa can be the iPhone's translation app. *Translate* on selected text in any app opens Triglosa's reading over it, with both translations, the underlined terms and a tap on a word; copy the translation or put it in place of the selection, or make a flashcard. Choose it in the iPhone's settings under Triglosa, *Default Translation App*.
+- Learning while translating: the vocabulary button of a word you know opens a menu with its meanings, where you can say whether you knew it, as in the reviews. Switched on in the learning settings, a translation now and then covers one of the words you are learning, or, where the text is in a language you learn, its meaning in your own; click or tap it to see it.
+- Reviews: another word of your vocabulary with the same meaning is named after “≠”, so you know which one is meant; words written almost alike are named; and every second time, one of a word's several meanings is covered.
+- Vocabulary: an AI chatbot can put together new words for you from a prompt in the settings. An import can be given a name, shown by the filter and removed at once with a way back; the filter also shows the words learned in one direction or both, and your own or imported ones. New words you created come before imported ones, so a large deck from Anki no longer holds back the words from your own reading.
+- AI model: the new setting *Thinking* decides how far the model thinks before it answers. *Thorough* is more accurate for verb forms and dictionary mode, but slower and more expensive; *Up to the model* makes models usable whose thinking cannot be switched off.
+- Windows and Mac: other programs can send a text to Triglosa with the link `triglosa://read?text=…`, which translates it as if you had selected it and pressed the shortcut.
+- iPhone: the vocabulary can be exported and imported as on a computer, in the settings under *Vocabulary*.
+
+### Changed
+- A new app icon: the three lines of a translation. On the iPhone, the Home Screen icon can also be dark or light, under *Appearance* in the settings.
+- *Verbs* is now *Verb forms* and shows only forms that are hard at your level; at level C2 the section is left out.
+- Terms give a meaning as a dictionary lists it, with a verb's or an expression's base form after an arrow; in dictionary mode, a word with one common meaning mostly gets one line.
+- Reviews: a new word is asked from the language you learn first, and where more are ready than the day's limit, those you most likely still know come first. A word counts as often forgotten once you have forgotten it eight times after learning it, as Anki counts. Speaking words aloud is switched by a loudspeaker in the reviews.
+- Import: the preview tells words with learning history from new ones and lets you choose, for words you already have, whether to keep yours or take the file's; your learning history stays either way. The prompt for bringing cards from Anki asks what to do with cards you never studied.
+- AI model: under *Any provider*, each provider keeps its own API key, model and *Thinking*; before, the last provider's key was sent to a newly chosen one. OpenRouter no longer offers a free model. *Test connection* says when a local model keeps every text on your computer.
+- iPhone: touching and holding a word marks it, as elsewhere on the iPhone; slide sideways to mark more. A quick tap still looks a word up at once.
+- Settings: syncing that keeps failing, or a full iCloud storage, puts a warning sign after *Syncing*.
+
+### Fixed
+- Translations: where the AI model could not be reached, *Try again* now always stands under the message, also where Apple translated in its place; pressed, only what is missing is asked again.
+- Terms are explained in your own language far more reliably where it is close to the text's, such as an Italian text for a Portuguese reader.
+- Practice sentences: your answer is no longer judged against a word of your vocabulary that only happens to appear elsewhere in the sentence.
+- Reviews: after an answer the next flashcard comes at once, and a quick second tap no longer answers it too. The numbers of words ready are brought up to date when a new learning day begins, also with the app left open overnight.
+- Import: a file no longer replaces the meanings, notes or learning state of words you already have unless you choose so, and words starting with a hyphen, such as *-jährig*, are no longer left out.
+- AI model: Claude Sonnet 5.5 no longer returns empty or cut-off answers, a model OpenRouter does not offer under your privacy settings is said as such, and a missing or wrong API key is no longer blamed on the model name.
+- Mac: on macOS 27.3 the settings name the permission as System Settings does and read selected text where you allowed only some apps. Windows opened from full screen take you to where they open, and quitting from the Dock or by shutting down also ends the translation helper.
+- Paragraphs no longer run together when a text is taken from Word and similar programs, nor, on Windows, when a translation is inserted into a plain text field.
+- Terms in a further language you learn beyond the third, such as Dutch as your fourth, now offer a flashcard and are explained at its level.
+- Flashcards: one saved or closed takes you back to the window you opened it from, also to another program after the shortcut.
+- iPhone: the vocabulary and the settings no longer jump while syncing, and a flashcard from the share menu or Control Center opens on the first try.
+
 ## 1.0.1
 
 ### New

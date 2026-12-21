@@ -113,3 +113,11 @@ export function takeOver(handed) {
   for (const entry of readings) delete entry.shown;
   return { readings, place: shown === -1 ? readings.length : shown, pending: parsed?.pending || null };
 }
+
+/* The handed-over readings of exactly this text: what the app takes from
+   the translation sheet, and what the sheet takes back from itself where
+   its page was loaded anew. Shown only where keptReading finds them, under
+   the settings they were made with. */
+export function readingsOf(handed, text) {
+  return takeOver(handed).readings.filter((entry) => entry.draft === text);
+}

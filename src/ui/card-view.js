@@ -17,6 +17,7 @@ import { buttonRow, element, endingButton, footNote, relabel, rowButton, select 
 import { languageLabel } from "../languages/index.js";
 import { faultOf } from "../faults.js";
 import { directionChoices, faultText } from "./labels.js";
+import { settingsLink } from "./settings-link.js";
 
 /* Whether the explanation has somewhere to go in Anki. Said under the field
    rather than swallowed: without it the lines the reader just corrected
@@ -140,7 +141,7 @@ export function renderCard(host, card, { text, reader, languages = [], anki, lea
      Anki. */
   const form = cardForm(card, { ...cardOf(card), ...(card.base ? { base: card.base } : {}) }, {
     text, reader, mostLines, onLanguage: (code) => { onLanguage?.(code); relanguaged(); }, suggest: suggest && withSides(suggest, card, (error) => faultText(reader, faultOf(error)) || text.noAnswer),
-    noteHint: unmapped(anki) ? text.cardNoteUnmapped : "",
+    noteHint: unmapped(anki) ? text.cardNoteUnmapped(settingsLink(text, "cards")) : "",
     findBase: learn?.findBase || null,
     fill: fill || null,
     check: check || null,
@@ -148,6 +149,8 @@ export function renderCard(host, card, { text, reader, languages = [], anki, lea
     correct: correct || null,
     /* A new card's word or meaning arrow brings examples, as the switch says (author 2026-12-06). */
     examplesOnArrow: !!suggest?.example && suggest.cardExamples === true,
+    /* The word as it came in: the form met in the text, or what was selected. */
+    metAs: card.seen || card.term || "",
     onFault: (message) => { if (message) say(message, true); },
   });
   sheet.append(form.node);

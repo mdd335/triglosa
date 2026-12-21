@@ -140,7 +140,7 @@ export function agreedForeign(top, leader) {
    when the text is in none of them, in which case name carries the language's
    name for display, and tag its code where the platform knows that name. */
 export async function detectLanguage(text, options) {
-  const found = asConfigured(await detectAmongAll(text, options), options.languages);
+  const found = asConfigured(await detectAmongAll(text, options), options.languages, options.moreLanguages);
   return ownWhereAnotherIsNamed(found, text, options);
 }
 
@@ -164,10 +164,12 @@ export function ownWhereAnotherIsNamed(found, text, { languages, reader }) {
 
 /* A language without a pack that the reader set as one of their own is a
    language of the app's for them: it takes its own panel, its level and the
-   sections its place in the list gives it. */
-export function asConfigured(found, languages) {
+   sections its place in the list gives it. A further learned language
+   (`more`) is never preferred by detection, but once a text is named as it,
+   it is the reader's too: its terms get cards and its level. */
+export function asConfigured(found, languages, more = []) {
   const known = found.iso || found.tag || "";
-  if (found.code || !known || !(languages || []).slice(1).includes(known)) return found;
+  if (found.code || !known || ![...(languages || []).slice(1), ...(more || [])].includes(known)) return found;
   return { ...found, code: known };
 }
 

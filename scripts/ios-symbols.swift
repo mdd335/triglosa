@@ -26,8 +26,6 @@ struct Symbol: Decodable {
   /* Per layer: drawn in the secondary tone; a badge, outside the margins. */
   let secondary: [Bool]
   let badge: [Bool]
-  /* Per layer: left out where one tone is drawn (it fills a hole). */
-  let hiddenAlone: [Bool]
   /* Where one tone of it is wanted as a picture: a share action's icon. */
   let png: String?
 }
@@ -115,7 +113,7 @@ for symbol in symbols {
    app's own icon's shape stood there, centred on the whole. */
 for (index, symbol) in symbols.enumerated() {
   guard let file = symbol.png else { continue }
-  let layers = drawn[index].enumerated().filter { !symbol.hiddenAlone[$0.offset] }.map(\.element)
+  let layers = drawn[index]
   let box = layers.map(\.boundingBoxOfPath).filter { !$0.isNull }.reduce(CGRect.null) { $0.union($1) }
   let side = 1024, room: CGFloat = 820
   let scale = room / max(box.width, box.height)
@@ -136,7 +134,7 @@ for (index, symbol) in symbols.enumerated() {
 /* ---- The look before a build ---- */
 
 if CommandLine.arguments.count > 1 {
-  let others = ["book.fill", "arrow.right.circle.fill", "rectangle.badge.plus", "text.viewfinder",
+  let others = ["arrow.right.circle.fill", "rectangle.badge.plus", "text.viewfinder",
                 "qrcode.viewfinder", "flashlight.off.fill", "note.text.badge.plus", "list.bullet.rectangle.fill"]
   let cell: CGFloat = 220, columns = 4
   let count = symbols.count + others.count

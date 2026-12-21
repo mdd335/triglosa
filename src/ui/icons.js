@@ -49,6 +49,10 @@ const PATHS = {
   remove: '<path d="M3 4.5h10M6.3 4.5V3h3.4v1.5M4.4 4.5l.6 8.5h6l.6-8.5"/>',
   /* A loudspeaker with one wave in front of it: the word said aloud. */
   speak: '<path d="M2.5 6.2h2.2L8 3.5v9L4.7 9.8H2.5z"/><path d="M10.6 5.6a3.4 3.4 0 0 1 0 4.8M12.4 3.9a5.8 5.8 0 0 1 0 8.2"/>',
+  /* The same loudspeaker with a cross in place of its waves (author
+     2026-12-18, of five drafts): words not said by themselves in the
+     reviews. */
+  speakOff: '<path d="M2.5 6.2h2.2L8 3.5v9L4.7 9.8H2.5z"/><path d="m10.6 6.2 3.6 3.6M14.2 6.2l-3.6 3.6"/>',
   /* A magnifying glass: the web search. */
   search: '<circle cx="7" cy="7" r="4.3"/><path d="m10.2 10.2 3.3 3.3"/>',
   /* A clipboard, its clip across the board's top edge: what was copied, as
@@ -77,6 +81,11 @@ const PATHS = {
      button stands, at the top right, and the two written buttons below are
      then only the two that do something. */
   close: '<path d="M4 4l8 8M12 4l-8 8"/>',
+  /* A wave, between the cross and the tick: known with trouble. */
+  unsure: '<path d="M2 8.5c1.5-2.4 3-2.4 4 0s2.5 2.4 4 0 2.5-2.4 4 0"/>',
+  /* Two arrows out to opposite corners, as the system draws "larger": the
+     translation sheet pulled up to its full height. */
+  expand: '<path d="M9.5 2.5h4v4M13.5 2.5 9.2 6.8M6.5 13.5h-4v-4M2.5 13.5l4.3-4.3"/>',
   /* A pushpin, its body a part of its own: pinned, it fills in. */
   pin: '<path class="pin-body" d="M5.5 2.5h5M6.6 2.5v3.8L4.5 9.5h7L9.4 6.3V2.5"/><path d="M8 9.5v4"/>',
   /* An eye struck through: a word no longer shown among the terms. */
@@ -103,10 +112,9 @@ const PATHS = {
   /* The reviews in cards: a card, as the card symbol draws it, with a tick
      — asked and known (author 2026-11-17). */
   review: '<rect x="1.4" y="3.3" width="13.2" height="9.4" rx="1.8"/><path d="M5.2 8.1 7.1 9.9 10.6 6.3"/>',
-  /* The reviews in sentences, a little story: the open book of the menu
-     bar's symbol (src-tauri/icons/tray.svg), so that the app has one book
-     (author 2026-11-17). Drawn on that symbol's own grid, scaled into the
-     square, its stroke kept. */
+  /* The reviews in sentences, a little story: an open book
+     (author 2026-11-17). Drawn on its own 24-unit grid, scaled
+     into the square, its stroke kept. */
   story: '<g transform="translate(-1 -1) scale(0.75)"><path vector-effect="non-scaling-stroke" d="M3.6 6.8Q3.6 4.6 5.69 5.3L11.24 7.15Q12 7.4 12.76 7.15L18.31 5.3Q20.4 4.6 20.4 6.8L20.4 14.4Q20.4 16.6 18.31 17.3L13.71 18.83Q12 19.4 10.29 18.83L5.69 17.3Q3.6 16.6 3.6 14.4Z"/><path vector-effect="non-scaling-stroke" d="M12 8.3 12 17.4"/></g>',
   /* A quotation mark with a plus: one more example sentence under the longer
      explanation. */
@@ -125,6 +133,12 @@ const PATHS = {
   /* Nearly equal, as a dictionary marks a word of like meaning: the
      related words' sign in place of their name (author 2026-11-27). */
   synonyms: '<path d="M3 6.4c1.6-1.4 3.4-1.4 5 0s3.4 1.4 5 0M3 10.6c1.6-1.4 3.4-1.4 5 0s3.4 1.4 5 0"/>',
+  /* The sign for unequal: not this word, though its meaning is the same. */
+  notThis: '<path d="M3 6h10M3 10h10M10.6 3.4 5.4 12.6"/>',
+  /* Two arrows passing: a word easily mixed up with another written all
+     but alike — apart from ≠, which names another word of the same
+     meaning (author 2026-12-21). */
+  mixedUp: '<path d="M3 5.5h10M10.5 3 13 5.5 10.5 8M13 10.5H3M5.5 8 3 10.5 5.5 13"/>',
   swap: '<path d="M5 3.5v9M2.8 10.3 5 12.5l2.2-2.2M11 12.5v-9M8.8 5.7 11 3.5l2.2 2.2"/>',
   sort: '<path d="M5 12.5v-9M2.8 5.7 5 3.5l2.2 2.2M11 3.5v9M8.8 10.3 11 12.5l2.2-2.2"/>',
   /* A globe with a plus: one more language — a reading's third panel, a
@@ -175,6 +189,9 @@ const PATHS = {
     + '<path d="M4.2 6.7h.4M6.7 6.7h.4M9.2 6.7h.4M11.7 6.7h.4M5.2 9.4h5.6"/>',
   /* Two arrows round each other: the devices kept alike. */
   sync: '<path d="M12.9 6.2A5.1 5.1 0 0 0 3.4 5.2"/><path d="M3.1 2.6v2.8h2.8"/><path d="M3.1 9.8a5.1 5.1 0 0 0 9.5 1"/><path d="M12.9 13.4v-2.8h-2.8"/>',
+  /* A triangle with an exclamation mark, every corner soft: something
+     here needs the reader (syncing that keeps failing). */
+  warning: '<path d="M6.9 3.5Q8 1.7 9.1 3.5L14.3 12.4Q15.3 14.3 13.2 14.3H2.8Q0.7 14.3 1.7 12.4Z"/><path d="M8 6.9v3M8 12h.01"/>',
   /* A circled i: about the app. */
   about: '<circle cx="8" cy="8" r="5.6"/><path d="M8 7.4v3.6M8 5.1h.01"/>',
   /* A heart: the boxes asking a favour (rating, feedback, the anonymous count). */

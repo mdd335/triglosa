@@ -53,6 +53,27 @@ test("every prompt has its place on the pages on a translation and on the learni
   assert.deepEqual(staleRequests(pages, promptNames()), []);
 });
 
+test("a staged change is held against the page that shows who it asks", async () => {
+  const { pagesToReread } = await import("../../scripts/check.mjs");
+  const pages = { "docs/behind-a-translation.md": "| Q2 | translate |\n", "docs/behind-the-learning.md": "| Q21 | notes |\n" };
+  const requests = { translatePrompt: "Q2", cardNotesPrompt: "Q21" };
+  const prompts = { "src/prompts/card.js": ["cardNotesPrompt"], "src/prompts/translation.js": ["translatePrompt"] };
+  const reread = (diff) => Object.fromEntries([...pagesToReread(diff, { pages, requests, prompts })].map(([page, why]) => [page, [...why]]));
+  const diff = (file, hunk, ...lines) => [`--- a/${file}`, `+++ b/${file}`, `@@ -1 +1 @@${hunk}`, ...lines].join("\n");
+
+  assert.deepEqual(reread(diff("src/memory.js", "", "+  const due = card.due;")), {});
+  assert.deepEqual(reread(diff("src/ask.js", " async function notes(", "+    system: cardNotesPrompt({")),
+    { "docs/behind-the-learning.md": ["cardNotesPrompt"] });
+  assert.deepEqual(reread(diff("src/prompts/translation.js", " export function translatePrompt({ target }) {", "+    Keep the paragraphs.")),
+    { "docs/behind-a-translation.md": ["translatePrompt"] });
+  assert.deepEqual(reread(diff("src/prompts/card.js", " function shared(", "+  const x = 1;")),
+    { "docs/behind-the-learning.md": ["cardNotesPrompt"] });
+  assert.deepEqual(reread(diff("src/run.js", "", "-  const plain = await translation.translate(text);")),
+    { "docs/behind-a-translation.md": ["translation.translate"] });
+  assert.deepEqual(reread(diff("src/practice.js", "", "+  const slices = translation.slice(story);")),
+    { "docs/behind-the-learning.md": ["translation.slice"] });
+});
+
 test("the README holds the headings the app links to", async () => {
   const { readFileSync } = await import("node:fs");
   const { INSTALL_URL, MODEL_HELP_URL } = await import("../../src/updates.js");

@@ -15,10 +15,10 @@ import { loadSettings, saveSettings } from "../platform/store.js";
 import { loadApiKey, saveApiKey } from "../platform/keychain.js";
 import { closeSettings, onPageAsked, onSettingsChanged, setWindowTitle, settingsChanged } from "../platform/windows.js";
 import { labels, windowTitle } from "./labels.js";
-import { openPage, settingsView } from "./settings-view.js";
-import { closeOnKeys, drawnWhenNotWriting, quietContextMenu, replaceKeepingScroll, watchButtonRows } from "./elements.js";
+import { openPage, settingsView, showSynced } from "./settings-view.js";
+import { closeOnKeys, drawnAfterPress, drawnWhenNotWriting, quietContextMenu, replaceKeepingScroll, watchButtonRows } from "./elements.js";
 import { createMemoryStore } from "../platform/memory.js";
-import { cardLanguagesIn, meaningLanguagesIn, withMeaningLanguages } from "../memory.js";
+import { cardLanguagesIn, importedLanguagesIn, meaningLanguagesIn, withMeaningLanguages } from "../memory.js";
 import { changedOnto } from "../settings.js";
 import { onSynced, syncState } from "../platform/sync.js";
 
@@ -28,6 +28,7 @@ let apiKey = await loadApiKey(settings);
 const memory = createMemoryStore();
 let kept = await memory.load();
 let cardLanguages = cardLanguagesIn(kept);
+let importedLanguages = importedLanguagesIn(kept);
 /* What the last sync found, which the reading window writes (sync.js). */
 let synced = await syncState();
 
@@ -39,7 +40,7 @@ function draw() {
      as they stand when it does (a sync may have come in between). */
   const drawn = settings;
   setWindowTitle(windowTitle(labels(settings.languages[0]).settings));
-  replaceKeepingScroll(root, settingsView({ settings, apiKey, cardLanguages, cardsWritten: meaningLanguagesIn(kept, settings.languages[0]), synced }, {
+  replaceKeepingScroll(root, settingsView({ settings, apiKey, cardLanguages, importedLanguages, cardsWritten: meaningLanguagesIn(kept, settings.languages[0]), synced }, {
     onChange: async (next) => {
       /* The pin is set in the reading window, the first steps are put away
          in their own and a card remembers its language, any of which may
@@ -57,7 +58,7 @@ function draw() {
       settings = await saveSettings({ ...laid, pinned: stored.pinned, welcome: stored.welcome, cards: { ...laid.cards, language: stored.cards.language } });
       /* Another way to the model has a key of its own. */
       apiKey = await loadApiKey(settings);
-      draw();
+      drawOwn();
       /* After the redraw, not before: the other window re-registers the
          shortcut when this arrives, and it has to be the one now standing in
          the field. */
@@ -65,7 +66,7 @@ function draw() {
     },
     onKeyChange: async (next) => {
       apiKey = await saveApiKey(next, settings);
-      draw();
+      drawOwn();
       /* The reading window holds the key it read when it last heard of a
          change; without this a key pasted last, with this window left open,
          is refused there as no key. */
@@ -73,6 +74,11 @@ function draw() {
     },
   }), ".settings");
 }
+
+/* What the page changed itself is drawn at once, or after a press that
+   is under way: the change may be a field saved as a button took the
+   focus, and that button's click has to land. */
+const drawOwn = drawnAfterPress(root, draw);
 
 draw();
 
@@ -83,16 +89,18 @@ const drawFromOutside = drawnWhenNotWriting(root, draw);
 await memory.onChanged((next) => {
   const fresh = cardLanguagesIn(next);
   const written = (list) => JSON.stringify(meaningLanguagesIn(list, settings.languages[0]));
-  const same = fresh.join() === cardLanguages.join() && written(next) === written(kept);
+  const imported = importedLanguagesIn(next);
+  const same = fresh.join() === cardLanguages.join() && imported.join() === importedLanguages.join() && written(next) === written(kept);
   kept = next;
   if (same) return;
   cardLanguages = fresh;
+  importedLanguages = imported;
   drawFromOutside();
 });
 
 await onSynced((state) => {
   synced = state;
-  drawFromOutside();
+  if (!showSynced(state)) drawFromOutside();
 });
 
 /* A card's "choose a deck" adds its language to the settings and then opens

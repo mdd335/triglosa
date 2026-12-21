@@ -4,6 +4,8 @@
 # one Partner Center gave the app, and must not change. The startup task is
 # declared turned off and has the id login.rs asks for (`TASK`); the app's own
 # switch turns it on, and the system starts the app by it without arguments.
+# The app's own address, triglosa://, starts it with the address as its
+# argument, as the installer's entry does (src-tauri/windows/hooks.nsh).
 param(
   [string]$Release = "src-tauri\target\release",
   [string]$Out = "$Release\bundle\store"
@@ -39,9 +41,10 @@ $icon.Dispose()
 <?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
          xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
          xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-         IgnorableNamespaces="uap uap5 rescap">
+         IgnorableNamespaces="uap uap3 uap5 rescap">
   <Identity Name="Triglosa.Triglosa"
             Publisher="CN=93292095-B9D2-42D0-8C18-82BA5BF8D343"
             Version="$version.0"
@@ -71,6 +74,11 @@ $icon.Dispose()
                           Square150x150Logo="Assets\Square150x150Logo.png"
                           Square44x44Logo="Assets\Square44x44Logo.png" />
       <Extensions>
+        <uap3:Extension Category="windows.protocol">
+          <uap3:Protocol Name="triglosa" Parameters="&quot;%1&quot;">
+            <uap:DisplayName>Triglosa</uap:DisplayName>
+          </uap3:Protocol>
+        </uap3:Extension>
         <uap5:Extension Category="windows.startupTask" Executable="Triglosa.exe" EntryPoint="Windows.FullTrustApplication">
           <uap5:StartupTask TaskId="TriglosaStartup" Enabled="false" DisplayName="Triglosa" />
         </uap5:Extension>

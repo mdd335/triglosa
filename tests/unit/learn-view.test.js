@@ -11,7 +11,8 @@ globalThis.document = dom.window.document;
 globalThis.MouseEvent = dom.window.MouseEvent;
 globalThis.Node = dom.window.Node;
 
-const { dueText, learnView, languagesOf, levelOfEntry, listed, meaningCell, meaningsThatFit, removedNoteKept, showMeanings, whenReaderMovesOn } = await import("../../src/ui/learn-view.js");
+const { answersHelp, dueText, learnView, languagesOf, levelOfEntry, listed, meaningCell, meaningsThatFit, removedNoteKept, showMeanings } = await import("../../src/ui/learn-view.js");
+const { whenReaderMovesOn } = await import("../../src/ui/elements.js");
 const element = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
 const { LEARNING, emptyMemory, entryFor, isHidden, withCard, withHiding, withWord } = await import("../../src/memory.js");
 const { GRADES, createSchedule } = await import("../../src/schedule.js");
@@ -78,7 +79,8 @@ test("the list is a table: the word, its meaning, when it came, how well it sits
   assert.ok(!find.querySelector(".learn-filter.on"));
   const filter = find.querySelector(".learn-filter select");
   assert.deepStrictEqual([...filter.options].map((one) => one.textContent),
-    [de.vocabularyAll, de.vocabularyLearning, de.vocabularyWaiting, de.vocabularyForgotten, de.vocabularyNotLearning, de.vocabularyHiddenInTerms]);
+    [de.vocabularyAll, de.vocabularyLearning, de.directionBoth, de.directionOnly("Spanisch", "Deutsch"), de.directionOnly("Deutsch", "Spanisch"),
+      de.vocabularyWaiting, de.vocabularyForgotten, de.vocabularyNotLearning, de.vocabularyHiddenInTerms]);
   rows[1].click();
   assert.strictEqual(shown[0].word, "la fianza");
   filter.value = "hidden";
@@ -706,7 +708,7 @@ test("on a phone the list's order is chosen beside its search, and its first pag
     assert.ok(!page.querySelector(".learn-filters"));
     const filter = find.querySelector(".learn-filter select");
     assert.strictEqual(filter.getAttribute("aria-label"), de.vocabularyFilter);
-    assert.strictEqual(filter.options.length, 6);
+    assert.strictEqual(filter.options.length, 9);
     assert.ok(!find.querySelector(".learn-filter-name"), "the symbol alone");
     assert.ok(!find.querySelector(".learn-filter.on"));
     filter.value = "hidden";
@@ -963,4 +965,89 @@ test("every way back is named after where it leads", () => {
   assert.strictEqual(back(draw({ word: "zanjar", fromReview: true }).page), de.reviewBack);
   assert.strictEqual(back(draw({ word: "zanjar" }).page), de.learn);
   assert.strictEqual(back(draw({ word: "zanjar" }, { part: "learning" }).page), de.sheetBack);
+  /* Opened from another word's example: back to that word, step by step,
+     the first leading where its own way back leads (author 2026-12-17). */
+  const picked = draw({ word: "zanjar", fromReview: true, before: ["acuerdo", "la fianza"] });
+  assert.strictEqual(back(picked.page), de.sheetBack);
+  picked.page.querySelector(".way-back").click();
+  assert.deepStrictEqual([picked.shown[0].word, picked.shown[0].before, picked.shown[0].fromReview], ["la fianza", ["acuerdo"], true]);
+  /* Even asked from a reading on a phone. */
+  const outside = draw({ word: "zanjar", fromOutside: true, before: ["la fianza"] }, { leave: () => assert.fail("left") });
+  outside.page.querySelector(".way-back").click();
+  assert.strictEqual(outside.shown[0].word, "la fianza");
+});
+
+test("the list's filter holds the ways a word is learned, named as its page names them", () => {
+  const ways = (memory) => withWord(withWord(memory, { language: "es", word: "zanjar", direction: "recognize" }), { language: "es", word: "la fianza", direction: "produce" });
+  const words = (filter) => wordsIn(draw({ filter }, {}, ways(memoryOf())).page);
+  assert.deepStrictEqual(words("recognize"), ["zanjar"]);
+  assert.deepStrictEqual(words("produce"), ["la fianza"]);
+  assert.deepStrictEqual(words("both"), [], "a word not learned is in no way");
+  assert.deepStrictEqual(wordsIn(draw({ filter: "both" }).page), ["zanjar", "la fianza"], "the language's rule where the word says nothing");
+  const options = [...draw().page.querySelectorAll(".learn-filter option")].map((node) => node.textContent);
+  /* Right under the words learned (author 2026-12-18). */
+  assert.deepStrictEqual(options.slice(1, 5), [de.vocabularyLearning, de.directionBoth, de.directionOnly("Spanisch", "Deutsch"), de.directionOnly("Deutsch", "Spanisch")]);
+});
+
+test("the answers' question mark puts each answer behind the dot of its colour, for cards and sentences alike", () => {
+  const de = labels("de");
+  for (const sentences of [false, true]) {
+    const mark = answersHelp(de, sentences);
+    assert.deepStrictEqual([...mark.querySelectorAll(".help-meanings strong")].map((name) => [name.firstChild.dataset.tone, name.textContent]),
+      [["wrong", de.reviewWrong], ["hard", de.reviewHard], ["right", de.reviewRight]]);
+  }
+});
+
+/* Where a word came from (author 2026-12-18): its page says made or
+   imported, and the list's filter offers both only where some came by an
+   import. */
+test("a word's page says when it was made or imported, and the list filters by it where words were imported", () => {
+  const plain = draw({ word: "la fianza" }).page;
+  assert.ok(plain.querySelector(".learn-since").textContent.startsWith("Erstellt am"));
+  const options = (page) => [...page.querySelectorAll(".learn-filter option")].map((node) => node.textContent);
+  assert.ok(!options(draw().page).includes(de.vocabularyImported), "no imported words, no filter for them");
+  const memory = memoryOf();
+  const id = "es:zanjar";
+  const imported = { ...memory, words: { ...memory.words, [id]: { ...memory.words[id], imported: true } } };
+  assert.ok(draw({ word: "zanjar" }, {}, imported).page.querySelector(".learn-since").textContent.startsWith("Importiert am"));
+  assert.deepStrictEqual(options(draw({}, {}, imported).page).slice(-2), [de.vocabularyCreated, de.vocabularyImported]);
+  assert.deepStrictEqual(wordsIn(draw({ filter: "imported" }, {}, imported).page), ["zanjar"]);
+  assert.deepStrictEqual(wordsIn(draw({ filter: "created" }, {}, imported).page), ["la fianza", "acuerdo"]);
+  assert.deepStrictEqual(wordsIn(draw({ filter: "imported" }).page), ["zanjar", "la fianza", "acuerdo"], "where none were imported the filter holds all");
+});
+
+/* A word pack (author 2026-12-18): its words under a heading of their own
+   in the filter, its name on a word's page opening the pack, and the pack
+   taken off as a whole with the way back in one note. */
+test("a word pack is filtered by under its own heading, named on its words' page and taken off as a whole", () => {
+  const memory = memoryOf();
+  const packed = (id, pack, added) => ({ ...memory.words[id], imported: true, pack, added });
+  const withPacks = { ...memory, words: { ...memory.words, "es:zanjar": packed("es:zanjar", "Küche", START + 5 * DAY), "es:la fianza": packed("es:la fianza", "Recht", START + 6 * DAY) } };
+  const options = (page) => [...page.querySelectorAll(".learn-filter option")].map((node) => [node.textContent, node.disabled]);
+  assert.deepStrictEqual(options(draw({}, {}, withPacks).page).slice(-3), [[de.vocabularyPacks, true], ["Recht", false], ["Küche", false]], "the last brought in first");
+  assert.ok(!options(draw().page).some(([name]) => name === de.vocabularyPacks), "no packs, no heading");
+
+  const { page, shown } = draw({ filter: "pack:Küche" }, { removePack: (language, pack) => shown.push({ removed: [language, pack] }) }, withPacks);
+  assert.deepStrictEqual(wordsIn(page), ["zanjar"]);
+  assert.strictEqual(page.querySelector(".learn-filter.on .learn-filter-name").textContent, "Küche");
+  page.querySelector(".learn-pack-remove").click();
+  assert.deepStrictEqual(shown.at(-1).removed, ["es", "Küche"]);
+  assert.ok(!draw({}, {}, withPacks).page.querySelector(".learn-pack-remove"), "only a pack shown alone can go");
+  assert.deepStrictEqual(wordsIn(draw({ filter: "pack:Weg" }, {}, withPacks).page).length, 3, "a pack no longer there filters nothing out");
+
+  const word = draw({ word: "zanjar" }, {}, withPacks);
+  const since = word.page.querySelector(".learn-since");
+  assert.match(since.textContent, /^Importiert am .* aus „Küche“$/);
+  assert.strictEqual(since.querySelector(".learn-pack-link").textContent, "„Küche“", "the marks go with the name");
+  since.querySelector(".learn-pack-link").click();
+  assert.strictEqual(word.shown.at(-1).filter, "pack:Küche");
+  assert.strictEqual(word.shown.at(-1).word, "");
+
+  const back = [];
+  const gone = { language: "es", pack: "Küche", entries: [withPacks.words["es:zanjar"]] };
+  const note = draw({ removed: gone }, { restore: (removed) => back.push(removed) }, memory).page.querySelector(".learn-removed");
+  assert.ok(note.textContent.startsWith(de.packRemoved(1, "Küche", "Spanisch")));
+  assert.match(note.textContent, /\(Spanisch\)/, "the language the import was taken off in");
+  note.querySelector("button").click();
+  assert.strictEqual(back[0], gone);
 });

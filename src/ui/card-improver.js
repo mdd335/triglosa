@@ -4,7 +4,7 @@
    way it reads the settings. A fault is worded here, in the reader's
    language, so the card only has to show the sentence. */
 
-import { ensureTranslationHelper, modelFetch, spellingChecker, translationFetch } from "../platform/env.js";
+import { ensureTranslationHelper, languageIdentifier, modelFetch, spellingChecker, translationFetch } from "../platform/env.js";
 import { HELPER_URL, PAIR_DOWNLOADABLE, PAIR_UNSUPPORTED, createTranslationBackend } from "../platform/translation.js";
 import { loadApiKey } from "../platform/keychain.js";
 import { createLlmBackend } from "../platform/llm.js";
@@ -75,6 +75,13 @@ export function deviceCompleter(card, { reader = "", backend = null } = {}) {
    translation steps in on a card as it does in the panels, on the Mac and
    the iPhone; the fault stays said, and says that Apple translated. */
 const appleSteppingIn = (error) => !onWindows() && faultOf(error).kind === "unreachable";
+const byAppleInstead = (reader, error) => (faultOf(error).local ? labels(reader).localUnreachableByApple : labels(reader).unreachableByApple);
+
+/* The reader's model, asked the way they set it. */
+const modelOf = async (settings) => createLlmBackend(
+  { endpoint: settings.endpoint, apiKey: await loadApiKey(settings), model: settings.model, thinking: settings.thinking },
+  await modelFetch(),
+);
 
 export async function improverFor(settings, card) {
   /* A phone's reader allowed texts to go to this model, or none go. */
@@ -86,10 +93,7 @@ export async function improverFor(settings, card) {
     return completer;
   }
   if (!isChoosable(card.termLanguage) || !isChoosable(card.meaningLanguage)) return null;
-  const llm = createLlmBackend(
-    { endpoint: settings.endpoint, apiKey: await loadApiKey(settings), model: settings.model },
-    await modelFetch(),
-  );
+  const llm = await modelOf(settings);
   /* Made of the card form's own questions, as if its buttons were pressed
      (makeCard in ask.js, author 2026-11-22). */
   const examples = settings.learn?.cardExamples !== false;
@@ -102,7 +106,7 @@ export async function improverFor(settings, card) {
       if (appleSteppingIn(error)) {
         const apple = deviceCompleter(given, { reader: settings.languages?.[0] || "" });
         const made = apple ? await apple(given).catch(() => null) : null;
-        if (made) return { ...made, said: labels(settings.languages[0]).unreachableByApple };
+        if (made) return { ...made, said: byAppleInstead(settings.languages[0], error) };
       }
       throw new Error(said, { cause: error });
     }
@@ -128,8 +132,7 @@ export function fillerFor(settings, card, { backend = null } = {}) {
   const usable = () => isChoosable(card.termLanguage) && isChoosable(card.meaningLanguage) && card.termLanguage !== card.meaningLanguage;
   if (model) {
     let llm = null;
-    const ask = async () => (llm ||= createLlmBackend(
-      { endpoint: settings.endpoint, apiKey: await loadApiKey(settings), model: settings.model }, await modelFetch()));
+    const ask = async () => (llm ||= await modelOf(settings));
     let device = null;
     return async (request) => {
       const { kind, to, text, word: cardWord = "", meanings = "", language = "", sentence = "", own = [] } = request;
@@ -156,7 +159,7 @@ export function fillerFor(settings, card, { backend = null } = {}) {
       } catch (error) {
         if (appleSteppingIn(error)) {
           const value = await (device ||= deviceFiller(settings, card, { backend }))(request).catch(() => null);
-          if (value?.length) return { value, said: labels(reader).unreachableByApple };
+          if (value?.length) return { value, said: byAppleInstead(reader, error) };
         }
         throw new Error(faultText(reader, faultOf(error)), { cause: error });
       }
@@ -232,7 +235,7 @@ export async function spellerFor(settings, { speller = null, llm = null } = {}) 
       const offer = checkerOffer(text, verdicts, about);
       return offer ? { offer } : null;
     }
-    asked ||= createLlmBackend({ endpoint: settings.endpoint, apiKey: await loadApiKey(settings), model: settings.model }, await modelFetch());
+    asked ||= await modelOf(settings);
     const meant = await spellingFor(asked, { text, source: language }).catch(() => "");
     return meant ? { meant } : null;
   };
@@ -290,7 +293,7 @@ export function baseFinder(settings, { backend = null } = {}) {
     const term = String(word || "").trim();
     if (!term || !isChoosable(language)) return "";
     if (usesModel) {
-      llm ||= createLlmBackend({ endpoint: settings.endpoint, apiKey: await loadApiKey(settings), model: settings.model }, await modelFetch());
+      llm ||= await modelOf(settings);
       const { base, noun } = await cardBaseFormAndKind(llm, { word: await knowsSmall(term, language), source: language, meaning: bareMeanings(meaning), meaningLanguage });
       /* No headword for a word the base form question called no noun. */
       if (!base || !beside || noun === false) return base;
@@ -311,13 +314,7 @@ export function baseFinder(settings, { backend = null } = {}) {
 export async function suggesterFor(settings) {
   if (!settings.endpoint || (onPhone() && modelConsentFor(settings) !== true)) return null;
   let llm = null;
-  const model = async () => {
-    llm ||= createLlmBackend(
-      { endpoint: settings.endpoint, apiKey: await loadApiKey(settings), model: settings.model },
-      await modelFetch(),
-    );
-    return llm;
-  };
+  const model = async () => (llm ||= await modelOf(settings));
   const usable = (card) => isChoosable(card.termLanguage) && isChoosable(card.meaningLanguage)
     && card.termLanguage !== card.meaningLanguage;
   return {
@@ -367,7 +364,7 @@ export async function suggesterFor(settings) {
     async pick({ term, text, source }) {
       const question = { term, text, source, reader: settings.languages[0], others: [], inText: !!text };
       const key = answerKey({ settings, ...question });
-      return (await kept.held(key)) || kept.keep(await explainMarked(await model(), question), key);
+      return (await kept.held(key)) || kept.keep(await explainMarked(await model(), { ...question, identifier: await languageIdentifier() }), key);
     },
     /* The same word's answer where it is kept (kept-answers.js), else null:
        asked first, so a kept one is shown without a moment of waiting. */

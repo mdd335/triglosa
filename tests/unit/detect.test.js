@@ -367,6 +367,14 @@ test("a text named as a language the reader set takes that language, whoever nam
   assert.strictEqual(asConfigured({ code: "", tag: "de" }, languages).code, "");
 });
 
+test("a text named as a further learned language without a pack takes it too, so its terms get cards", () => {
+  /* Jonas, 2026-12-21: Dutch as his fourth language, and the terms of a
+     Dutch text had no card, no voice and no eye. */
+  assert.strictEqual(asConfigured({ code: "", iso: "nl", name: "Niederländisch" }, ["de", "fr", "it"], ["nl"]).code, "nl");
+  assert.strictEqual(asConfigured({ code: "", tag: "nl" }, ["de", "fr", "it"], ["nl"]).code, "nl");
+  assert.strictEqual(asConfigured({ code: "", iso: "da" }, ["de", "fr", "it"], ["nl"]).code, "");
+});
+
 test("the model is offered the reader's language without a pack, and its code is an answer", async () => {
   const prompt = detectPrompt({ languages: ["de", "nl"], reader: "de" });
   assert.ok(prompt.includes("nl (Dutch)"));

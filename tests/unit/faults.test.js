@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert";
 import { faultForStatus, faultForThrow, faultOf, keyStoreReadable } from "../../src/faults.js";
-import { faultText, labels } from "../../src/ui/labels.js";
+import { INTERFACE_LANGUAGES, faultText, labels } from "../../src/ui/labels.js";
 import { createLlmBackend } from "../../src/platform/llm.js";
 
 /* ---- which kind of failure it was ---- */
@@ -216,12 +216,56 @@ test("credit used up is said as such, not as busy", () => {
   }
 });
 
+test("a model the reader's privacy settings at the provider rule out is said as such, not as a wrong address", () => {
+  /* OpenRouter with "Zero Data Retention" on, for a model no provider of
+     which keeps nothing: a 404 that the address and the name are not to
+     blame for (a test persona, 2026-12-20). */
+  const detail = "No endpoints available matching your guardrail restrictions and data policy. Configure: https://openrouter.ai/settings/privacy";
+  assert.strictEqual(faultForStatus(404, detail).kind, "policy");
+  assert.strictEqual(faultForStatus(404, "No endpoints found matching your data policy (Free model publication)").kind, "policy");
+  assert.strictEqual(faultForStatus(404, "model not found").kind, "notFound");
+  for (const code of ["de", "en", "es", "fr", "it", "pt", "ru"]) {
+    const said = faultText(code, { kind: "policy", status: 404, detail });
+    assert.ok(said.includes(`(404: ${detail})`), code);
+    assert.ok(!said.includes("/v1"), code);
+    assert.ok(said.includes(labels(code).settings.toLowerCase()) || said.includes(labels(code).settings), code);
+  }
+});
+
+test("a 404 suggests the missing /v1 only where the address has no version yet", () => {
+  /* OpenRouter's address has one; the reader typed none there (a test
+     persona, 2026-12-20). */
+  for (const address of ["https://openrouter.ai/api/v1", "https://api.openai.com/v1", "https://generativelanguage.googleapis.com/v1beta/openai"]) {
+    const found = faultForStatus(404, "model not found", { address });
+    for (const code of ["de", "en", "es", "fr", "it", "pt", "ru"]) assert.ok(!faultText(code, found).includes("/v1"), `${code} ${address}`);
+  }
+  const bare = faultForStatus(404, "", { address: "http://127.0.0.1:1234" });
+  for (const code of ["de", "en", "es", "fr", "it", "pt", "ru"]) {
+    assert.ok(faultText(code, bare).includes("/v1"), code);
+    assert.match(faultText(code, faultForStatus(404, "", { address: "https://openrouter.ai/api/v1" })), /\.$/, code);
+  }
+});
+
 test("why a service is busy and why a model must think travel with the sentence", () => {
   assert.match(faultText("en", { kind: "busy", status: 429, detail: "tokens per day" }), /\(429: tokens per day\)/);
   assert.match(
     faultText("de", { kind: "thinking", model: "m", detail: "reasoning_effort 'none' is not supported" }),
     /^m denkt .*\(reasoning_effort 'none' is not supported\)\. Bitte/,
   );
+});
+
+test("a model that always thinks: the sentence names the choice that lets it, as the settings name it", () => {
+  for (const code of ["de", "en", "es", "fr", "it", "pt", "ru"]) {
+    const text = labels(code);
+    const said = faultText(code, { kind: "thinking", model: "m" });
+    assert.ok(said.includes(text.thinkingModes.model) && said.includes(text.thinking), code);
+    assert.ok(text.setupKinds.includes(text.thinkingModes.model) && text.setupKinds.includes(text.thinking), code);
+    assert.ok(text.testOk("m", true, false, false).includes(text.thinkingModes.model), code);
+    assert.ok(!text.testOk("m", false, false, false).includes(text.thinkingModes.model), code);
+    /* Chosen already, it is not offered again. */
+    assert.ok(!text.testOk("m", true, false, true).includes(text.thinkingModes.model), code);
+    assert.ok(!faultText(code, { kind: "thinking", model: "m", open: true }).includes(text.thinkingModes.model), code);
+  }
 });
 
 test("a 429 about used-up credit is said at once, not waited out", async () => {
@@ -232,4 +276,21 @@ test("a 429 about used-up credit is said at once, not waited out", async () => {
   });
   await assert.rejects(() => llm.chat({ system: "s", user: "u", maxTokens: 10 }), (error) => error.fault.kind === "credit");
   assert.strictEqual(calls, 1);
+});
+
+test("a local model out of reach sends nobody to their internet connection", async () => {
+  /* LM Studio not started: the program is the thing to look at. */
+  const gone = async () => { throw new TypeError("Failed to fetch"); };
+  const ask = (endpoint) => createLlmBackend({ endpoint, model: "m" }, gone)
+    .chat({ system: "s", user: "u", maxTokens: 10 }).then(() => null, (error) => error.fault);
+  for (const endpoint of ["http://127.0.0.1:1234/v1", "http://localhost:11434/v1", "http://192.168.1.20:1234/v1"]) {
+    const fault = await ask(endpoint);
+    assert.strictEqual(fault.kind, "unreachable");
+    for (const code of INTERFACE_LANGUAGES) {
+      assert.doesNotMatch(faultText(code, fault), /internet|интернет/i, `${code}, ${endpoint}`);
+      assert.doesNotMatch(labels(code).localUnreachableByApple, /internet|интернет/i, code);
+    }
+  }
+  const online = await ask("https://openrouter.ai/api/v1");
+  for (const code of INTERFACE_LANGUAGES) assert.match(faultText(code, online), /internet|интернет/i, code);
 });

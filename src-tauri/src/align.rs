@@ -71,15 +71,15 @@ fn folder(app: &AppHandle) -> Option<PathBuf> {
 }
 
 fn files(app: &AppHandle) -> Option<PathBuf> {
-    let dir = folder(app)?;
+    complete(folder(app)?)
+}
+
+/* The folder, where every file is in it. */
+fn complete(dir: PathBuf) -> Option<PathBuf> {
     ["model.onnx", "model.data", "tokenizer.json", "pieces.txt"]
         .iter()
         .all(|name| dir.join(name).is_file())
         .then_some(dir)
-}
-
-fn load(app: &AppHandle) -> Result<Loaded, String> {
-    load_from(files(app).ok_or("absent")?)
 }
 
 fn load_from(dir: PathBuf) -> Result<Loaded, String> {
@@ -401,12 +401,32 @@ pub fn aligner_ready(app: AppHandle) -> bool {
 /// files are missing; the window then asks the AI model instead.
 #[tauri::command]
 pub async fn align_words(app: AppHandle, pairs: Vec<Pair>) -> Result<Vec<Aligned>, String> {
+    align_in(folder(&app), pairs).await
+}
+
+/// The same for the iPhone's translation sheet, whose files lie in its own
+/// bundle (sheet.rs).
+#[cfg(target_os = "ios")]
+pub fn ready_in(resources: &std::path::Path) -> bool {
+    complete(resources.join("aligner")).is_some()
+}
+
+/// Whether the model is in memory now, held for the next question.
+#[cfg(target_os = "ios")]
+pub fn loaded() -> bool {
+    LOADED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .is_some()
+}
+
+pub async fn align_in(dir: Option<PathBuf>, pairs: Vec<Pair>) -> Result<Vec<Aligned>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut held = LOADED
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if held.is_none() {
-            *held = Some(load(&app)?);
+            *held = Some(load_from(dir.and_then(complete).ok_or("absent")?)?);
             watch();
         }
         let loaded = held.as_mut().ok_or("absent")?;

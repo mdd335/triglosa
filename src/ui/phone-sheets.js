@@ -37,8 +37,10 @@ function sheetWith(title, backLabel = "") {
    to get started, as a computer's steps say it, then the ways a text gets
    in, the plus first (what was copied and a photograph are behind it), then
    the example. On a screen this small the steps come first: the example is
-   what they lead to. The plus in its sentence has the bar's colour; the
-   settings named are a link to their page (author 2026-12-08). */
+   what they lead to. The plus in its sentence has the bar's colour, and so
+   have the vocabulary's and learning's symbols beside a word's card button
+   in getting started (author 2026-12-13); the settings named are a link to their page
+   (author 2026-12-08). */
 export function phoneWelcomeView(text, reader) {
   const words = text.welcomePhone;
   const view = element("div", "phone-welcome");
@@ -49,7 +51,7 @@ export function phoneWelcomeView(text, reader) {
     list("ol", [
       text.welcome.languages(settingsLink(text, "languages")),
       words.model(settingsLink(text, "model")),
-      [text.welcome.start.title, " ", words.begin],
+      [text.welcome.start.title, " ", ...words.begin(inlineIcon("card"), inlineIcon("vocabulary", true), inlineIcon("learn", true))],
     ]),
     element("p", "label", words.start),
     list("ul", [words.plus(inlineIcon("add", true)), words.share, words.control]),
@@ -97,16 +99,29 @@ export async function openWelcomeSheet({ first = false } = {}) {
     buttons.append(leave);
     body.append(buttons);
   }
-  leave.addEventListener("click", async () => {
+  const seen = async () => {
     sheet.remove();
-    shown = null;
+    if (shown === sheet) shown = null;
+    if (welcome === sheet) welcome = null;
     if ((await loadSettings()).welcome) {
       await saveSettings({ ...(await loadSettings()), welcome: false });
       settingsChanged();
     }
-  });
+  };
+  leave.addEventListener("click", seen);
+  welcome = sheet;
+  welcomeSeen = seen;
   shown = sheet;
   document.body.append(sheet);
+}
+
+/* The first steps tell the reader to tap the plus beside the translation:
+   doing so is leaving them as their own button does, and the field it
+   opens is seen. Nothing else that stands is touched. */
+let welcome = null;
+let welcomeSeen = null;
+export async function leaveWelcome() {
+  if (welcome && welcome === shown) await welcomeSeen();
 }
 
 /* What to do about iOS asking at every paste, once, after it has asked

@@ -134,7 +134,12 @@ flowchart TD
   Q3 --> Q4["Q4 · Write out each abbreviation"]
   Q3 --> Q5["Q5 · Word class and headword of each single word"]
   Q3 --> Q17["Q17 · Headword of each phrase"]
-  Q6 --> Q7["Q7 · Explain the hardest verbs"]
+  Q3 --> NL["Triglosa · language identifier reads each note"]
+  NL -->|"a note in the text's language"| Q10T["Q10 · Meaning and note of that term alone"]
+  NL -->|"the others"| MT
+  Q10T --> MT
+  Q6 --> Q7["Q7 · Explain the five hardest verb forms"]
+  Q7 --> LV["Triglosa · keeps the three hardest, none far below the reader's level"]
 
   TR --> AL["Triglosa · word aligner"]
 
@@ -142,19 +147,45 @@ flowchart TD
   Q5 --> MT
   Q17 --> MT
   AL --> MT
-  Q7 --> MV(["Verbs marked in the translations"])
+  LV --> MV(["Verb forms marked in the translations"])
+  LV -->|"waited for; a term that is one of the others"| MT
   AL --> MV
 
   AL --> HOV(["Hover ready"])
 
   classDef model stroke:#18daf1,stroke-width:3px
   classDef own stroke-dasharray:6 4
-  class Q3,Q4,Q5,Q17,Q6,Q7 model
-  class AL own
+  class Q3,Q4,Q5,Q17,Q10T,Q6,Q7 model
+  class AL,LV,NL own
 ```
 
+- Of the five verb forms Q7 explains, a form is kept where it is at most
+  one level below the reader's: each tense has the level it is first taught
+  at in the language's curriculum, an irregular form one level more. Of
+  those, the three of the highest level are rows; a reader at A1 or A2 gets
+  the three the model put first. A section left empty says that nothing
+  above the reader's level was found.
+- A verb the reader does not know, in a form they do, stays among the
+  terms, and so does a row kept only by the level of grace that Q3 named
+  too (*escarbó* to a B1 reader: the verb is what is new). A term that
+  coincides with another row goes; a row on a term already drawn goes
+  instead.
+- A term that Q5 calls a verb, and a phrase, has the base form Q5 or Q17
+  named after an arrow (*stapfte → stapfen*, *fumbled for → fumble for*);
+  a noun's or an adjective's base form is only the vocabulary's. Q3 gives
+  every meaning in the form a dictionary lists it.
+- A reader at C2 in the text's language is not asked about verb forms: Q6
+  and Q7 are left out and the section is not drawn.
+- Between close languages the AI model sometimes explains a term in the
+  text's language instead of the reader's. The language identifier notices,
+  and Q10 is asked about that term alone, beside Q4, Q5 and Q17; the other
+  terms stay as they came.
 - Terms or verbs switched off in the settings are neither asked nor drawn;
   folded away as a reading starts, they are asked for once opened.
+- The terms are drawn once Q7 has picked the verb rows, so a form is in one
+  section only: a row the terms name too leaves the terms (unless it is
+  kept only by the level of grace), and a section opened late takes over
+  its own from the one already drawn.
 - Words the reader hid from the terms, or that left them by themselves once
   learned, are named after the text where it holds them, and Q3 is told to
   leave them out; a term among them that comes back all the same is dropped.
@@ -359,25 +390,30 @@ flowchart TD
 |---|---|---|---|---|
 | Q1 | the language of the text (its first 600 characters); up to three words, checked against the reader's languages one by one | function words, identifier and Apple's recognizer were all unsure — or one of them is sure of a language the app does not offer and the other names another, or the identifier is sure a word or three is in a language the reader does not read; on the Mac and iPhone a word or three also only where the dictionaries did not settle it | 1 | what the identifier was sure of, else Apple's best guess; else the language stays unnamed |
 | Q2 | the translation of the whole text | the AI model goes first, or Apple came back empty | 1 per panel; 1 for a translation put into another language | Apple's translation (Mac and iPhone) |
-| Q3 | the difficult terms, up to three, each with a meaning and a note | terms switched on; in short mode held to one term; words hidden from the terms named after the text | 1; once more where the notes came back in the wrong language (told by word lists, or by the identifier for a language the app is not optimised for), or only loanwords were found | nobody — the section is not drawn |
+| Q3 | the difficult terms, up to three, each with a meaning in its dictionary form and a note | terms switched on; in short mode held to one term; words hidden from the terms named after the text | 1; once more where only loanwords were found, or in short mode where the note came back in the text's language | nobody — the section is not drawn |
 | Q4 | an abbreviation written out, or that it is none | a term or a picked word looks like an abbreviation | 1 each | nobody — the row stands without it |
-| Q5 | the word class, and the headword the vocabulary finds the word by | a term or a picked word is a single word, or one with its article; in short mode the looked-up words where no term is them | 1 each | nobody |
-| Q6 | every verb form in the text | verbs switched on; in short mode on the looked-up word's sentence, where it is in the word's language | 1 | nobody — the section is not drawn |
-| Q7 | base form, meaning, person and tense of the hardest forms | Q6 found any | 1 | nobody |
+| Q5 | the word class, and the headword the vocabulary finds the word by, for a verb also its row's arrow | a term or a picked word is a single word, or one with its article; in short mode the looked-up words where no term is them | 1 each | nobody |
+| Q6 | every verb form in the text | verbs switched on, the reader below C2 in the text's language; in short mode on the looked-up word's sentence, where it is in the word's language | 1 | nobody — the section is not drawn |
+| Q7 | base form, meaning, person and tense of the five hardest forms; of a looked-up verb form, of that one | Q6 found any | 1 | nobody |
 | Q8 | a dictionary entry: up to three translations with notes | short mode | 1 per panel; 1 for a panel put into another language | Apple's plain translation (Mac and iPhone) |
 | Q9 | person and tense, or that it is no verb form | a picked word; a looked-up word without its sentence | 1 | nobody |
-| Q10 | meaning and note of a picked word | a word is picked, or a synonym clicked | 1, and 1 more about the base form where a verb form was picked; once more where the note came back in the wrong language | nobody |
+| Q10 | meaning and note of a picked word, or of a term whose note came back in the text's language | a word is picked, or a synonym clicked; after Q3, for such a term | 1, and 1 more about the base form where a verb form was picked; once more where a picked word's note came back in the text's language (told by the identifier) | nobody |
 | Q11 | the pick translated whole | several words picked, not in the reader's own language | 1 | nobody |
 | Q12 | synonyms | a pick of up to two words | 1 | nobody |
 | Q13 | a longer explanation, with no example, asked with thinking | its button | 1 | nobody — where thinking is refused, it is asked without |
 | Q14 | one more example sentence, in the next of the word's meanings | its button; a card as it is made, and a new card's word or meaning arrow, unless switched off in the settings | 1; once more where it came in the reader's language | nobody |
 | Q15 | the word a looked-up text was meant to be, or OK | short mode, and the system's spelling checker knows a word in none of the reader's languages nor in the one it was found to be in | 1 | the spelling checker's own word, only offered (Mac and iPhone without an AI model); else nobody |
 | Q16 | the language of a looked-up word in its sentence: the sentence's or another of the reader's | short mode with the sentence, and the system's spelling checker lacks a dictionary that would tell | 1 | nobody — the sentence's language stands |
-| Q17 | the headword the vocabulary finds a phrase by: a fixed expression whole in its dictionary form, a noun group in the singular; for a card's word in a language whose card names both forms, also whether it is a noun | a term or a picked word of two to six words that Q5 does not take; in short mode the looked-up words where no term is them; also a card's word as it is written, and each meaning a card brings as it was met — a row's, the reader's own looked-up word, one selected alone; a verb's are infinitives already and not asked | 1 each | nobody — the phrase is found as it stands |
+| Q17 | the headword the vocabulary finds a phrase by, and a term's arrow: a fixed expression whole in its dictionary form, a noun group in the singular; for a card's word in a language whose card names both forms, also whether it is a noun | a term or a picked word of two to six words that Q5 does not take; in short mode the looked-up words where no term is them; also a card's word as it is written, and each meaning a card brings as it was met — a row's, the reader's own looked-up word, one selected alone; a verb's are infinitives already and not asked | 1 each | nobody — the phrase is found as it stands |
 
 For a text of a few sentences with everything switched on, that comes to
 about eight requests: two translations, the terms with a word class or two,
 and two for the verbs.
 
-Every request of a reading asks the model not to think but Q13, the longer explanation. A rate limit or a server error is
+Every request of a reading asks the model not to think but Q13, the longer
+explanation. That is *Fast*, the preset of *Thinking* in the settings. Under
+*Thorough* Q6, Q7 and Q8 — the verb forms and the dictionary entry — are
+asked with thinking too, and without it where it is refused, runs out of
+room or takes over a minute — then for the rest of the reading too. Under *Up to the model* no request says
+anything about thinking, and each has room for it. A rate limit or a server error is
 waited out twice; a wrong key or address answers at once.

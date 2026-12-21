@@ -40,6 +40,8 @@ export default {
     ],
     /* The forms among them that carry no person, the infinitive first. */
     nonFinite: ["infinito", "gerundio", "participio"],
+    /* The level each tense is first taught at, after the CILS level descriptions (Università per Stranieri di Siena). */
+    tenseLevels: { "presente": "A1", "passato prossimo": "A1", "imperfetto": "B1", "passato remoto": "B2", "trapassato prossimo": "B2", "futuro semplice": "B2", "condizionale": "B1", "congiuntivo presente": "B2", "congiuntivo imperfetto": "B2", "futuro anteriore": "B2", "condizionale passato": "B2", "congiuntivo passato": "C1", "congiuntivo trapassato": "C1", "imperativo": "A1", "infinito": "A1", "gerundio": "C1", "participio": "A2" },
     genders: ["masculine", "feminine"],
   },
   /* Where a conjugation table for this language lives. A verb row offers it

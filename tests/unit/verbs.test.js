@@ -271,11 +271,27 @@ test("a basic verb is found however its base form is written", () => {
   assert.strictEqual(withoutBasicVerbs([row("fue", "ir")], "es", { level: "B2" }).length, 0);
 });
 
-test("the annotation leaves the basic verbs out for a B1 reader", async () => {
-  const llm = { chat: async () => "was | be | war | he/she/it | past simple\npondered | ponder | grübelte | he/she/it | past simple" };
-  const text = "He was tired and pondered the offer.";
-  const rows = await annotateVerbs(llm, { text, source: "en", reader: "de", level: "B1", forms: ["was", "pondered"] });
-  assert.deepStrictEqual(rows.map((r) => r.infinitive), ["ponder"]);
+test("the annotation keeps the forms hard enough for the reader's level, the three of the highest", async () => {
+  const llm = { chat: async () => [
+    "habría ido | ir | gehen | yo | condicional compuesto",
+    "dijo | decir | sagen | él/ella/usted | pretérito indefinido",
+    "hubieran invitado | invitar | einladen | ellos/ustedes | subjuntivo pluscuamperfecto",
+    "llegues | llegar | ankommen | tú | subjuntivo presente",
+    "llega | llegar | ankommen | él/ella/usted | presente",
+  ].join("\n") };
+  const text = "Habría ido si me hubieran invitado, pero nadie me dijo nada; dime cuando llegues, si llega.";
+  const forms = ["habría ido", "hubieran invitado", "dijo", "llegues", "llega"];
+  const at = async (level) => (await annotateVerbs(llm, { text, source: "es", reader: "de", level, forms })).map((r) => r.form);
+  assert.deepStrictEqual(await at("A2"), ["habría ido", "hubieran invitado", "dijo"], "below B1 the model's order");
+  assert.deepStrictEqual(await at("B2"), ["habría ido", "hubieran invitado", "llegues"], "the highest levels, in the text's order");
+  assert.deepStrictEqual(await at("C1"), ["habría ido", "hubieran invitado"], "a B1 form is too easy for C1");
+  assert.deepStrictEqual(await at("C2"), [], "nothing past B2 in it");
+  const { annotated } = await chooseVerbs(llm, { text, source: "es", reader: "de", level: "C2", forms });
+  assert.strictEqual(annotated.length, 5, "all five kept");
+  const { verbs } = await chooseVerbs(llm, { text, source: "es", reader: "de", level: "C1", forms });
+  assert.deepStrictEqual(verbs.map((verb) => !!verb.below), [true, true], "two B2 forms at C1: rows by the level of grace only (ir is a basic verb, no level more)");
+  const atB2 = (await chooseVerbs(llm, { text, source: "es", reader: "de", level: "B2", forms })).verbs;
+  assert.deepStrictEqual(atB2.map((verb) => !!verb.below), [false, false, true], "llegues, a B1 form, is kept by grace at B2");
 });
 
 test("an English base form is shown with to, and looked up without it", () => {
@@ -450,4 +466,57 @@ test("an infinitive standing alone gets no row; a form built with one keeps its 
   assert.deepStrictEqual(withoutInfinitives(es, "es").map((v) => v.form), ["voy a comer"]);
   /* Without a tense the person field decides. */
   assert.deepStrictEqual(withoutInfinitives([{ form: "go", person: "infinitive", tense: "" }], "en"), []);
+});
+
+import { formLevel, isIrregular, withinLevel } from "../../src/parse/verbs.js";
+import { chooseVerbs } from "../../src/ask.js";
+
+test("every pack gives each of its tenses a level, and nothing else", () => {
+  for (const code of ["de", "en", "fr", "it", "es", "pt", "ru", "ar"]) {
+    const { tenses, tenseLevels } = languagePack(code).grammar;
+    assert.deepStrictEqual(Object.keys(tenseLevels).sort(), [...tenses].sort(), code);
+    for (const level of Object.values(tenseLevels)) assert.match(level, /^[ABC][12]$/, code);
+  }
+});
+
+test("a form is irregular where no word of it carries its base form's stem", () => {
+  const irregular = (code, form, infinitive) => isIrregular({ form, infinitive }, code);
+  assert.ok(irregular("de", "ging", "gehen"));
+  assert.ok(irregular("de", "verdross", "verdrießen"));
+  assert.ok(irregular("es", "tuvo", "tener"));
+  assert.ok(irregular("es", "había hecho", "hacer"));
+  assert.ok(irregular("en", "went", "to go"));
+  assert.ok(!irregular("de", "machte", "machen"));
+  assert.ok(!irregular("de", "hat gemacht", "machen"));
+  assert.ok(!irregular("de", "stellte + vor", "vorstellen"));
+  assert.ok(!irregular("es", "comieron", "comer"));
+  assert.ok(!irregular("fr", "se soit excusé", "s'excuser"));
+  assert.ok(!irregular("de", "fertiggestellt haben", "fertigstellen"));
+  assert.ok(irregular("de", "sprach", "sprechen"));
+  assert.ok(irregular("de", "schwoll", "schwellen"));
+  assert.ok(!irregular("de", "kündigte", "ankündigen"), "a separable prefix the form leaves off");
+  assert.ok(irregular("de", "bekam", "bekommen"));
+  assert.ok(!irregular("es", "se marchó", "marcharse"));
+  assert.ok(!irregular("en", "walked", "to walk"));
+  assert.ok(!irregular("ar", "يذهب", "ذهب"), "Arabic is built around roots: never irregular by spelling");
+});
+
+test("a reader past A2 gets the forms at most one level below theirs", () => {
+  const row = (form, infinitive, tense) => ({ form, infinitive, tense });
+  const rows = [
+    row("verdross", "verdrießen", "Präteritum"),
+    row("ging", "gehen", "Präteritum"),
+    row("machte", "machen", "Präteritum"),
+    row("sagt", "sagen", "Präsens"),
+    row("hätte", "haben", "Konjunktiv II"),
+    row("seien", "sein", "Konjunktiv I"),
+    row("wurscht", "wurschteln", "kein Name"),
+  ];
+  const forms = (level) => withinLevel(rows, "de", { level }).map((r) => r.form);
+  assert.deepStrictEqual(forms("A2"), rows.map((r) => r.form), "A1 and A2 keep every row");
+  assert.deepStrictEqual(forms("B1"), ["verdross", "ging", "machte", "hätte", "seien"], "no present for B1; a tense the pack does not know goes");
+  assert.deepStrictEqual(forms("B2"), ["verdross", "ging", "machte", "hätte", "seien"], "a B1 form one level below the reader still shown");
+  assert.deepStrictEqual(forms("C1"), ["verdross", "seien"], "an irregular form of a basic verb gets no level more");
+  assert.deepStrictEqual(forms("C2"), []);
+  assert.strictEqual(formLevel(row("verdross", "verdrießen", "präteritum"), "de"), 3, "the tense is matched without case");
 });

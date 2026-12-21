@@ -19,9 +19,10 @@ import { growthPanel, toneNames } from "./growth-view.js";
 import { daysPanel } from "./days-view.js";
 import { answersPanel } from "./answers-view.js";
 import { growthKind } from "../growth.js";
-import { DIRECTIONS, HIDDEN, LEARNING, entriesIn, folded, hasCard, headwordOf, isHidden, levelOfEntry, meaningLanguageOf, ownMeaningsFirst, storedParts } from "../memory.js";
-import { GRADES, LEVELS, dayOf, isNew } from "../schedule.js";
-import { cardId, daysToNext, forgotten, leftToday, nextOf, queueOf, standingOf, waysOf } from "../review.js";
+import { DIRECTIONS, HIDDEN, LEARNING, confusableWith, entriesIn, folded, hasCard, headwordOf, importedLanguagesIn, isHidden, levelOfEntry, meaningLanguageOf, ownMeaningsFirst, packsIn, sensesOf, sharingAMeaning, storedParts } from "../memory.js";
+import { GRADES, LEVELS, isNew } from "../schedule.js";
+import { cardId, daysToNext, dueDays, forgotten, leftToday, nextOf, queueOf, veiledMeaning, waitsForOther, waysOf } from "../review.js";
+import { inDays, whereText } from "./standing.js";
 import { MAX_EXAMPLES, MAX_MEANINGS } from "../examples.js";
 import { bareMeanings, hookOf, meaningList, spokenWord, storedCard, thirdOf } from "../card.js";
 import { faultOf } from "../faults.js";
@@ -32,9 +33,9 @@ import { icon } from "./icons.js";
 import { helpMark, helpPart, helpText, inlineIcon, lineList } from "./help-mark.js";
 import { directionChoices } from "./labels.js";
 import { settingsLink } from "./settings-link.js";
-import { backButton, button, buttonRow, buttonsMenu, choiceRow, element, footNote, nameButton, reportOn, rowButton, select, voiceButton } from "./elements.js";
+import { backButton, button, buttonRow, buttonsMenu, canVoice, choiceRow, element, footNote, nameButton, reportOn, rowButton, select, voiceButton } from "./elements.js";
 
-export { levelOfEntry };
+export { inDays, levelOfEntry };
 
 /* That moment in the reader's words — today, tomorrow, in twelve days — by
    the days as the reviews count them: a way due today while the other was
@@ -44,24 +45,6 @@ export function dueText(entry, reader, now = Date.now(), preset = "both") {
   return days === null ? "" : inDays(reader, days);
 }
 
-/* A number of days from now in the reader's words: "tomorrow", "in 12 days". */
-export const inDays = (reader, days) => new Intl.RelativeTimeFormat(reader, { numeric: "auto" }).format(days, "day");
-
-/* In how many days a word's next review comes, of the ways it is asked
-   now and has begun (a way to begin waits as a new card: standingOf). */
-function dueDays(entry, now, preset) {
-  const today = dayOf(now);
-  const ways = new Set(waysOf(entry, preset));
-  const cards = Object.entries(entry.cards || {})
-    .filter(([way, card]) => ways.has(way) && !isNew(card) && Number.isFinite(card.due)).map(([, card]) => card);
-  if (!cards.length) return null;
-  const askedToday = cards.filter((card) => dayOf(card.last) === today);
-  return Math.min(...cards.map((card) => {
-    const left = Math.max(0, dayOf(card.due) - today);
-    return !left && card.status === "review" && askedToday.length && !askedToday.includes(card) ? 1 : left;
-  }));
-}
-
 /* The languages that have a list: those with a word in it, in the order
    the reader has their languages, then any other. */
 export function languagesOf(memory, languages = []) {
@@ -69,25 +52,40 @@ export function languagesOf(memory, languages = []) {
   return [...languages.filter((code) => held.has(code)), ...[...held].filter((code) => !languages.includes(code)).sort()];
 }
 
-/* The meanings one by one, without their notes: the list's first one is
-   what it shows and sorts by. */
-const sensesOf = (entry, reader) => meaningList(ownMeaningsFirst(entry, reader).meanings).map((line) => line.text);
-
-/* Which words a list holds (author 2026-11-23): all; those learned; of
-   those, the ones still waiting to be asked a first time — the queue of
-   new cards — and the ones often forgotten; those whose learning is off;
-   those hidden from the terms. */
+/* Which words a list holds (author 2026-11-23): all; those learned, and
+   of those the ones learned both ways or only one (author 2026-12-17,
+   right under them 2026-12-18), the ones still waiting to be asked a
+   first time — the queue of new cards — and the ones often forgotten;
+   those whose learning is off; those hidden from the terms; those made in
+   Triglosa or imported, where the language holds imported words, and
+   those of one word pack (`pack:` and its name), under a heading of their
+   own (author 2026-12-18). */
 const learned = (entry) => entry.state === LEARNING && hasCard(entry);
+/* The way a word is learned: its own, else the language's rule. */
+const wayOf = (entry, preset) => (DIRECTIONS.includes(entry.direction) ? entry.direction : DIRECTIONS.includes(preset) ? preset : "both");
+const learnedWay = (way) => (entry, auto, preset) => learned(entry) && wayOf(entry, preset) === way;
 const FILTER = {
   all: () => true,
   [LEARNING]: (entry) => entry.state === LEARNING,
+  both: learnedWay("both"),
+  recognize: learnedWay("recognize"),
+  produce: learnedWay("produce"),
   waiting: (entry) => learned(entry) && !Object.values(entry.cards || {}).some((card) => !isNew(card)),
   forgotten: (entry) => learned(entry) && !!forgotten(entry),
   notLearning: (entry) => entry.state !== LEARNING,
   [HIDDEN]: (entry, auto, preset) => isHidden(entry, auto, preset),
+  created: (entry) => !entry.imported,
+  imported: (entry) => !!entry.imported,
 };
 export const FILTERS = Object.keys(FILTER);
-const inFilter = (entry, filter, auto = true, preset = "both") => (FILTER[filter] || FILTER.all)(entry, auto, preset);
+const BY_ORIGIN = ["created", "imported"];
+const PACK = "pack:";
+export const packFilter = (name) => `${PACK}${name}`;
+const packOf = (filter) => (typeof filter === "string" && filter.startsWith(PACK) ? filter.slice(PACK.length) : "");
+function inFilter(entry, filter, auto = true, preset = "both") {
+  const pack = packOf(filter);
+  return pack ? entry.pack === pack : (FILTER[filter] || FILTER.all)(entry, auto, preset);
+}
 
 /* What a list is sorted by: when a word came (the newest first, as it
    opens), the word itself, its first meaning, or how well it sits. Word
@@ -225,6 +223,19 @@ export function meaningCell(senses, className, firstClass, { write = (sense) => 
   cell.meanings = { senses, write, tip };
   showMeanings(cell, senses.length);
   return cell;
+}
+
+/* A word and its meanings as a practised word shows them — the word, then
+   the meanings greyed and smaller in the vocabulary's own cell — for the
+   practice sentences and a word's menu in a reading alike. */
+export function namedWord(word, language, senses) {
+  const named = element("span", "practice-word-named");
+  const own = element("span", "practice-word-word", word);
+  own.lang = language;
+  own.dir = writingDirection(language);
+  named.append(own);
+  if (senses.length) named.append(meaningCell(senses, "practice-word-meaning", "practice-word-senses"));
+  return named;
 }
 
 /* A meaning cell holding its first `count` meanings, the others counted
@@ -461,6 +472,15 @@ function listView(view, context) {
      stands there too, by its symbol alone. */
   const counted = element("span", "learn-count-line");
   const line = element("div", "learn-find");
+  /* By where a word came from only where some came by an import. */
+  const imported = importedLanguagesIn(memory).includes(language);
+  const packs = packsIn(memory, language);
+  const wanted = packOf(view.filter);
+  const pack = packs.includes(wanted) ? wanted : "";
+  /* A word pack no longer held, or an origin where nothing was imported,
+     lists all. */
+  const gone = (wanted && !pack) || (!imported && BY_ORIGIN.includes(view.filter));
+  const filter = gone ? "all" : view.filter;
   /* A cross inside the field while it holds anything empties it, as a
      card's meaning has its cross in its corner (card-form.js), and leaves
      the caret there for the next word. */
@@ -477,7 +497,7 @@ function listView(view, context) {
   /* The button must not take the caret from the field before it is pressed. */
   clear.addEventListener("mousedown", (event) => event.preventDefault());
   field.append(search, clear);
-  line.append(field, counted, filterChoice(view, { language, text, tools, named: !phone }));
+  line.append(field, counted, filterChoice(view, { language, reader, text, tools, named: !phone, imported, packs }));
   if (phone) line.append(sortChoice(view, { language, sort, down, text, tools }));
   page.append(line);
 
@@ -513,12 +533,12 @@ function listView(view, context) {
     /* Kept where the window keeps its place, for the next drawing. */
     view.query = search.value;
     const preset = rulesOf(language).direction;
-    const asked = { filter: view.filter, query: search.value, sort, down, auto, preset, reader };
+    const asked = { filter, query: search.value, sort, down, auto, preset, reader };
     const shown = listed(memory, language, asked);
     const onCard = listed(memory, language, { ...asked, onCard: true });
     clear.hidden = !search.value;
     counted.textContent = text.vocabularyCount(shown.length + onCard.length);
-    const row = (entry) => listRow(entry, { text, reader, auto, preset, sort, onOpen: (one) => tools.show({ ...view, language, query: search.value, word: one.word, editing: false }) });
+    const row = (entry) => listRow(entry, { text, reader, auto, preset, sort, onOpen: (one) => tools.show({ ...view, language, query: search.value, word: one.word, editing: false, before: [] }) });
     rows.replaceChildren(...(shown.length ? shown.map(row) : [element("p", "learn-empty", text.vocabularyNone)]));
     cardRows.replaceChildren(...onCard.map(row));
     cardHeading.hidden = cardTable.hidden = !onCard.length;
@@ -534,14 +554,25 @@ function listView(view, context) {
   /* A row's meanings follow the column's width as the window changes. */
   if (globalThis.ResizeObserver) new ResizeObserver(() => fitMeanings(tables)).observe(rows);
   page.append(tables);
+  /* A word pack shown alone can go as a whole, with the way back at the
+     foot as for one word. */
+  if (pack) {
+    const go = element("button", "learn-pack-remove", text.packRemove);
+    go.type = "button";
+    go.addEventListener("click", () => tools.removePack(language, pack));
+    page.append(go);
+  }
   return page;
 }
 
 /* The note that a word was taken off, at the foot of whichever list the
    reader is left on: the words, the learning page, or the empty one. */
-function withRemovedNote(page, view, { text, tools }) {
+function withRemovedNote(page, view, { text, reader, tools }) {
   if (view.removed) {
-    page.append(footNote(text.wordRemoved(view.removed.word),
+    /* An import taken off in one language's list: the language said, as
+       its words in another stay (author 2026-12-18). */
+    const { entries, pack, language } = view.removed;
+    page.append(footNote(entries ? text.packRemoved(entries.length, pack, languageLabel(language, reader)) : text.wordRemoved(view.removed.word),
       { className: "learn-removed", way: { label: text.undo, symbol: "undo", act: () => tools.restore(view.removed) } }));
   }
   return page;
@@ -553,36 +584,6 @@ function withRemovedNote(page, view, { text, tools }) {
 export function removedNoteKept(view, next) {
   const kept = !next.word && !next.review && !next.practice && next.removed === view.removed;
   return kept ? next : { ...next, removed: null };
-}
-
-/* Calls `then` once `after` ms have passed and the reader has tapped,
-   scrolled or typed somewhere outside `besides` — whichever comes last: a
-   reader who looks away comes back to it still there. What the page does
-   itself (a scroll on a redraw) is no sign of anyone. Returns the way to
-   stop watching. */
-export function whenReaderMovesOn(document, { after, besides, then }) {
-  const FELT = ["pointerdown", "wheel", "keydown"];
-  let ripe = false;
-  let touched = false;
-  const stop = () => {
-    clearTimeout(timer);
-    for (const kind of FELT) document.removeEventListener(kind, felt, true);
-  };
-  const go = () => {
-    stop();
-    then();
-  };
-  const felt = (event) => {
-    if (event.target?.closest?.(besides)) return;
-    touched = true;
-    if (ripe) go();
-  };
-  const timer = setTimeout(() => {
-    ripe = true;
-    if (touched) go();
-  }, after);
-  for (const kind of FELT) document.addEventListener(kind, felt, true);
-  return stop;
 }
 
 /* The orders a phone's list offers, each a sort and its way. */
@@ -607,14 +608,25 @@ function sortChoice(view, { language, sort, down, text, tools }) {
 
 /* Which words a list holds: the symbol, the system's own list over it,
    and on a computer the name of what it holds beside the symbol. */
-function filterChoice(view, { language, text, tools, named }) {
-  const current = FILTERS.includes(view.filter) ? view.filter : "all";
-  /* The list names what the hidden are hidden from: it stands alone. */
+function filterChoice(view, { language, reader, text, tools, named, imported, packs = [] }) {
+  const offered = imported ? FILTERS : FILTERS.filter((one) => !BY_ORIGIN.includes(one));
+  const packed = packs.map(packFilter);
+  const current = offered.includes(view.filter) || packed.includes(view.filter) ? view.filter : "all";
+  /* The list names what the hidden are hidden from: it stands alone. The
+     ways are named as a word's page names them. */
+  const ways = Object.fromEntries(directionChoices(text, languageLabel(language, reader), languageLabel(reader, reader))
+    .map((one) => [one.value, one.label]));
   const names = {
     all: text.vocabularyAll, [LEARNING]: text.vocabularyLearning, waiting: text.vocabularyWaiting,
     forgotten: text.vocabularyForgotten, notLearning: text.vocabularyNotLearning, [HIDDEN]: text.vocabularyHiddenInTerms,
+    created: text.vocabularyCreated, imported: text.vocabularyImported,
+    ...ways,
+    ...Object.fromEntries(packs.map((name) => [packFilter(name), name])),
   };
-  const list = select(FILTERS.map((value) => ({ value, label: names[value] })), current);
+  /* The word packs under a heading of their own, below the rest. */
+  const options = offered.map((value) => ({ value, label: names[value] }));
+  if (packed.length) options.push({ group: text.vocabularyPacks, options: packed.map((value) => ({ value, label: names[value] })) });
+  const list = select(options, current);
   list.setAttribute("aria-label", text.vocabularyFilter);
   list.addEventListener("change", () => tools.show({ ...view, language, filter: list.value }));
   /* On a computer what it holds is named beside the symbol (author
@@ -641,6 +653,11 @@ function directionChoice(entry, { text, reader, rulesOf, tools, learning }) {
   choice.addEventListener("change", () => tools.direction(entry, choice.value));
   const line = element("label", `learn-setting${learning ? "" : " learn-setting-off"}`);
   line.append(element("span", "name", text.wordDirection), choice);
+  /* The way into the language learned waits for the other (review.js):
+     said under the field, by the two languages, while it does. */
+  if (learning && waitsForOther(entry, "produce", preset)) {
+    line.append(element("p", "hint", text.wordWaitsForOther(`${languageLabel(reader, reader)} → ${languageLabel(entry.language, reader)}`)));
+  }
   return line;
 }
 
@@ -776,6 +793,25 @@ function editView(entry, view, { text, reader, tools }) {
   return page;
 }
 
+/* A meaning covered on the card asked (author 2026-12-14): its words
+   under a rounded ground (style.css), seen at a click or a tap — on a computer the
+   pointer on it says so, as a button's word does. */
+function veil(line, text, onOpen) {
+  if (!line) return;
+  const words = element("span", "learn-veiled-words");
+  words.append(...line.childNodes);
+  words.setAttribute("aria-hidden", "true");
+  line.append(words, element("span", "pill-label", text.reviewUnveil));
+  line.classList.add("learn-veiled");
+  line.setAttribute("role", "button");
+  line.setAttribute("tabindex", "0");
+  line.setAttribute("aria-label", text.reviewUnveil);
+  line.addEventListener("click", onOpen);
+  line.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") onOpen();
+  });
+}
+
 /* A meaning with its note after it in grey, as the dictionary mode sets
    one (author 2026-11-17). */
 function notedLine(line, className = "") {
@@ -902,60 +938,91 @@ function entryFields(entry, text, reader, speaking) {
   return form;
 }
 
-/* A word the reader keeps forgetting (Anki's "leech", author 2026-11-17):
-   said so, with the way to set it aside and what helps. */
-function forgottenBox(entry, { text, tools }) {
+/* A word the reader keeps forgetting (Anki's "leech", author 2026-11-17),
+   and the words written all but alike to it (`alike`,
+   confusableWith; author 2026-12-14): one box, the leech's line, a line
+   for each such word, then what helps. Its cross sets all of it aside —
+   the leech comes back after eight more misses, the words never. */
+function forgottenBox(entry, { text, tools, reader, alike = [] }) {
   const often = entry.state === LEARNING && hasCard(entry) ? forgotten(entry) : null;
-  if (!often) return null;
+  if (!often && !alike.length) return null;
   const box = element("div", "learn-forgotten");
-  /* The line with the mark the list shows for such a word, every wrong
-     answer counted; at its end the way to set it aside. */
-  const line = element("p", "learn-forgotten-line");
-  line.append(forgottenMark(text), element("span", "learn-forgotten-text", text.wordForgottenLine(often.times ?? often.lapses)));
-  if (tools.dismissForgotten) {
-    const away = button(text.forgottenDismiss, () => tools.dismissForgotten(entry), "close");
-    away.classList.add("learn-forgotten-dismiss");
-    line.append(away);
+  const lines = [];
+  if (often) {
+    /* Where the word is learned both ways, the way it is mostly not known. */
+    const both = waysOf(entry).filter((way) => entry.cards?.[way]?.log?.length).length > 1;
+    const [from, to] = often.failsAsked === "produce" ? [reader, entry.language] : [entry.language, reader];
+    const way = both && reader ? `${languageLabel(from, reader)} → ${languageLabel(to, reader)}` : "";
+    const line = element("p", "learn-forgotten-line");
+    line.append(forgottenMark(text), element("span", "learn-forgotten-text", text.wordForgottenLine(often.times ?? often.lapses, way)));
+    lines.push(line);
   }
-  box.append(line);
-  /* What helps any word; where the card has no memory hook yet, where one
-     is added (author 2026-11-17). */
-  box.append(element("p", "learn-forgotten-ideas", hookOf(entry.hook) ? text.forgottenIdeas : `${text.forgottenIdeas} ${text.forgottenHookHint}`));
+  for (const other of alike) {
+    const line = element("p", "learn-forgotten-line learn-confusable");
+    const mark = element("span", "learn-forgotten-mark");
+    mark.append(icon("mixedUp"));
+    const said = element("span", "learn-forgotten-text");
+    const meaning = meaningList(ownMeaningsFirst(other, reader).meanings)[0]?.text || "";
+    for (const part of text.wordNotToConfuse(other.word, meaning)) {
+      if (part !== other.word) said.append(part);
+      else {
+        const word = element("strong", "", part);
+        word.lang = other.language;
+        said.append(word);
+      }
+    }
+    line.append(mark, said);
+    lines.push(line);
+  }
+  if (tools.dismissForgotten) {
+    const away = button(text.forgottenDismiss, () => tools.dismissForgotten(entry, { alike: alike.map((other) => other.word) }), "close");
+    away.classList.add("learn-forgotten-dismiss");
+    lines[0].append(away);
+  }
+  box.append(...lines);
+  if (!often) return box;
+  /* What helps, by the way it is mostly not known; where the card has no
+     memory hook yet, where one is added, and where a model is set up, that
+     it writes more examples, while the card has room for them. */
+  const ideas = often.failsAsked === "produce" ? text.forgottenIdeasProduce : text.forgottenIdeasRecognize;
+  const hooked = !!hookOf(entry.hook);
+  const room = (storedParts(entry).examples || []).length < MAX_EXAMPLES;
+  const model = !!tools.canPractice?.();
+  const where = model && room ? (hooked ? text.forgottenExamplesHint : text.forgottenHookExamplesHint) : hooked ? "" : text.forgottenHookHint;
+  box.append(element("p", "learn-forgotten-ideas", where ? `${ideas} ${where}` : ideas));
   return box;
 }
 
 const speakWord = (entry, { text, tools, reader }) => voiceButton(text.speak, spokenWord(entry.word), entry.language, tools, reader);
 
 /* A learned word's line: being learned, then where it is in the reviews
-   (standingOf) — short: the bars say how well it sits (author 2026-11-23). */
+   (standing.js) — short: the bars say how well it sits (author 2026-11-23). */
 function standingText(entry, { memory, text, reader, rulesOf, now }) {
-  const rules = rulesOf(entry.language);
-  const standing = standingOf(memory, entry, { now, rules });
-  const when = (days) => inDays(reader, days);
-  const due = dueDays(entry, now, rules.direction);
-  /* A way switched on for a word asked already: whichever comes first,
-     its first question or the other way's review. */
-  if (standing.kind === "waiting" && !standing.fresh && (standing.days || due !== null)) {
-    return [text.vocabularyLearning, text.wordDue(when(Math.min(standing.days ?? Infinity, due ?? Infinity)))];
-  }
-  const where = {
-    ready: text.standingReady,
-    waiting: standing.days ? text.standingFirst(when(standing.days)) : text.standingPlace(standing.place),
-    held: text.standingHeld,
-  }[standing.kind] ?? (due !== null ? text.wordDue(when(due)) : "");
-  return [text.vocabularyLearning, where].filter(Boolean);
+  return [text.vocabularyLearning, whereText(memory, entry, { text, reader, rules: rulesOf(entry.language), now })].filter(Boolean);
+}
+
+/* Where a word's page leads back to: the word whose example it was picked
+   in (learn-page.js `wordOpenedFrom`), else the reviews or the story it
+   was opened from, else the list. */
+export function wordBack(view) {
+  const before = Array.isArray(view.before) ? view.before : [];
+  if (before.length) return { ...view, word: before.at(-1), editing: false, before: before.slice(0, -1) };
+  if (view.fromReview) return { ...view, word: "", fromReview: false, review: true };
+  if (view.fromPractice) return { ...view, word: "", editing: false, fromPractice: false, practice: true };
+  return { ...view, word: "" };
 }
 
 function wordView(entry, view, context) {
   const { text, reader, rulesOf, auto, tools } = context;
   const page = element("div", "learn-entry");
-  /* Opened from the reviews or a story, the way back leads there. */
-  const back = view.fromReview ? { ...view, word: "", fromReview: false, review: true }
-    : view.fromPractice ? { ...view, word: "", editing: false, fromPractice: false, practice: true }
-      : { ...view, word: "" };
+  const before = Array.isArray(view.before) ? view.before : [];
+  const back = wordBack(view);
   /* Asked from a reading or a card on a phone, back there (learn-page.js). */
-  if (view.fromOutside && tools.leave) page.append(topLine(backButton(text.sheetBack, tools.leave, { way: "close" })));
-  else page.append(topLine(peeking(backButton(view.fromReview ? text.reviewBack : view.fromPractice ? text.practiceBack : listName(text, tools), () => tools.show(back)), tools, back)));
+  if (view.fromOutside && tools.leave && !before.length) page.append(topLine(backButton(text.sheetBack, tools.leave, { way: "close" })));
+  else {
+    const name = before.length ? text.sheetBack : view.fromReview ? text.reviewBack : view.fromPractice ? text.practiceBack : listName(text, tools);
+    page.append(topLine(peeking(backButton(name, () => tools.show(back)), tools, back)));
+  }
 
   const head = element("div", "learn-entry-head");
   const named = element("div", "learn-headword-group");
@@ -1016,12 +1083,26 @@ function wordView(entry, view, context) {
   /* Its last answers (answers-view.js). */
   const answers = answersPanel({ entry, preset, text, reader });
   if (answers) page.append(answers);
-  /* Below how it is asked: what helps where it keeps being forgotten. */
-  const often = forgottenBox(entry, { text, tools });
+  /* Below how it is asked: what helps where it keeps being forgotten, and
+     the words written all but alike to it, as in the reviews (author
+     2026-12-17). */
+  const often = forgottenBox(entry, { text, tools, reader, alike: confusableWith(context.memory, entry) });
   if (often) page.append(often);
   if (entry.added) {
     const day = new Intl.DateTimeFormat(reader, { dateStyle: "long" }).format(new Date(entry.added));
-    page.append(element("p", "learn-since", text.wordAdded(day)));
+    const since = element("p", "learn-since");
+    /* The word pack it came in opens the list of that pack's words. */
+    if (entry.imported && entry.pack) {
+      /* The quotation marks belong to the link, so a line never breaks
+         between them and the name. */
+      since.append(...text.wordImportedFrom(day, entry.pack, (quoted) => {
+        const pack = element("button", "text-link learn-pack-link", quoted);
+        pack.type = "button";
+        pack.addEventListener("click", () => tools.show({ ...view, language: entry.language, word: "", editing: false, review: false, practice: false, query: "", filter: packFilter(entry.pack), before: [], fromReview: false, fromPractice: false, fromOutside: false }));
+        return pack;
+      }));
+    } else since.textContent = (entry.imported ? text.wordImported : text.wordCreated)(day);
+    page.append(since);
   }
   return page;
 }
@@ -1053,15 +1134,32 @@ function learningHelp(text, className = "learn-heading") {
       helpText(text.learnHelpDays)));
 }
 
+/* The sign for "not this one" in a help card's text as it stands on the
+   card: small and faint (author 2026-12-14). */
+function inlineSign() {
+  const sign = inlineIcon("notThis");
+  sign.classList.add("inline-sign");
+  return sign;
+}
+
 /* At the right end of the top line of the reviews and of the sentences:
    what each answer means — the reckoning is only as good as the answers it
    is given; in the sentences, also what a first letter needed means (author
-   2026-11-27). */
-export function answersHelp(text, sentences = false) {
+   2026-11-27). `now` says what stands on the card asked: the line on the
+   sign for "not this one" while it stands there, the one on a covered
+   meaning while one is covered (author 2026-12-14). */
+export function answersHelp(text, sentences = false, now = {}) {
   const meanings = element("div", "help-meanings");
-  for (const [name, meaning] of [[text.reviewWrong, text.reviewWrongHint], [text.reviewHard, text.reviewHardHint], [text.reviewRight, text.reviewRightHint]]) {
+  /* Each answer's name behind the dot of its colour, as the vocabulary's
+     question mark names the bars' colours (colourKey). */
+  const answers = [["wrong", text.reviewWrong, text.reviewWrongHint], ["hard", text.reviewHard, text.reviewHardHint], ["right", text.reviewRight, text.reviewRightHint]];
+  for (const [tone, name, meaning] of answers) {
     const one = element("p", "");
-    one.append(element("strong", "", name), meaning);
+    const dot = element("span", "colour-dot");
+    dot.dataset.tone = tone;
+    const title = element("strong", "");
+    title.append(dot, name);
+    one.append(title, meaning);
     meanings.append(one);
   }
   /* Practising sentences: first why a story takes a moment to write — its
@@ -1071,8 +1169,13 @@ export function answersHelp(text, sentences = false) {
     ...(sentences ? [helpPart("", helpText(text.practiceHelpThinking))] : []),
     helpPart(text.learnAnswers, helpText(text.learnAnswersLead), meanings,
       ...(sentences ? [helpText(text.practiceHelpHint)] : [])),
-    /* The cards: where saying a word aloud is set (author 2026-12-01). */
-    ...(sentences ? [] : [helpPart("", helpText(text.learnSpeakWhere(settingsLink(text, "learning"))))]));
+    /* The sign before a word sharing a meaning with the one asked for
+       (author 2026-12-14). */
+    ...(now.sharing ? [helpPart("", helpText(text.reviewNotThisHelp(inlineSign())))] : []),
+    ...(now.veiled ? [helpPart("", helpText(text.reviewVeiledHelp(onPhone())))] : []),
+    /* On a phone a word said by itself keeps to the silent switch, which
+       no app can ask about; one pressed for does not (env.js, soundFor). */
+    ...(now.speaks && onPhone() ? [helpPart("", helpText(text.reviewSpeakSilent))] : []));
   mark.classList.add("learn-heading-help");
   return mark;
 }
@@ -1105,7 +1208,42 @@ function vocabularyHelp(text, { selects, cardKey }, kind, title, className = "le
 export function answerBar(buttons) {
   const bar = element("div", "learn-review-bar");
   bar.append(buttonRow(buttons, "learn-review-answers"));
+  /* A tap that lands moments after the last one in a bar is the second of
+     a double tap, not an answer: the next bar stands where the last one
+     stood, drawn at once, and a "show answer" would become a "wrong".
+     Taps and clicks only; a key reaches the button by itself. */
+  bar.addEventListener("click", (event) => {
+    if (!event.isTrusted) return;
+    const now = Date.now();
+    if (now - barTapped < DOUBLE_TAP_MS) {
+      event.stopPropagation();
+      event.preventDefault();
+      return;
+    }
+    barTapped = now;
+  }, true);
   return bar;
+}
+let barTapped = 0;
+const DOUBLE_TAP_MS = 350;
+
+/* The other words sharing a meaning with the one asked for, after the sign
+   for "not this one" and named in full for anything reading the window —
+   in the reviews and under a sentence to write alike. `before` stands
+   ahead of the sign; `lang` is the other words' language where it differs
+   from the chip's. */
+export function notThisChips(text, className, others, { before = () => [], othersClass = "", lang = "" } = {}) {
+  /* One for each word named, so that a long one wraps on its own line
+     (author 2026-12-14). */
+  return others.map((named) => {
+    const words = element("span", othersClass, named);
+    if (lang) words.lang = lang;
+    const chip = element("span", className);
+    chip.append(...before(), icon("notThis"), words);
+    chip.setAttribute("aria-label", text.reviewNotThis(named));
+    chip.title = text.reviewNotThis(named);
+    return chip;
+  });
 }
 
 /* The reviews: the card asked now, its question side and, once the reader
@@ -1142,7 +1280,24 @@ function reviewView(view, context) {
     right.append(undo);
   }
   if (left) right.append(element("span", "learn-review-left", text.reviewLeft(left)));
-  if (item) right.append(answersHelp(text));
+  /* What the card asked shows before its answer: the words sharing a
+     meaning, asked for the word (author 2026-12-14), and the meaning
+     covered every second time it is asked so (veiledMeaning). */
+  const sharing = item && !shown && item.way === "produce" ? sharingAMeaning(memory, item.entry, reader) : [];
+  const veiled = item && !shown && view.unveiled !== cardId(item.entry, item.way)
+    ? veiledMeaning(item.entry, item.way, meaningList(ownMeaningsFirst(item.entry, reader).meanings).slice(0, MAX_MEANINGS).length) : -1;
+  /* Whether words are said by themselves, switched where it is heard: the
+     loudspeaker, a cross for its waves while they are not (author 2026-12-18).
+     None where the language has no voice. */
+  const speaks = !!item && !!tools.autoSpeak && canVoice(tools, language, reader);
+  if (speaks) {
+    const on = tools.autoSpeak.on();
+    const voice = button(on ? text.reviewSpeakStop : text.reviewSpeak, () => tools.autoSpeak.set(!on), on ? "speak" : "speakOff");
+    voice.classList.add("learn-auto-speak");
+    voice.setAttribute("aria-pressed", String(on));
+    right.append(voice);
+  }
+  if (item) right.append(answersHelp(text, false, { sharing: sharing.length > 0, veiled: veiled >= 0, speaks }));
   if (right.children.length) top.append(right);
   page.append(top);
 
@@ -1187,7 +1342,9 @@ function reviewView(view, context) {
   if (way === "recognize") {
     front.append(...headword(entry, [speakWord(entry, { text, tools, reader })]));
   } else {
-    front.append(...meaningsList(shownCard, meaningList(shownCard.meanings).slice(0, MAX_MEANINGS), reader, "learn-meanings learn-review-meanings"));
+    const meanings = meaningsList(shownCard, meaningList(shownCard.meanings).slice(0, MAX_MEANINGS), reader, "learn-meanings learn-review-meanings");
+    if (veiled >= 0) veil(meanings.at(-1).children[veiled], text, () => tools.show({ ...view, card: cardId(entry, way), unveiled: cardId(entry, way) }));
+    front.append(...meanings);
   }
   /* Quietly on a line of its own under the question, only until the answer
      is shown: that the card is asked this way for the first time (author
@@ -1195,6 +1352,13 @@ function reviewView(view, context) {
      several (author 2026-11-27) — the two in one look. */
   const chips = [];
   if (!shown && isNew(entry.cards?.[way])) chips.push(element("span", "learn-meaning-more learn-review-new", text.reviewFirstTime));
+  /* Asked for the word, the other words sharing a meaning with it, named
+     after the sign for "not this one": the meanings alone cannot tell them
+     apart (author 2026-12-14). */
+  for (const chip of notThisChips(text, "learn-meaning-more learn-review-other", sharing)) {
+    chip.dir = writingDirection(entry.language);
+    chips.push(chip);
+  }
   const senses = shown || way !== "recognize" ? 0 : meaningList(shownCard.meanings).slice(0, MAX_MEANINGS).length;
   if (senses > 1) chips.push(element("span", "learn-meaning-more learn-review-senses", text.reviewSenses(senses)));
   if (chips.length) {
@@ -1214,10 +1378,10 @@ function reviewView(view, context) {
   const rest = entryBody({ ...shownCard, meanings: [], ...(way === "recognize" ? { third: undefined } : {}) }, text, "", reader, { text, tools, reader });
   const corner = element("div", "learn-actions learn-review-tools");
   corner.append(button(text.openInVocabulary, () =>
-    tools.show({ ...view, review: false, word: entry.word, editing: false, fromReview: true }), "vocabulary"));
+    tools.show({ ...view, review: false, word: entry.word, editing: false, fromReview: true, before: [] }), "vocabulary"));
   /* Corrected in one click, and back here after (author 2026-11-17). */
   corner.append(button(text.wordEdit, () =>
-    tools.show({ ...view, review: false, word: entry.word, editing: true, fromReview: true, editFromReview: true }), "edit"));
+    tools.show({ ...view, review: false, word: entry.word, editing: true, fromReview: true, editFromReview: true, before: [] }), "edit"));
   heading.append(corner);
 
   if (!shown) {
@@ -1250,7 +1414,7 @@ function reviewView(view, context) {
   }
   card.append(back);
   page.append(card);
-  const often = forgottenBox(entry, { text, tools });
+  const often = forgottenBox(entry, { text, tools, reader, alike: confusableWith(memory, entry) });
   if (often) page.append(often);
   const answer = (grade) => tools.answer(entry, way, grade, { ...view, shown: false, more: false, last: cardId(entry, way), card: "" });
   page.append(answerBar([
@@ -1264,7 +1428,7 @@ function reviewView(view, context) {
 /* What the day's shares keep back, with a link to the learning settings
    where they are set — or null where nothing waits. Reviews held say so
    first: they are what a raised share brings back first. */
-function heldLine(held, text) {
+export function heldLine(held, text) {
   if (!held || (!held.due && !held.fresh)) return null;
   const line = element("p", "learn-review-held");
   line.append(...text.reviewHeld(held.due ? "due" : "fresh", settingsLink(text, "learning")));

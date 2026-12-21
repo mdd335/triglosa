@@ -155,6 +155,12 @@ export function parseWordClass(raw, { term, code }) {
   return { kind, number, gender };
 }
 
+/* Whether the same answer calls the word a verb: a term that is one shows
+   its base form (author 2026-12-14). */
+export function namesVerb(raw, { term, code }) {
+  return asksForWordClass(term, code) && (classFields(raw)[0] || "").toLowerCase() === "verb";
+}
+
 /* The headword the same answer names last: the word as its dictionary
    lists it, what the reader's vocabulary is looked up by (memory.js). Of
    as many words as the term at most, letters only, without an article; a
@@ -261,6 +267,16 @@ export function firstFieldLine(raw) {
     .find((L) => L && L.includes("|")) || "";
 }
 
+/* The meaning and the note of the meaning question's answer; both empty
+   where it has too few fields or does not know the word. */
+export function meaningAndNote(raw) {
+  const fields = firstFieldLine(raw).split("|");
+  const meaning = stripQuotes(fields[1] || "").trim();
+  const note = stripQuotes(fields.slice(2).join("|")).trim();
+  if (fields.length < 3 || startsUnknown(meaning) || startsUnknown(note)) return { meaning: "", note: "" };
+  return { meaning, note };
+}
+
 /* The base form of a picked word, and whether it is a verb form at all.
 
    Three things hang on it: the arrow and the conjugation button in the row,
@@ -344,9 +360,8 @@ export const isOtherForm = (base, term) =>
    without meanings, or one that does not know the word, changes nothing. */
 export function withBaseMeanings(meaningRaw, baseRaw) {
   const line = firstFieldLine(meaningRaw);
-  const again = firstFieldLine(baseRaw).split("|");
-  const meaning = stripQuotes(again[1] || "").trim();
-  if (!line || again.length < 3 || !meaning || startsUnknown(meaning) || startsUnknown(stripQuotes(again.slice(2).join("|")).trim())) return meaningRaw;
+  const { meaning } = meaningAndNote(baseRaw);
+  if (!line || !meaning) return meaningRaw;
   const fields = line.split("|");
   if (fields.length < 3) return meaningRaw;
   return [fields[0].trim(), meaning, fields.slice(2).join("|").trim()].join(" | ");

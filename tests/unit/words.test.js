@@ -1,3 +1,4 @@
+import { wordsPrompt as termsPrompt } from "../../src/prompts/words.js";
 import test from "node:test";
 import assert from "node:assert";
 import { MAX_WORDS, isOtherForm, namesTheLookup, parseMarkedWord, withBaseMeanings, withoutFormOpening, parseVerbGrammar, parseWordClass, parseWords, withoutNestedTerms } from "../../src/parse/words.js";
@@ -707,7 +708,7 @@ test("a clicked word keeps its class unless it turned out to be a verb", () => {
   assert.strictEqual(verb.wordClass, null);
 });
 
-test("the reader's language is said once more only when a note is asked again", async () => {
+test("for a picked word the reader's language is said once more only when its note is asked again", async () => {
   /* On the first question the line cost the local model its base forms; it
      goes only into the second, asked because the note came back in the
      text's language — and never into the synonym question, which answers in
@@ -766,21 +767,71 @@ test("a note in the text's language is asked again once, and the better answer k
   assert.ok(stubborn.note.startsWith("Verbo della"), "and the first answer stands");
 });
 
-test("a term list with notes in the text's language is asked again once", async () => {
-  /* A note the cloud model really wrote for a Spanish reader. */
-  const text = "Raga stasera non ce la faccio, sono distrutto. Che sfiga.";
-  const italian = 'Raga | chicos | Vocativo colloquiale tra amici, forma abbreviata di "ragazzi"; registro giovanile.';
-  const spanish = 'Raga | chicos | Vocativo coloquial entre amigos, forma abreviada de "ragazzi"; registro juvenil.';
-  let asked = 0;
+/* Terms as the cloud model really wrote them for a Portuguese reader. */
+const SLANG = "Raga stasera non ce la faccio, sono distrutto. Che sfiga.";
+const RAGA = "Raga | pessoal | Forma coloquial de se dirigir aos amigos; gíria jovem";
+const SFIGA = 'Che sfiga | che sfortuna | "Sfiga" è la cattiva sorte; registro colloquiale.';
+const SFIGA_RIGHT = "Che sfiga | que azar | Expressão coloquial de lamento por má sorte; tom leve entre amigos.";
+
+async function slangTerms(single, options = {}) {
+  const lists = [];
+  const alone = [];
   const llm = {
-    async chat({ system }) {
-      if (!system.includes("<note>")) return "";
-      return asked++ === 0 ? italian : spanish;
+    async chat({ system, user, temperature }) {
+      if (system.includes("<term> |")) return lists.push(user), [RAGA, SFIGA].join("\n");
+      if (system.includes("<base> | <meaning> | <note>")) return alone.push({ user, temperature }), single;
+      return "";
     },
   };
-  const list = await wordsFor(llm, { text, source: "it", languages: ["es", "it"], levels: {} });
-  assert.strictEqual(asked, 2);
-  assert.ok(list[0].note.startsWith("Vocativo coloquial"));
+  const list = await wordsFor(llm, { text: SLANG, source: "it", languages: ["pt", "it"], levels: {}, ...options });
+  return { lists, alone, list };
+}
+
+test("a term whose note is in the text's language is asked about alone, the others stay", async () => {
+  const { lists, alone, list } = await slangTerms(SFIGA_RIGHT);
+  assert.strictEqual(lists.length, 1, "the list itself is asked once");
+  assert.ok(lists[0].endsWith("\nWrite <meaning> and <note> in Portuguese."));
+  assert.strictEqual(alone.length, 1, "only the wrong one");
+  assert.ok(alone[0].user.includes("Word: Che sfiga\n") && alone[0].user.endsWith("Write <meaning> and <note> in Portuguese."));
+  assert.ok(alone[0].temperature > 0.5);
+  assert.deepStrictEqual(list.map((word) => word.meaning), ["pessoal", "que azar"]);
+  assert.ok(list[1].note.startsWith("Expressão"));
+});
+
+test("a term's second answer is taken only where its note is right", async () => {
+  for (const single of [SFIGA, "Che sfiga | que azar | UNKNOWN", ""]) {
+    const { alone, list } = await slangTerms(single);
+    assert.strictEqual(alone.length, 1, "once, not more");
+    assert.strictEqual(list[1].meaning, "che sfortuna");
+    assert.ok(list[1].note.includes("cattiva sorte"), "better than none");
+  }
+});
+
+test("the identifier tells a note's language before the word lists do", async () => {
+  /* No word of either list in it: the word lists let it pass. */
+  const note = "apertura di casa, spesso con porta";
+  const identifier = { identify: async (text) => (text === note ? [["it", 0.93], ["pt", 0.02]] : [["pt", 0.98]]) };
+  const ask = async (given) => {
+    let alone = 0;
+    const llm = {
+      async chat({ system }) {
+        if (system.includes("<term> |")) return `uscio | soglia | ${note}`;
+        if (system.includes("<base> | <meaning> | <note>")) return alone++, "uscio | soleira | Limiar da porta; literário";
+        return "";
+      },
+    };
+    const [word] = await wordsFor(llm, { text: "La nonna stava sull'uscio.", source: "it", languages: ["pt", "it"], levels: {}, identifier: given });
+    return { alone, meaning: word.meaning };
+  };
+  assert.deepStrictEqual(await ask(identifier), { alone: 1, meaning: "soleira" });
+  assert.strictEqual((await ask({ identify: async () => [["it", 0.55]] })).alone, 0, "not sure is not wrong");
+});
+
+test("a text in the reader's own language names no language again", async () => {
+  const asked = [];
+  await wordsFor({ chat: async (request) => (asked.push(request), "NONE") }, { text: "Die Fristenlösung gilt.", source: "de", languages: ["de"], levels: {} });
+  assert.ok(!asked[0].user.includes("Write "));
+  assert.ok(!asked[0].system.includes("never in any third language"));
 });
 
 test("a term standing inside another one is dropped, the longer one stays", () => {
@@ -1006,7 +1057,7 @@ test("a lookup drops the looked-up words named back with nothing to say", async 
 const lookingUp = (term, table, form = "él/ella/usted | presente", forms = "") => ({
   async chat({ system }) {
     if (system.includes("WHAT COUNTS:")) return term;
-    if (system.includes("choose and annotate")) return table;
+    if (system.startsWith("Pick the")) return table;
     if (system.includes("Name its person and tense")) return form;
     if (system.includes("You extract verb forms")) return forms;
     return "verb";
@@ -1049,7 +1100,7 @@ test("a looked-up word whose class is not a verb stays as it came, though it is 
      noun, and the verb's meaning beside that note stood against it. */
   const llm = { async chat({ system }) {
     if (system.includes("WHAT COUNTS:")) return "escala | Zwischenstopp | bei Flügen ein planmäßiger Halt zum Umsteigen";
-    if (system.includes("choose and annotate")) return "escala | escalar | steigen, klettern | él/ella/usted | presente";
+    if (system.startsWith("Pick the")) return "escala | escalar | steigen, klettern | él/ella/usted | presente";
     if (system.includes("Name its person and tense")) return "él/ella/usted | presente";
     return "noun | singular | feminine";
   } };
@@ -1082,7 +1133,7 @@ test("an idiom is never taken for a looked-up verb form, and costs no verb quest
   const list = await wordsFor(llm, { text: "encher linguiça", source: "pt", languages: ["de", "pt"], levels: {},
     lookup: { words: "encher linguiça", start: 0, end: 15 } });
   assert.strictEqual(list[0].verb, undefined);
-  assert.ok(!asked.some((system) => system.includes("Name its person and tense") || system.includes("choose and annotate")));
+  assert.ok(!asked.some((system) => system.includes("Name its person and tense") || system.startsWith("Pick the")));
 });
 
 test("a looked-up verb says no person where its form has none", async () => {
@@ -1181,7 +1232,7 @@ test("words the reader said they know are named to the model and never come back
   const list = await ask(formsIn(memory, "es"));
   assert.deepStrictEqual(list.map((w) => w.text), ["contrato de arrendamiento"]);
   /* Only the known word the text holds is named, and the rule stands with it. */
-  assert.match(asked[0].user, /\nKnown: fianza$/);
+  assert.match(asked[0].user, /\nKnown: fianza\n/);
   assert.match(asked[0].system, /given as "Known"/);
   /* Known words the text does not hold change nothing at all. */
   asked.length = 0;
@@ -1214,7 +1265,7 @@ test("a known word met in a new form is found by its base form, from Apple's tag
   asked.length = 0;
   const based = { text: "el camisa sucio quedar en el lavadero junto a el detergente", of: (term) => (term === "sucia" ? "sucio" : "") };
   const told = await wordsFor(llm, { text, source: "es", languages: ["de", "es"], levels: {}, known, based });
-  assert.match(asked[0].user, /\nKnown: sucio$/);
+  assert.match(asked[0].user, /\nKnown: sucio\n/);
   assert.deepStrictEqual(told.map((w) => w.text), ["lavadero"]);
 });
 
@@ -1321,4 +1372,30 @@ test("a card's base form comes with whether it is a noun, and nothing said is nu
   assert.deepStrictEqual(cardBaseFormIn("же | particle", { term: "же", code: "ru" }), { base: "же", noun: false });
   assert.deepStrictEqual(cardBaseFormIn("часто | наречие", { term: "часто", code: "ru" }), { base: "часто", noun: null });
   assert.deepStrictEqual(cardBaseFormIn("la casa | noun", { term: "casas", code: "es" }), { base: "casa", noun: true });
+});
+
+test("a verb and a phrase among the terms keep their base form for the arrow, a noun only for the vocabulary (run 173)", async () => {
+  const text = "Er stapfte durch die Kellerräume und gab klein bei.";
+  const llm = {
+    async chat({ system, user }) {
+      if (system.includes("WHAT COUNTS:")) {
+        return "stapfte | trudge | walk with heavy steps\nKellerräume | cellar | rooms below ground\ngab klein bei | back down | give in after resisting";
+      }
+      if (/Words: gab klein bei/.test(user)) return "klein beigeben";
+      if (/Word: stapfte/.test(user)) return "verb | - | - | stapfen";
+      if (/Word: Kellerräume/.test(user)) return "noun | plural | masculine | Kellerraum";
+      return "-";
+    },
+  };
+  const [verb, noun, phrase] = await wordsFor(llm, { text, source: "de", languages: ["en", "de"], levels: { de: "B2" } });
+  assert.deepStrictEqual(verb.verb, { infinitive: "stapfen" });
+  assert.strictEqual(noun.verb, undefined);
+  assert.strictEqual(noun.phraseBase, undefined, "a noun's headword is not shown");
+  assert.strictEqual(noun.headword, "Kellerraum", "but found by in the vocabulary");
+  assert.strictEqual(phrase.phraseBase, "klein beigeben");
+});
+
+test("the terms' meaning is asked in the form a dictionary lists it", () => {
+  const prompt = termsPrompt({ code: "es", name: "Spanish", languages: ["de", "es"], levels: { es: "B1" } });
+  assert.match(prompt, /a verb in the infinitive, a noun in the singular, an adjective in its basic form/);
 });

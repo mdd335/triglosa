@@ -17,13 +17,6 @@ private func openOwn(_ address: String) {
 #endif
 }
 
-struct OpenAppIntent: AppIntent {
-  static let title: LocalizedStringResource = "Open Triglosa"
-  static let isDiscoverable = false
-  static let openAppWhenRun = true
-  @MainActor func perform() async throws -> some IntentResult { .result() }
-}
-
 struct ReadClipboardIntent: AppIntent {
   static let title: LocalizedStringResource = "Translate copied text"
   static let isDiscoverable = false

@@ -32,10 +32,11 @@ import { glanceGroups, glossOf, placeThird, placeUnits } from "./glance.js";
 import { asHeadword, casedLike } from "./parse/alternatives.js";
 import { unitsFromLinks, unitsOfThird } from "./parse/glance.js";
 import { rangesAcross } from "./match/links.js";
+import { gapByAligner } from "./gap.js";
 import { spotsFor } from "./match/positions.js";
 import { SHORT_MAX_WORDS, wordCount } from "./text.js";
 import { sentenceAround } from "./sentence.js";
-import { basedText, deviceBaseForm, deviceBaseOfWord, deviceHeadword, verbMeaning } from "./base-form.js";
+import { BASE_FORM_WAIT_MS, basedText, deviceBaseForm, deviceBaseOfWord, deviceHeadword, verbMeaning } from "./base-form.js";
 
 export { SHORT_MAX_WORDS };
 
@@ -87,6 +88,7 @@ export async function sentenceFor(word, around, { settings, translation, llm, id
   const checking = speller && words.length ? speller.check(words, own).catch(() => ({})) : null;
   const named = await detectLanguage(sentence.text, {
     languages: settings.languages,
+    moreLanguages: settings.moreLanguages,
     reader,
     translation,
     llm,
@@ -160,33 +162,39 @@ export function emptyState() {
   };
 }
 
-/* Verbs belong in the verb table, not among the words — checked against every
-   form found, not only the three annotated ones. And the other way round: a
-   verb form sitting inside a multi-word term of the word list makes the verb
-   row not merely double but misleading, so it drops out entirely. Both point
-   at the same spot in the text, and a spot carries one colour. */
-/* `only` holds a list already on the sheet with its places worked out —
-   one that came first while the other waited on its fold: "words" touches
-   the terms alone, "verbs" the verbs alone, and "verbs-all" lets a verb go
-   wherever a term stands on it, since the term is already drawn. */
-function untangle(state, only = "") {
-  if ((!only || only === "words") && state.words?.length && state.forms.length) {
-    state.words = withoutVerbs(state.words, state.forms, state.source?.code || "");
-  }
-  if (only === "words") return;
-  if (state.verbs?.length && state.words?.length) {
-    state.verbs = state.verbs.filter((verb) =>
-      !state.words.some((word) => {
-        const term = String(word.text || "").trim();
-        return (only === "verbs-all" || term.split(/\s+/).length > 1) && containsWord(term, verb.form);
-      }));
-  }
+/* One spot, one section. A term that coincides with a verb row shown goes,
+   and so does a verb row standing inside a longer term — a term or a verb,
+   never both. A row kept only one level below the reader that the terms name
+   too is about its verb, not its form, and stays a term (author 2026-12-13).
+   A term that is a verb the rows left out (one the reader does not know, in
+   a form they do) stays a term, with its base form (ask.js, classifyTerms).
+   The same wherever a section came late, after being opened (author
+   2026-12-14): a row moves over from the terms already on the sheet. */
+export function untangle(state) {
+  if (!state.words?.length || !state.verbs?.length) return;
+  const code = state.source?.code || "";
+  const onTerm = (verb) => state.words.some((word) => {
+    const term = String(word.spot || word.text || "").trim();
+    return containsWord(term, verb.form) || containsWord(verb.form, term);
+  });
+  state.verbs = state.verbs.filter((verb) => !verb.below || !onTerm(verb));
+  state.words = withoutVerbs(state.words, state.verbs, code);
+  state.verbs = state.verbs.filter((verb) => !onTerm(verb));
+}
+
+/* Where a list lost entries after its places were worked out: the places of
+   those left, in their order. */
+function keptPlaces(align, before, after) {
+  if (!align || before === after) return align;
+  const kept = before.map((entry) => after.includes(entry));
+  const pick = (list) => (list || []).filter((_, i) => kept[i]);
+  return { ...align, a: pick(align.a), b: pick(align.b), near: { a: pick(align.near?.a), b: pick(align.near?.b) } };
 }
 
 /* `later`, where the window offers it, holds the verbs and the terms back
    while their section is folded away: `folded(key)` says whether it is as
    the reading starts, and `unfolded(key)` settles once it is opened. */
-export async function runText(text, { settings, translation, llm, aligner = null, identifier = null, speller = null, dictionary = null, onChange, language = "", languageBy = "", guesses = [], sentence = null, asTyped = false, choice = null, kept = null, later = null, known = null }) {
+export async function runText(text, { settings, translation, llm, aligner = null, identifier = null, speller = null, dictionary = null, onChange, language = "", languageBy = "", guesses = [], sentence = null, asTyped = false, choice = null, kept = null, later = null, known = null, gap = null }) {
   const state = emptyState();
   const blame = (error) => {
     const found = faultOf(error);
@@ -210,12 +218,15 @@ export async function runText(text, { settings, translation, llm, aligner = null
      panels.js): the original, its language, the terms and the verbs are
      about the original alone and stay as they were (`kept`); only a panel
      in a language it did not have is asked, and where the words went is
-     worked out again. A section the kept reading failed on is asked anew. */
+     worked out again. A section the kept reading failed on is asked anew,
+     and so is a panel Apple wrote only because the model failed (`fault`):
+     the reader tries the reading again on the button beside the reason
+     (app.js, readAgain). */
   const keptWords = Array.isArray(kept?.words) ? kept.words : null;
   const keptVerbs = Array.isArray(kept?.verbs) ? kept.verbs : null;
   const keptPanel = (code, index) => {
     const panel = kept?.panels?.find((entry, at) => at > 0 && entry.code === code);
-    return index > 0 && panel && (panel.status === "ready" || panel.status === "alternatives") ? { ...panel, kept: true } : null;
+    return index > 0 && panel && !panel.fault && (panel.status === "ready" || panel.status === "alternatives") ? { ...panel, kept: true } : null;
   };
 
   /* A language the reader named is not detected again: they corrected what
@@ -226,9 +237,10 @@ export async function runText(text, { settings, translation, llm, aligner = null
   let found = kept?.source
     ? kept.source
     : language
-    ? asConfigured({ ...chosenLanguage(language, reader), guesses, by: languageBy || "reader" }, settings.languages)
+    ? asConfigured({ ...chosenLanguage(language, reader), guesses, by: languageBy || "reader" }, settings.languages, settings.moreLanguages)
     : await detectLanguage(text, {
       languages: settings.languages,
+      moreLanguages: settings.moreLanguages,
       reader,
       translation,
       llm,
@@ -281,6 +293,16 @@ export async function runText(text, { settings, translation, llm, aligner = null
     state.spelling = kept.spelling;
     state.text = kept.text;
     state.panels[0].text = kept.panels[0].text;
+  }
+  /* The kept terms and verbs stand from the first drawing on: nothing about
+     them changes, so the window never takes them away meanwhile. */
+  if (keptWords) {
+    state.words = keptWords;
+    state.hiddenWords = kept.hiddenWords || [];
+  }
+  if (keptVerbs) {
+    state.verbs = keptVerbs;
+    state.forms = kept.forms || [];
   }
   tell();
 
@@ -505,6 +527,17 @@ export async function runText(text, { settings, translation, llm, aligner = null
         panel.engine = translated ? "device" : undefined;
         panel.fallback = !!translated && !!llm;
       }
+      /* A line left out of the entry (gap.js) is chosen before the panel
+         is first shown: it needs nothing but the lines. The first panel
+         with one has it. */
+      if (gap && !state.gap && gap.held(state).includes(offset + 1)) {
+        try {
+          state.gap = gap.of(state, { panel: offset + 1 });
+        } catch {
+          state.gap = null;
+        }
+        if (state.gap) gap.shown?.(state.gap);
+      }
       tell();
     };
 
@@ -655,7 +688,40 @@ export async function runText(text, { settings, translation, llm, aligner = null
       }
     }
     panel.text = translated;
-    panel.status = translated ? "ready" : await emptyStatus(code);
+    /* The panel a word may be left out of waits until that is decided:
+       the word is never seen before it is covered. */
+    panel.status = translated ? (held.includes(offset + 1) ? "waiting" : "ready") : await emptyStatus(code);
+    tell();
+  };
+
+  /* A word left out of a translation for the reader to recall (gap.js,
+     where the window offers it and the aligner runs): found as soon as
+     the translations stand, by the sentences as the aligner will
+     pair them and the device's base forms of the panel's words, then cut
+     as the aligner cuts it; never waiting for the model. Not where that
+     panel stands already. Every panel that may have it waits; the first
+     in gap.js's order with such a word has it. */
+  const held = gap && aligning ? gap.held(state).filter((index) => !state.panels[index]?.kept) : [];
+  const gapDecided = async () => {
+    await translations;
+    if (!held.length) return;
+    for (const panel of held) {
+      try {
+        const laid = state.panels[panel].text ? glanceSentences(state, text, reader) : null;
+        const pairs = laid && gapPairs(laid, panel);
+        const learned = pairs && state.panels[pairs.other];
+        const tagged = learned ? await within(Promise.resolve(translation?.words?.(learned.code, learned.text)), BASE_FORM_WAIT_MS) : null;
+        state.gap = pairs ? gap.of(state, { panel, pairs, tagged: Array.isArray(tagged) ? tagged : [] }) : null;
+      } catch {
+        state.gap = null;
+      }
+      if (state.gap) break;
+    }
+    /* A word found, it is cut as the aligner cuts it — it takes
+       milliseconds a sentence; where it cannot, there is no gap. */
+    if (state.gap) state.gap = (await aligned) ? gapByAligner(state.gap, state.glance, state.panels.map((one) => one.text || "")) : null;
+    if (state.gap) gap.shown?.(state.gap);
+    for (const panel of held) if (state.panels[panel].status === "waiting") state.panels[panel].status = "ready";
     tell();
   };
 
@@ -675,9 +741,11 @@ export async function runText(text, { settings, translation, llm, aligner = null
   const aligned = aligning
     ? translations.then(() => alignReading(state, { text, reader, source: detected.code, aligner, tell, glance: glanceWanted }))
     : Promise.resolve(false);
+  const decided = gapDecided();
 
   if (!llm) {
     await translations;
+    await decided;
     if (glanceWanted && !(await aligned)) state.glance = null;
     state.busy = false;
     tell();
@@ -761,8 +829,6 @@ export async function runText(text, { settings, translation, llm, aligner = null
         level: (settings.levels || {})[detected.code],
         forms: selectVerbForms(forms, VERB_CANDIDATES, detected.code),
       });
-      state.status.verbs = "";
-      tell();
     })
     .catch((error) => {
       state.verbs = null;
@@ -796,10 +862,10 @@ export async function runText(text, { settings, translation, llm, aligner = null
         hidden: state.hiddenWords,
       });
     })
+    /* Still working until untangled from the verbs: drawn now, a term the
+       verbs take over would show and vanish. */
     .then((list) => {
       state.words = list;
-      state.status.words = "";
-      tell();
     })
     .catch((error) => {
       state.words = null;
@@ -845,16 +911,27 @@ export async function runText(text, { settings, translation, llm, aligner = null
     };
   };
 
-  /* Held back, a section neither waits for the other nor is waited for:
-     the one that comes first is drawn and placed, and the late one gives way
-     to it where both stand on one word. */
-  const wordAssignment = Promise.all([translations, wordsDone, lateVerbs ? null : formsDone]).then(async () => {
-    untangle(state, lateWords || lateVerbs ? "words" : "");
+  /* Each section waits for the other's rows as shown — the verbs as picked
+     for the reader's level, not merely found — so that one spot lands in
+     one section before either is drawn. Held back, a section neither waits
+     nor is waited for; once it comes, the two are untangled again and the
+     section already drawn loses what moved over. */
+  const settle = (key) => {
+    const words = state.words;
+    const verbs = state.verbs;
+    untangle(state);
+    state.wordAlign = keptPlaces(state.wordAlign, words || [], state.words || []);
+    state.verbAlign = keptPlaces(state.verbAlign, verbs || [], state.verbs || []);
+    if (state.status[key] === "working") state.status[key] = "";
+  };
+  const wordAssignment = Promise.all([translations, wordsDone, lateVerbs ? null : verbsDone]).then(async () => {
+    settle("words");
     tell();
     if (!state.words?.length || !aText() || (twoTranslations && !bText())) return;
     state.status.words = "linking";
     tell();
-    state.wordAlign = await assign(state.words.map((word) => word.spot || word.text));
+    const words = state.words;
+    state.wordAlign = keptPlaces(await assign(words.map((word) => word.spot || word.text)), words, state.words || []);
     state.status.words = "";
     tell();
   });
@@ -862,17 +939,18 @@ export async function runText(text, { settings, translation, llm, aligner = null
   /* The verb assignment does need the annotation: its anchor is the meaning
      in the reader's language. */
   const verbAssignment = Promise.all([translations, verbsDone, lateWords ? null : wordsDone]).then(async () => {
-    untangle(state, lateVerbs ? "verbs-all" : lateWords ? "verbs" : "");
+    settle("verbs");
     tell();
     if (!state.verbs?.length || !aText() || (twoTranslations && !bText())) return;
     state.status.verbs = "linking";
     tell();
-    state.verbAlign = await assign(state.verbs.map((verb) => verb.form));
+    const verbs = state.verbs;
+    state.verbAlign = keptPlaces(await assign(verbs.map((verb) => verb.form)), verbs, state.verbs || []);
     state.status.verbs = "";
     tell();
   });
 
-  await Promise.all([lateWords ? null : wordAssignment, lateVerbs ? null : verbAssignment]);
+  await Promise.all([lateWords ? null : wordAssignment, lateVerbs ? null : verbAssignment, decided]);
   state.busy = false;
   tell();
 
@@ -881,6 +959,24 @@ export async function runText(text, { settings, translation, llm, aligner = null
     tell();
   }
   return state;
+}
+
+/* The reading's sentences as a word left out of panel `held` is found by
+   (gap.js, readingGap): each one's place in the reader's own panel and in
+   the panel in the language learned — `held` itself, or the original
+   where `held` is the reader's own. Null where the hover does not pair
+   them. */
+function gapPairs(laid, held) {
+  const { columns, second, readerPanel, sentences } = laid;
+  const other = held === readerPanel ? 0 : held;
+  const placeIn = (panel) => {
+    if (panel === 0) return (one) => ({ start: one.start, end: one.end });
+    if (panel === columns[0]) return (one) => one.to;
+    return panel === second ? (one) => one.second : null;
+  };
+  const [own, learned] = [placeIn(readerPanel), placeIn(other)];
+  if (!own || !learned) return null;
+  return { own: readerPanel, other, sentences: sentences.map((one) => ({ own: own(one), other: learned(one) })) };
 }
 
 /* Which sentences the hover is worked out for, and against which panels:

@@ -8,15 +8,24 @@
    change is, is decided in ../memory.js. */
 
 import { emptyMemory, normalizeMemory, stamped } from "../memory.js";
-import { insideApp, onDesktop, shell } from "./env.js";
+import { hasShell, insideApp, onDesktop, shell } from "./env.js";
+import { onPhone } from "../system.js";
 
 const FILE = "memory";
 const BROWSER_KEY = "triglosa.memory";
 const CHANGED = "memory-changed";
 
+/* The file as this page last read or wrote it: what the translation sheet,
+   another process, wrote meanwhile is told when the page is shown again. */
+let seen = null;
+const readFile = async () => (hasShell() ? shell("read_state", { name: FILE }) : globalThis.localStorage?.getItem(BROWSER_KEY) || "");
+
 const appStore = {
-  read: () => (insideApp() ? shell("read_state", { name: FILE }) : globalThis.localStorage?.getItem(BROWSER_KEY) || ""),
-  write: (contents) => (insideApp() ? shell("write_state", { name: FILE, contents }) : globalThis.localStorage?.setItem(BROWSER_KEY, contents)),
+  read: async () => (seen = await readFile()),
+  write: async (contents) => {
+    seen = contents;
+    return hasShell() ? shell("write_state", { name: FILE, contents }) : globalThis.localStorage?.setItem(BROWSER_KEY, contents);
+  },
   /* On a phone and in a browser there is one page, holding the reading,
      the card and the vocabulary at once: they are told within it. */
   announce: async () => {
@@ -30,6 +39,7 @@ const appStore = {
   listen: async (handler) => {
     if (!onDesktop()) {
       samePage.add(handler);
+      watchShown();
       return () => samePage.delete(handler);
     }
     const { listen } = await import("@tauri-apps/api/event");
@@ -38,18 +48,54 @@ const appStore = {
 };
 const samePage = new Set();
 
-/* A file of the reader's own in their Downloads folder, shown there;
-   answers false where there is no shell to write it. */
-export async function exportFile(file, contents) {
-  if (!onDesktop()) return false;
-  await shell("export_file", { file, contents });
-  return true;
+/* On a phone the app and the translation sheet share the file: a word
+   filed in the sheet is read here once the app is shown again, and every
+   page showing the memory is told, as after a change of its own. */
+let watching = false;
+function watchShown() {
+  if (watching || !hasShell() || !globalThis.document) return;
+  watching = true;
+  const check = async () => {
+    if (document.visibilityState !== "visible" || seen === null) return;
+    const now = await readFile().catch(() => seen);
+    if (now === seen) return;
+    seen = now;
+    for (const handler of [...samePage]) handler();
+  };
+  /* The page does not always hear that it is shown: the app's own word
+     for it (`resumed`) and the sheet's (`sheet-back`) count too. */
+  document.addEventListener("visibilitychange", check);
+  globalThis.addEventListener?.("sheet-back", check);
+  if (insideApp()) import("@tauri-apps/api/event").then(({ listen }) => listen("resumed", check)).catch(() => {});
 }
 
-/* The text of a file the reader chooses; "" where they chose none. */
+/* The phone's sheets for a file (Exchange.swift): the answer's text, null
+   where the reader closed the sheet with nothing done. */
+async function phoneExchange(route, body, failed) {
+  const answer = await shell("apple_translation", { route, body });
+  if (answer?.status === 404) return null;
+  if (answer?.status !== 200) throw new Error(answer?.text || failed);
+  return answer.text;
+}
+
+/* A file of the reader's own: on a computer in their Downloads folder,
+   shown there; on the phone handed to the share sheet. Answers false where
+   nothing was done with it — the sheet closed, or no shell to write it. */
+export async function exportFile(file, contents) {
+  if (onDesktop()) {
+    await shell("export_file", { file, contents });
+    return true;
+  }
+  if (!(insideApp() && onPhone())) return false;
+  return (await phoneExchange(`/exchange/share?name=${encodeURIComponent(file)}`, contents, "not shared")) !== null;
+}
+
+/* The text of a file the reader chooses — the system's dialog, the
+   phone's Files app; "" where they chose none. */
 export async function chosenFileText() {
-  if (!onDesktop()) return "";
-  return (await shell("import_file")) || "";
+  if (onDesktop()) return (await shell("import_file")) || "";
+  if (!(insideApp() && onPhone())) return "";
+  return (await phoneExchange("/exchange/choose", "", "not read")) ?? "";
 }
 
 export function createMemoryStore({ read, write, announce, listen } = appStore) {

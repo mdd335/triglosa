@@ -5,7 +5,7 @@
 
 import { onPhone } from "../system.js";
 import { icon } from "./icons.js";
-import { lightStretch } from "./marking.js";
+import { HOLD, lightStretch } from "./marking.js";
 
 
 const wordSpan = (node) => {
@@ -74,9 +74,12 @@ export function writeOnBlank(box, act) {
    the mark stays when the finger is lifted — its places lit in the others
    (glance-view.js), no sign over it — and the card over
    the bar looks up what is marked. Where nothing is looked up, a tap marks
-   as a sweep does. Swept up or down, the page scrolls. A tap beside the
-   words lets the mark go. The system's own selection plays no part in
-   these boxes. */
+   as a sweep does. A finger held still on a word marks it while still
+   down, as the phone's own text does (author 2026-12-21), and looks
+   nothing up when lifted; swept sideways from there it marks on, swept up
+   or down the page scrolls and the mark goes. Otherwise, swept up or down,
+   the page scrolls. A tap beside the words lets the mark go. The system's own
+   selection plays no part in these boxes. */
 let touchPick = null;
 let touchLabel = "";
 /* Copying, left of the lookup, a grey symbol as a field's (author
@@ -414,7 +417,13 @@ function watchTouch(box, panel, onPick, key) {
     let anchor = word ? spanOf(word) : null;
     let sweeping = false;
     let gone = false;
+    let held = false;
     const stopping = Date.now() - scrolled < STOPPING;
+    const holding = anchor && setTimeout(() => {
+      if (gone || sweeping || !box.isConnected) return;
+      held = true;
+      mark(box, key, panel, onPick, anchor.start, anchor.end, true);
+    }, HOLD);
     /* The rest of a touch goes to the node it began on, even where a
        drawing in the meantime took it off the page: heard there. */
     const target = event.target;
@@ -423,9 +432,15 @@ function watchTouch(box, panel, onPick, key) {
       const { clientX: x, clientY: y } = moved.touches[0];
       if (!sweeping) {
         if (Math.hypot(x - x0, y - y0) <= SLOP) return;
-        if (Math.abs(y - y0) > Math.abs(x - x0)) { gone = true; return; }
+        clearTimeout(holding);
+        if (Math.abs(y - y0) > Math.abs(x - x0)) {
+          gone = true;
+          /* Held, then scrolled: the finger meant the page. */
+          if (held) unmark();
+          return;
+        }
         sweeping = true;
-        anchor = sweepStart(x0, y0, x > x0, key) || anchor;
+        if (!held) anchor = sweepStart(x0, y0, x > x0, key) || anchor;
       }
       if (moved.cancelable) moved.preventDefault();
       const found = wordAt(x, y);
@@ -439,13 +454,14 @@ function watchTouch(box, panel, onPick, key) {
     };
     const done = (ended) => {
       for (const [type, listener] of listeners) target.removeEventListener(type, listener);
+      clearTimeout(holding);
       if (gone) return;
       /* No click after it: a word touched is marked, not picked. A tap
          beside the words keeps its click, which opens the field
          (writeOnBlank). */
       if (ended.cancelable && (sweeping || anchor)) ended.preventDefault();
-      if (ended.type === "touchcancel") return;
-      if (sweeping && touchMark?.key === key) {
+      if (ended.type === "touchcancel" && !held) return;
+      if ((sweeping || held) && touchMark?.key === key) {
         /* The card comes once the finger is lifted, and the words under
            it go up above it. */
         mark(touchMark.box, key, panel, onPick, touchMark.start, touchMark.end, false);

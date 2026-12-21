@@ -5,6 +5,11 @@
     ],
     "resources": {
       "resources/ocr/": "ocr/"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/hooks.nsh"
+      }
     }
   }
 }

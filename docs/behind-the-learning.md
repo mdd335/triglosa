@@ -158,6 +158,7 @@ flowchart TD
   ONE --> ANS["The reader's answer: Didn't know · Knew it with effort · Knew it"]
   ANS --> FSRS["Triglosa · FSRS-6: when it comes up next"]
   FSRS --> M
+  RD["A reading: the vocabulary button of a word being learned"] -->|"its menu"| ANS
   ANS -->|"eight times Didn't know"| GHOST(["Marked as often forgotten, with ideas that help"])
   FSRS -->|"iPhone"| BADGE(["The number on the app's symbol and the daily reminder, planned anew"])
 
@@ -168,7 +169,38 @@ flowchart TD
 - Every answer is kept, and the card's state is worked out from them; the
   last one can be taken back.
 - The queue is worked out anew each time, never kept: never both ways of a
-  word on one day.
+  word on one day; the way into the language learned once the other was
+  known on two days in a row; where the day's reviews do not all fit, the
+  ones likeliest still known first.
+- Under an answer, the words of the vocabulary written all but alike are
+  named; asked for the word, one of several meanings is covered every
+  second time. Both are worked out on the device.
+- A word being learned can be answered from a reading too, by its
+  vocabulary button — a word read with the three answers, a word looked up
+  (in a dictionary entry of the reader's own word, the way into the
+  language) only as not known, a word met as another language's translation
+  not at all: once that way was asked in the reviews, one answer a day,
+  today's review where it is due, else one beyond.
+- Turned on, a translation beside the reader's own language — the other
+  translation, or the translation of a text in their own language — may
+  hide one word being learned that is about due, and where the text is in
+  a language being learned, the reader's own translation may hide what
+  one of its words became (the hover silent over it, its row among the
+  terms covered too), found as the practice
+  sentences find a word used unasked, with the device's base forms of the
+  words; once one is found, the panel waits for the word aligner and
+  covers the stretch it cuts, the one the pointer lights — without it, no
+  gap; none either where the card's meaning does not stand in what that
+  stretch became, or where the stretch holds another word that is not
+  small beside the card's own. One a reading, none in a panel of fewer than six words; a word
+  left out rests for the day, and a translation asked for — of the
+  reader's own text, or into their language — hides one at most every
+  quarter of an hour, and never in two readings running. In a dictionary entry
+  a whole line that is such a word is covered, its note left as a hint,
+  where a meaning of its card stands in the reader's own lines or that
+  note, chosen from the lines alone — in an entry of the reader's own word
+  never the first line nor the only one. No model is asked. Uncovered, it
+  is answered as from the vocabulary button.
 
 ## 5 · Practice sentences
 
@@ -202,11 +234,18 @@ flowchart TD
   *Knew it with effort* at most. The reader has the last word.
 - A word of the vocabulary the story uses unasked, with one of its meanings
   in the translation, is asked too: a word ready today always, any other
-  only once half the time to its next review has gone by.
-- The hover between the story and its translation is the word aligner's.
+  only once half the time to its next review has gone by. The word aligner
+  is asked about the story as soon as it is written, before its first
+  sentence is shown; where it answered, the meaning counts only where it
+  stands in what the word became.
+- The hover between the story and its translation is the word aligner's,
+  from that same answer.
 - Q23 and Q25 are asked with thinking; where the model refuses it, they are
   asked without, and the story or the feedback says so.
 - A story under way is kept per language while the app runs.
+- That is so with *Thinking* in the settings at *Fast* and *Thorough*; at
+  *Thorough* a card's meanings from the dictionary entry (Q8) think too. At
+  *Up to the model* no request says anything about thinking.
 
 ## 6 · Syncing
 

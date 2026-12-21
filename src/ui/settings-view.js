@@ -16,6 +16,7 @@ import {
   FIRST_LANGUAGES,
   LEVELS,
   APP_ICONS,
+  ICON_LOOKS,
   SCHEMES,
   ankiConfigured,
   ankiTarget,
@@ -61,6 +62,8 @@ import {
   appleDictionary,
 } from "../platform/env.js";
 import {
+  NO_ACCESS,
+  accessibilityAccess,
   accessibilityGranted,
   keyLabels,
   openAccessibilitySettings,
@@ -77,18 +80,18 @@ import { faultOf } from "../faults.js";
 import { CAPTURE_CODE_URL, HELP_URL, INSTALL_URL, ISSUES_URL, MAIL_URL, PRIVACY_URL, PROJECT_URL, RATE_URLS, RELEASES_URL, checkForUpdate } from "../updates.js";
 import { directionChoices, faultText, labels } from "./labels.js";
 import { openLearn, setStartAtLogin, startsAtLogin } from "../platform/windows.js";
-import { keyHint } from "../platform/keychain.js";
+import { keyHint, loadApiKey } from "../platform/keychain.js";
 import { fromStore, installUpdate } from "../platform/update.js";
 import { diagnosticsText } from "../diagnostics.js";
 import { SEARCH_NAMES, SYSTEM_SEARCH, WINDOWS_SEARCH } from "../platform/search.js";
 import { choiceRow, element, field, joinedLines, group, loginField, numberInput, reportOn, select, secretInput, switchFor, textInput } from "./elements.js";
 import { icon } from "./icons.js";
 import { languageGroups, languageList } from "./language-choice.js";
-import { modelSetup } from "./model-setup.js";
+import { modelSetup, recommendedModel } from "./model-setup.js";
 import { exchangeFields, exchangeOnDisk } from "./vocabulary-exchange.js";
-import { chooseFolder, syncNow as syncNowAsked } from "../platform/sync.js";
+import { chooseFolder, syncNeedsAttention, syncNow as syncNowAsked } from "../platform/sync.js";
 import { allowReminders } from "../platform/reminders.js";
-import { CLOUD_SERVICES, LOCAL_SERVERS, namesItsModel } from "../setup.js";
+import { CLOUD_SERVICES, LOCAL_SERVERS, THINKING, namesItsModel, presetOf, runsHere, serverOf, withEndpoint } from "../setup.js";
 
 /* Asked once for the whole session rather than once per rendering. Changing a
    language redraws this view, and a pair that was asked about before must not
@@ -105,8 +108,50 @@ let requested = false;
    the view is first drawn — a reader who swaps their keyboard layout while
    this window is open is not a case worth carrying state for. */
 let keyboard = { layout: null, taken: [] };
+/* What the connection test last said, and the line it stands on: kept past
+   the redraw a change causes, as everything the reader set or was told. */
+let testSaid = { words: "", about: "" };
+let testLine = null;
+const testedWith = ({ endpoint, model, apiKey, thinking }) => [endpoint, model, apiKey, thinking].join("\n");
 
-export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritten = {}, synced = {} }, { onChange, onKeyChange, onPlace }, { permission = accessibilityGranted, screenPermission = screenPermitted, findUpdate = latestVersion, storeCopy = fromStore, exchange = exchangeOnDisk(), atLogin = { read: startsAtLogin, write: setStartAtLogin }, chooseSyncFolder = chooseFolder, syncNow = syncNowAsked } = {}) {
+/* Each look of the app icon as its picture; written out whole, so the page's
+   build finds and carries each. */
+const ICON_PICTURES = {
+  "dark-cool": new URL("../../src-tauri/icons/flat.png", import.meta.url).href,
+  "dark-warm": new URL("../../src-tauri/icons/looks/dark-warm/flat.png", import.meta.url).href,
+  "light-warm": new URL("../../src-tauri/icons/looks/light-warm/flat.png", import.meta.url).href,
+  "light-cool": new URL("../../src-tauri/icons/looks/light-cool/flat.png", import.meta.url).href,
+};
+
+/* The app icon's looks side by side, each its picture over its name, in
+   the joined row the model's ways stand in (model-setup.js), the one in
+   use pressed (author 2026-12-19). */
+function iconLookChoice(settings, text, onChange) {
+  const row = element("div", "setup-choices icon-looks");
+  row.setAttribute("role", "group");
+  row.setAttribute("aria-label", text.iconLook);
+  for (const look of ICON_LOOKS) {
+    const choice = element("button", "setup-choice");
+    choice.type = "button";
+    choice.dataset.look = look;
+    choice.setAttribute("aria-pressed", String(settings.iconLook === look));
+    /* The picture alone; its name is only spoken and, under the pointer,
+       shown (author 2026-12-19). */
+    choice.setAttribute("aria-label", text.iconLooks[look]);
+    choice.title = text.iconLooks[look];
+    const picture = element("img");
+    picture.src = ICON_PICTURES[look];
+    picture.alt = "";
+    choice.append(picture);
+    choice.addEventListener("click", () => {
+      if (settings.iconLook !== look) onChange({ ...settings, iconLook: look });
+    });
+    row.append(choice);
+  }
+  return row;
+}
+
+export function settingsView({ settings, apiKey, cardLanguages = [], importedLanguages = [], cardsWritten = {}, synced = {} }, { onChange, onKeyChange, onPlace }, { permission = accessibilityAccess, permissionActions = { request: requestAccessibility, open: openAccessibilitySettings }, screenPermission = screenPermitted, findUpdate = latestVersion, storeCopy = fromStore, exchange = exchangeOnDisk(), atLogin = { read: startsAtLogin, write: setStartAtLogin }, chooseSyncFolder = chooseFolder, syncNow = syncNowAsked } = {}) {
   const reader = settings.languages[0];
   const text = labels(reader);
   const view = element("div", "settings-layout");
@@ -122,6 +167,9 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
   const pages = [];
   let page = null;
   const phone = onPhone();
+  /* Syncing that keeps failing marks its page's entry in the list. */
+  const attention = !!settings.sync.on && syncNeedsAttention(synced);
+  let sayStatus = null;
   /* A phone's list of pages is a page too, named as large as they are
      (author 2026-11-18). */
   if (phone) view.prepend(element("h2", "settings-list-title", text.settings));
@@ -141,6 +189,7 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
     entry.append(icon(phone && key === "window" ? "phone" : PAGE_ICONS[key]), name);
     /* On a phone the list is a screen of its own, each entry leading on to
        its page, as the system's own settings do. */
+    if (key === "sync" && attention) entry.append(warningMark(text));
     if (phone) entry.append(icon("next"));
     entry.addEventListener("click", () => {
       showPage(key);
@@ -234,6 +283,7 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
       settings.levels[code] || DEFAULT_LEVEL,
     );
     node.className = "level short";
+    if (code) node.setAttribute("aria-label", text.levelOf(languageLabel(code, reader) || code));
     node.addEventListener("change", () => setLevel(code, node.value));
     return node;
   };
@@ -251,8 +301,10 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
 
   /* A language and how far along the reader is in it belong on one line:
      the level is a property of that language, not a setting of its own. */
-  const languageRow = (control, code) => {
+  const languageRow = (control, code, label) => {
     const row = element("div", "with-level");
+    /* Two lists on the row: the field's words name the language's. */
+    control.setAttribute("aria-label", label);
     /* Without a language the level's place is kept empty, so that choosing
        one moves nothing. */
     row.append(control, code ? levelSelect(code) : levelSpace());
@@ -283,7 +335,7 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
   second.addEventListener("change", () => change(1, second.value));
   page.append(field({
     label: text.secondLanguage,
-    control: languageRow(second, settings.languages[1]),
+    control: languageRow(second, settings.languages[1], text.secondLanguage),
     hint: hintFor(settings.languages[1]),
   }));
 
@@ -296,7 +348,7 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
   third.addEventListener("change", () => change(2, third.value));
   page.append(field({
     label: text.thirdLanguage,
-    control: languageRow(third, settings.languages[2]),
+    control: languageRow(third, settings.languages[2], text.thirdLanguage),
     hint: hintFor(settings.languages[2]),
     beside: false,
   }));
@@ -323,7 +375,7 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
       node.addEventListener("change", () => changeMore(index, node.value));
       page.append(field({
         label: text.moreLanguage(4 + index),
-        control: languageRow(node, current),
+        control: languageRow(node, current, text.moreLanguage(4 + index)),
         hint: hintFor(current),
         beside: false,
       }));
@@ -334,32 +386,37 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
 
   startPage("model", text.groupModel);
 
+  /* A reader who never chose a way sees OpenRouter chosen, its model in the
+     field; nothing is saved until they change something here, so no address
+     is in use before a key is. */
+  const modelSettings = settings.way || settings.endpoint ? settings : { ...settings, way: "online", ...presetOf("online") };
+
   /* What the whole group is for, then the two ways to a model
      (model-setup.js), which fill in the fields below them. */
   page.append(element("p", "hint group-hint", text.modelIntro));
-  page.append(modelSetup({ text, settings, onChange, link: textLink }));
+  page.append(modelSetup({ text, settings: modelSettings, onChange, link: textLink }));
 
   /* Under each field only what matters on the way chosen: OpenRouter's
      address and models, or anyone's. */
-  const hintOf = (hints) => hints[settings.way] || hints.own;
+  const hintOf = (hints) => hints[modelSettings.way] || hints.own;
 
   /* OpenRouter's address is fixed (settings.js), so Online has no field for
      it; any other provider's is typed in. */
-  const endpoint = textInput(settings.endpoint, "https://…/v1");
+  const endpoint = textInput(modelSettings.endpoint, "https://…/v1");
   endpoint.setAttribute("inputmode", "url");
-  endpoint.addEventListener("change", () => onChange({ ...settings, endpoint: endpoint.value }));
+  endpoint.addEventListener("change", () => onChange(withEndpoint(modelSettings, endpoint.value)));
   const endpointRow = element("div", "with-presets");
   endpointRow.append(endpoint);
   /* Under the field and its hint, buttons that fill in a known address: the
      cloud's everywhere, a computer's own servers on a computer. */
-  if (settings.way !== "online") {
+  if (modelSettings.way !== "online") {
     const endpointField = field({ label: text.endpoint, hint: text.endpointHints.own, control: endpointRow });
-    if (settings.way === "own") {
+    if (modelSettings.way === "own") {
       endpointField.append(element("p", "hint standalone", text.endpointFill));
       const buttons = element("div", "with-presets address-fills");
       for (const { name, endpoint: address } of phone ? CLOUD_SERVICES : [...CLOUD_SERVICES, ...LOCAL_SERVERS]) {
         const fill = element("button", null, name);
-        fill.addEventListener("click", () => onChange({ ...settings, endpoint: address }));
+        fill.addEventListener("click", () => onChange(withEndpoint(modelSettings, address)));
         buttons.append(fill);
       }
       endpointField.append(buttons);
@@ -367,11 +424,13 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
     page.append(endpointField);
   }
 
-  const model = textInput(settings.model);
-  model.addEventListener("change", () => onChange({ ...settings, model: model.value }));
+  const model = textInput(modelSettings.model);
+  model.addEventListener("change", () => onChange({ ...modelSettings, model: model.value }));
   /* A service of hundreds of models wants one named (namesItsModel). */
-  const modelHint = settings.way === "own" && namesItsModel(settings.endpoint) ? text.modelHints.named : hintOf(text.modelHints);
-  page.append(field({ label: text.model, hint: modelHint, control: model }));
+  const modelHint = modelSettings.way === "own" && namesItsModel(modelSettings.endpoint) ? text.modelHints.named : hintOf(text.modelHints);
+  const modelField = field({ label: text.model, hint: modelHint, control: model });
+  if (modelSettings.way === "online") modelField.append(...recommendedModel(text, modelSettings, onChange));
+  page.append(modelField);
 
   /* The key never reaches the settings file, and it is never shown back
      either. The field stands empty and its placeholder carries the last four
@@ -388,6 +447,9 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
     if (typed === null) return;
     keyFailed.textContent = "";
     try {
+      /* A key given to the way only shown chosen makes it the way in use,
+         first, so the key is kept as that way's. */
+      if (modelSettings !== settings && typed) await onChange(modelSettings);
       await onKeyChange(typed);
     } catch (error) {
       keyFailed.textContent = text.keySaveFailed(String(error?.message || error || ""));
@@ -408,30 +470,62 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
   keyField.append(keyFailed);
   page.append(keyField);
 
+  /* Whether the model thinks before it answers; under the choice what the
+     one chosen brings and costs. */
+  const thinking = select(THINKING.map((value) => ({ value, label: text.thinkingModes[value] })), modelSettings.thinking);
+  thinking.addEventListener("change", () => onChange({ ...modelSettings, thinking: thinking.value }));
+  /* Whether it pays on a local model is said where one may be set up. */
+  const thinkingHint = text.thinkingHints[modelSettings.thinking]
+    + (modelSettings.thinking === "thorough" && modelSettings.way !== "online" ? ` ${text.thinkingLocal}` : "");
+  const thinkingField = field({ label: text.thinking, hint: thinkingHint, control: thinking });
+  /* What leaving it to the model may cost stands out, for a reader who only
+     tries it (author 2026-12-19). */
+  if (modelSettings.thinking === "model") thinkingField.append(element("p", "hint failed", text.thinkingCosts));
+  page.append(thinkingField);
+
   /* Saying what answered saves half the support traffic: "nothing happens" and
      "the address is right but no model is loaded" look identical otherwise.
      The test uses whatever stands in the fields right now, not what was last
      saved — otherwise a corrected address tests the old one. */
   const test = element("button", null, text.testConnection);
-  const result = element("p", "hint");
+  /* What it last said stands while it is about what is set: a fault from
+     before a new key was given is not the new key's. */
+  const testedNow = testedWith({ ...modelSettings, apiKey });
+  const result = element("p", "hint test-said", testSaid.about === testedNow ? testSaid.words : "");
+  testLine = result;
   test.addEventListener("click", async () => {
-    result.textContent = text.testing;
+    /* An address just typed may name another server: its own key and model
+       are asked with, never the last one's. */
+    const set = withEndpoint(modelSettings, endpoint.value);
+    const stored = serverOf(set.endpoint) === serverOf(modelSettings.endpoint) ? apiKey : await loadApiKey(set);
+    const typedModel = model.value.trim();
+    const asked = {
+      endpoint: set.endpoint,
+      apiKey: typed === null ? stored : typed,
+      model: typedModel === modelSettings.model ? set.model : typedModel,
+      thinking: set.thinking,
+    };
+    /* Said on the line standing now: the page may have been drawn anew
+       while the model was asked. */
+    const say = (words) => {
+      testSaid = { words, about: testedWith(asked) };
+      testLine.textContent = words;
+    };
+    say(text.testing);
+    /* The line stands under the button, below the window's edge in a short
+       window: the answer was given unseen. */
+    testLine.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
     try {
-      const backend = createLlmBackend(
-        {
-          endpoint: endpoint.value,
-          apiKey: typed === null ? apiKey : typed,
-          model: model.value,
-        },
-        await modelFetch(),
-      );
+      const backend = createLlmBackend(asked, await modelFetch());
       const { chosen, thinks } = await backend.test();
-      result.textContent = text.testOk(chosen, thinks);
+      /* A model that thinks although asked not to may pass this short question
+         and leave longer ones cut off: the choice that gives it room is named. */
+      say(text.testOk(chosen, thinks, runsHere(asked.endpoint, chosen), asked.thinking === "model"));
     } catch (error) {
       /* The whole point of this button is to say what is wrong, so it says it
          the way the rest of the window would: in the reader's language, with
          what to do about it. */
-      result.textContent = faultText(reader, faultOf(error));
+      say(faultText(reader, faultOf(error)));
     }
   });
   const testRow = element("div", "field");
@@ -473,7 +567,7 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
      does not know never will be. Both fall back to the model, so neither is
      fatal — this only says which is which. */
   const pairs = element("p", "hint");
-  pairs.textContent = text.pairsChecking;
+  const pairsOf = JSON.stringify(settings.languages);
   const pairsRow = element("div", "field pairs");
   pairsRow.append(element("label", null, text.devicePairs), element("p", "hint", text.deviceIntro), pairs);
   if (onDevice) page.append(pairsRow);
@@ -504,7 +598,13 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
   page.append(field({ label: text.kept, hint: text.keptHint, control: kept }));
   let fetchButton = null;
   let gaps = false;
-  if (onDevice) showPairs();
+  if (onDevice) {
+    /* As last answered until the device answers again: the line and its
+       button coming a moment later would move the page under the reader. */
+    if (pairsSaid?.of === pairsOf) sayPairs(pairsSaid);
+    else pairs.textContent = text.pairsChecking;
+    showPairs();
+  }
 
   /* Asked again when the reader comes back to this window — from System
      Settings, or from the system's own prompt — and only while something was
@@ -518,6 +618,17 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
   };
   if (onDevice) window.addEventListener("focus", recheck);
 
+  /* What the device answered: the line, and the button that goes with it. */
+  function sayPairs(said) {
+    pairsSaid = { ...said, of: pairsOf };
+    pairs.textContent = said.line;
+    gaps = said.silent || said.downloadable.length > 0;
+    fetchButton?.remove();
+    fetchButton = null;
+    if (said.silent) offerRecheck();
+    else if (gaps) offerDownload(said.downloadable);
+  }
+
   async function showPairs() {
     device = device || createTranslationBackend({ helperUrl: HELPER_URL }, await translationFetch());
     /* Not a bare running() check: a helper left over from an older build
@@ -525,9 +636,7 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
        Retiring it is part of finding out whether the device is there. */
     if (!(await ensureTranslationHelper(device))) {
       if (!pairs.isConnected) return;
-      pairs.textContent = device.tooOld?.() ? text.pairsOldSystem : text.pairsNoDevice;
-      gaps = true;
-      offerRecheck();
+      sayPairs({ line: device.tooOld?.() ? text.pairsOldSystem : text.pairsNoDevice, silent: true });
       return;
     }
     const name = (code) => displayName(code, reader) || code;
@@ -556,17 +665,12 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
       requested = false;
     }
     if (missing.unsupported.length) lines.push(text.pairsUnsupported(written(missing.unsupported)));
-    pairs.textContent = lines.length ? lines.join(" ") : unknown ? "" : text.pairsAllInstalled;
-    gaps = missing.downloadable.length > 0;
-    fetchButton?.remove();
-    fetchButton = null;
-    if (gaps) offerDownload(missing.downloadable);
+    sayPairs({ line: lines.length ? lines.join(" ") : unknown ? "" : text.pairsAllInstalled, downloadable: missing.downloadable });
   }
 
   /* Nothing answered: the reader asks again from here, which also starts
      the helper once more. */
   function offerRecheck() {
-    fetchButton?.remove();
     const button = element("button", null, text.pairsRecheck);
     fetchButton = button;
     button.addEventListener("click", () => {
@@ -657,7 +761,7 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
 
   const learn = (change) => onChange({ ...settings, learn: { ...settings.learn, ...change } });
   /* The vocabulary as a whole: which words leave the terms by themselves,
-     and, set apart below it, the vocabulary out and in (computers). */
+     and, set apart below it, the vocabulary out and in. */
   startPage("vocabulary", text.groupVocabulary);
   page.append(field({
     label: text.learnAutoHide,
@@ -671,18 +775,14 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
     hint: text.learnCardExamplesHint,
     control: switchFor(settings.learn.cardExamples, (on) => learn({ cardExamples: on })),
   }));
-  if (!phone) page.append(element("div", "section-gap"), exchangeFields({ text, reader, exchange, languages: learnedLanguages(settings, cardLanguages).filter((code) => cardLanguages.includes(code)) }));
-  /* On a phone, where the vocabulary goes out and comes in instead
-     (author 2026-12-01): the Mac alone, which it syncs with, linked
-     (author 2026-12-06). */
-  else {
-    const elsewhere = element("p", "hint group-hint");
-    elsewhere.append(...text.vocabularyExchangeElsewhere((word) => textLink(word, INSTALL_URL)));
-    page.append(elsewhere);
-  }
+  page.append(element("div", "section-gap"), exchangeFields({
+    text, reader, exchange, phone,
+    languages: learnedLanguages(settings, cardLanguages).filter((code) => cardLanguages.includes(code)),
+    learning: learnedLanguages(settings).map((code) => ({ code, level: settings.levels[code] || DEFAULT_LEVEL })),
+  }));
 
-  /* What holds for every language first — saying a word aloud, the signs
-     of cards due — then each learned language's own rules (author
+  /* What holds for every language first — words covered in a reading, the
+     signs of cards due — then each learned language's own rules (author
      2026-11-17, as Anki's options per deck) under a row of the languages
      where there are two. On a computer the number stands in the menu bar;
      on a phone it stands on the app's symbol and a reminder can come each
@@ -691,11 +791,9 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
   startPage("learning", text.groupLearning);
   {
     page.append(field({
-      label: text.learnSpeak,
-      /* A word said by itself keeps to the silent switch; one pressed for
-         does not (env.js, soundFor). */
-      hint: phone ? text.learnSpeakSilent : "",
-      control: switchFor(settings.learn.speak, (on) => learn({ speak: on })),
+      label: text.learnGaps,
+      hint: text.learnGapsHint,
+      control: switchFor(settings.learn.gaps, (on) => learn({ gaps: on })),
     }));
     if (!phone) {
       page.append(field({
@@ -705,7 +803,7 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
       }));
     } else {
       /* The flag on learning's symbol always lights up (author
-         2026-12-06): a gap between saying aloud and the system's signs. */
+         2026-12-06): a gap between the covered words and the system's signs. */
       page.append(element("div", "section-gap"));
       /* Turned on only where the system lets it; else off again, and why. */
       const allowed = (key) => async (on) => {
@@ -740,12 +838,13 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
         remind.append(line);
       }
     }
-    page.append(learnRulesFields(settings, text, learn, cardLanguages));
+    page.append(learnRulesFields(settings, text, learn, cardLanguages, importedLanguages));
   }
 
   /* ---- the appearance ---- */
 
-  /* On every system (author 2026-11-19): light or dark; on a computer the
+  /* On every system (author 2026-11-19): light or dark; on the phone the
+     app's icon; on a computer the
      reading window's height, where the app's symbol stands and whether it
      starts at login. */
   startPage("window", text.groupWindow);
@@ -753,6 +852,9 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
   schemes.classList.add("short");
   schemes.addEventListener("change", () => onChange({ ...settings, scheme: schemes.value }));
   page.append(field({ label: text.scheme, control: schemes }));
+  /* The phone's Home Screen icon; a computer lets an app change only its
+     running one, so there is no choice there. */
+  if (phone) page.append(field({ label: text.iconLook, control: iconLookChoice(settings, text, onChange) }));
 
   if (!phone) {
     page.append(field({
@@ -832,7 +934,7 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
     } else {
       /* The two permissions first, one after the other, and then what the
          first is used for. */
-      const [box, ...uses] = permissionFields({ settings, text, onChange, onDirect: leads, reading, permission });
+      const [box, ...uses] = permissionFields({ settings, text, onChange, onDirect: leads, reading, permission, actions: permissionActions });
       page.append(box, screenPermissionBox(text, screenPermission), ...uses);
     }
 
@@ -849,9 +951,14 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
   }
 
   /* A phone reads another app's text from what was copied or shared, and
-     what it asks for is that iOS stops asking at every paste. */
+     what it asks for is that iOS stops asking at every paste; and from a
+     selection anywhere, once Triglosa is the phone's translation app (the
+     translation sheet), which only the system's settings can make it. */
   if (phone) {
     startPage("reading", text.groupReading, text.groupReadingEntry);
+    const defaults = element("button", null, text.pasteOpen);
+    defaults.addEventListener("click", openPhoneSettings);
+    page.append(field({ label: text.translateDefaultSetting, lead: text.translateDefaultHint, control: defaults }));
     const open = element("button", null, text.pasteOpen);
     open.addEventListener("click", openPhoneSettings);
     page.append(field({ label: text.pasteSetting, lead: text.pasteHint, control: open }));
@@ -864,6 +971,18 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
      the page named for it, over syncing (author 2026-12-03). */
   startPage("cards", text.groupCards);
   page.append(element("p", "hint group-hint", `${text.ankiLead} ${text.ankiNeeds(ANKICONNECT_CODE)}`));
+  /* Bringing Anki's cards in is the vocabulary's import, a page away
+     (a reader moving from Anki looked for it here first). */
+  {
+    const elsewhere = element("p", "hint group-hint");
+    elsewhere.append(...text.ankiImport((word) => {
+      const link = element("button", "text-link", word);
+      link.type = "button";
+      link.addEventListener("click", () => showPage("vocabulary"));
+      return link;
+    }));
+    page.append(elsewhere);
+  }
   page.append(ankiFields(settings, text, onChange));
 
   /* ---- syncing ---- */
@@ -925,11 +1044,18 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
       }
       const now = element("button", null, text.syncNow);
       now.addEventListener("click", () => reportOn(now, syncNow, text.syncNowDone));
-      const [first, ...more] = syncStatusLines(text, reader, synced);
-      const status = field({ label: text.syncStatus, lead: first.line, control: now });
-      const lead = status.querySelector(".hint");
-      if (first.failed) lead.classList.add("failed");
-      lead.after(...more.map(({ line, failed }) => element("p", failed ? "hint failed" : "hint", line)));
+      const status = field({ label: text.syncStatus, lead: text.syncPending, control: now });
+      let shown = [status.querySelector(".hint")];
+      sayStatus = (state) => {
+        const lines = syncStatusLines(text, reader, state).map(({ line, failed }) => element("p", failed ? "hint failed" : "hint", line));
+        /* The same mark as the page's entry in the list, on the line that
+           says what is wrong: shown together or not at all. */
+        if (attention) lines.find((line) => line.classList.contains("failed"))?.prepend(warningMark(text));
+        shown[0].before(...lines);
+        for (const line of shown) line.remove();
+        shown = lines;
+      };
+      sayStatus(synced);
       page.append(status);
     }
   }
@@ -958,9 +1084,33 @@ export function settingsView({ settings, apiKey, cardLanguages = [], cardsWritte
 
   showPage(pageShown);
   shownPage = showPage;
-  shownView = { place: placeOnPhone };
+  shownView = {
+    place: placeOnPhone,
+    synced: (state) => {
+      if ((!!settings.sync.on && syncNeedsAttention(state)) !== attention) return false;
+      sayStatus?.(state);
+      return true;
+    },
+  };
   placeOnPhone();
   return view;
+}
+
+/* What a sync found, said in the view that stands: only its own lines
+   change, every minute, and the page is not drawn anew under the reader.
+   Answers false where the list's mark comes or goes, which takes a
+   drawing. */
+export const showSynced = (state) => !!shownView?.synced(state);
+
+/* The warning triangle, in the colour of a failure, named for a screen
+   reader. */
+function warningMark(text) {
+  const mark = icon("warning");
+  mark.classList.add("warning-mark");
+  mark.removeAttribute("aria-hidden");
+  mark.setAttribute("role", "img");
+  mark.setAttribute("aria-label", text.syncAttention);
+  return mark;
 }
 
 /* The syncing page's folds that stand open, in this window only. */
@@ -1132,6 +1282,10 @@ function shortcutField({ key, label, lead }, { settings, text, onChange }) {
 
 const HOTKEY_NAMES = (text) => Object.fromEntries(HOTKEYS.map((key) => [key, text[key]]));
 
+/* What the device last said of the language packs, and for which
+   languages (`of`), kept past a redraw. */
+let pairsSaid = null;
+
 /* What an update check found, kept past a redraw: every change in this window
    rebuilds the view, and the answer would otherwise vanish with it. */
 let update = null;
@@ -1207,7 +1361,7 @@ function aboutFields(text, { settings, apiKey, findUpdate, storeCopy }) {
   });
   const buttons = element("div", "with-presets");
   buttons.append(check);
-  const row = element("div", "field");
+  const row = element("div", "field about-version");
   /* A phone's app is put there from a computer; there is nothing to check
      for or to install from here. */
   if (onPhone()) row.append(version);
@@ -1503,19 +1657,18 @@ export function cardsHint(settings, cardsWritten = {}, text) {
 /* Each learned language's rules for its reviews, under a row of the
    languages where there are two or more — drawn as the Anki decks'. A
    language with cards kept joins them, in the list or not. */
-function learnRulesFields(settings, text, learn, cardLanguages = []) {
+function learnRulesFields(settings, text, learn, cardLanguages = [], importedLanguages = []) {
   const codes = learnedLanguages(settings, cardLanguages);
   if (!codes.includes(rulesShown)) rulesShown = codes[0] || "";
   const code = rulesShown;
   const rules = learnRules(settings, code);
-  const { direction, newPerDay, reviewsPerDay } = rules;
-  const save = (change) => learn({ languages: { ...settings.learn.languages, [code]: { ...LEARN_RULES, direction, newPerDay, reviewsPerDay, ...change } } });
+  const save = (change) => learn({ languages: { ...settings.learn.languages, [code]: { ...LEARN_RULES, ...rules, ...change } } });
   const holder = element("div", "learn-rules");
   if (codes.length > 1) {
     const choices = codes.map((one) => ({ value: one, label: languageLabel(one, settings.languages[0]) }));
     const row = choiceRow(choices, code, text.ankiTargetChoice, (one) => {
       rulesShown = one;
-      holder.replaceWith(learnRulesFields(settings, text, learn, cardLanguages));
+      holder.replaceWith(learnRulesFields(settings, text, learn, cardLanguages, importedLanguages));
     });
     holder.append(element("h2", "group within", text.learnPerLanguage), row);
   }
@@ -1526,6 +1679,13 @@ function learnRulesFields(settings, text, learn, cardLanguages = []) {
   holder.append(field({ label: text.learnDirection, hint: text.learnDirectionHint, control: way }));
   holder.append(field({ label: text.learnNewPerDay, hint: text.learnNewPerDayHint,
     control: countInput(rules.newPerDay, (count) => save({ newPerDay: count })) }));
+  /* Only where the language holds imported words, which a large deck
+     would otherwise put before every word met in a reading (author
+     2026-12-18). */
+  if (importedLanguages.includes(code)) {
+    holder.append(field({ label: text.learnOwnFirst, hint: text.learnOwnFirstHint,
+      control: switchFor(rules.ownFirst, (on) => save({ ownFirst: on })) }));
+  }
   const reviews = field({ label: text.learnReviewsPerDay, hint: text.learnReviewsPerDayHint,
     control: countInput(rules.reviewsPerDay, (count) => save({ reviewsPerDay: count })) });
   /* As Anki warns: a day's reviews below ten times its new cards pile up.
@@ -1738,10 +1898,10 @@ function mappingField(config, [reader, code], text, save, backend) {
   return box;
 }
 
-/* Whether macOS grants the permission, as last heard. Every change in this
-   window rebuilds the view, and what hangs on the answer would otherwise go
-   and come back each time. */
-let permissionGranted = false;
+/* What macOS grants, as last heard (see `accessibilityAccess`). Every change
+   in this window rebuilds the view, and what hangs on the answer would
+   otherwise go and come back each time. */
+let permissionAccess = NO_ACCESS;
 
 /* The one permission this app can ask for, and does not need.
 
@@ -1756,10 +1916,10 @@ let permissionGranted = false;
 
    It watches rather than asking once: the reader leaves for System Settings,
    turns the switch there and comes back, and the window should already know. */
-function permissionFields({ settings, text, onChange, onDirect = () => {}, reading = [], permission }) {
+function permissionFields({ settings, text, onChange, onDirect = () => {}, reading = [], permission, actions }) {
   const box = element("div", "field");
   box.append(element("label", null, text.permission));
-  const trust = element("p", "hint standalone", text.permissionTrust);
+  const trust = element("p", "hint standalone");
   const use = element("p", "hint standalone", `${text.permissionTrustUse} `);
   use.append(textLink(text.permissionCode, CAPTURE_CODE_URL));
   const buttons = element("div", "with-presets");
@@ -1775,32 +1935,43 @@ function permissionFields({ settings, text, onChange, onDirect = () => {}, readi
   });
   const options = [direct, ...reading];
 
-  const draw = (granted, pending) => {
+  /* Named as System Settings names it on this system. With only some
+     programs chosen the uses are offered as with all of them — the selection
+     is read there — and the state says what it leaves out. */
+  const draw = (access, pending) => {
+    const granted = access.state !== "none";
+    trust.textContent = text.permissionTrust(text.permissionNames[access.pane]);
     /* Inline, because `.field` sets its own display and would show a
        hidden one all the same. */
     for (const row of options) row.style.display = granted ? "" : "none";
     onDirect(granted && usesPermission(settings));
     buttons.replaceChildren(...permissionButtons(text, granted, {
-      request: requestAccessibility,
-      openSettings: openAccessibilitySettings,
-      asked: () => draw(false, true),
+      /* Since macOS 27.3 asking shows no dialog: the app only appears under
+         "Recently Requested" behind the list's plus, so the list is opened
+         along with it, where the note says what to do. */
+      request: async () => {
+        await actions.request();
+        if (access.pane === "override") await actions.open();
+      },
+      openSettings: actions.open,
+      asked: () => draw({ ...access, state: "none" }, true),
     }));
-    state.textContent = granted ? text.permissionHave : "";
+    state.textContent = { all: text.permissionHave, some: text.permissionSome }[access.state] ?? "";
     state.hidden = !granted;
-    note.textContent = pending ? text.permissionPending : "";
+    note.textContent = pending ? text.permissionPending(access.pane) : "";
     note.hidden = !pending;
   };
 
-  let granted = permissionGranted;
-  draw(granted, false);
+  let current = permissionAccess;
+  draw(current, false);
 
   /* Only redraw on a change: the two buttons must not lose a press to a
      rebuild happening underneath them. */
   const check = async () => {
     const now = await permission();
-    permissionGranted = now;
-    if (now === granted) return;
-    granted = now;
+    permissionAccess = now;
+    if (now.state === current.state && now.pane === current.pane) return;
+    current = now;
     draw(now, false);
   };
 
